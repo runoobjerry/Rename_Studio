@@ -102,7 +102,10 @@ describe("code and registered metadata coverage", () => {
       "rules:types.demo_rule.name", "rules:types.demo_rule.description", "providers:demo_provider.name",
       "providers:demo_provider.accountLabel", "providers:demo_provider.fields.raw_path.label",
     ];
-    write(metadataFile(), keys);
+    write(metadataFile(), keys.slice(0, 2));
+    write(join(root, "backend/internal/provider/builtin.json"), [
+      { provider_type: "demo_provider", config_fields: [{ key: "raw_path" }] },
+    ]);
     write(join(root, "frontend/src/Probe.tsx"), 't("common:missingRequired");');
     const errors = checkProject(root).errors.join("\n");
     expect(errors).toContain("missing required code/metadata key common:missingRequired");

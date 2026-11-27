@@ -2,7 +2,7 @@
 
 [文档索引](../README.md) · [系统架构](../ARCHITECTURE.md) · [迁移说明](MIGRATION.md) · [迁移决策](DECISIONS.md) · [阶段进度](PROGRESS.md)
 
-本文记录固定 Python 基线中的后端职责和 Go 目标结构。当前 Go 仓库只有 [模块文件](../../backend/go.mod)及 `cmd/rename-studio/`、`internal/` 两个占位目录。下述包随功能落地，进度以[实际交付记录](PROGRESS.md)为准。
+本文记录固定 Python 基线中的后端职责和 Go 目标结构。已实现的 HTTP、配置、日志和 Provider 注册关系见[系统架构](../ARCHITECTURE.md#后端基础设施)。其余包随对应业务接入，验收状态见[迁移进度](PROGRESS.md)。
 
 ## Python 基线职责与依赖
 

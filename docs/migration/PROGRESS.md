@@ -25,13 +25,23 @@
 | 测试映射 | 已静态索引基线的 22 个 `test_*.py` 文件和共用 Provider fixtures，并按 Go 任务登记代表场景。该数字按文件计数，验收以迁移后的场景通过为准。 |
 | Go 实现与运行验收 | 目标仓库已有准备提交 `6b719fb`。Go 后端仍为骨架。依赖安装、编译、测试、构建、专项实测和浏览器验收均未执行。 |
 
+## 2026-11-27 阶段 02 后端基础设施
+
+| 范围 | 交付与证据 |
+| --- | --- |
+| 服务与 HTTP | [进程入口](../../backend/cmd/rename-studio/main.go)装配 loopback 服务。根路径及 `/api` 提供健康检查与 Provider 定义。已编写双路径、CORS、请求 ID、404、405、请求体校验、错误码映射及异常脱敏的[契约测试](../../backend/internal/httpapi/server_test.go)。批量执行请求 DTO 的校验通过测试路由覆盖，正式执行接口待业务阶段接入。 |
+| 配置与 Provider | 核对固定基线的 `core/config.py`、三个 Provider 的 `definition.py` 和客户端字段。已编写配置优先级、缓存默认值和非法 TOML 的[配置测试](../../backend/internal/config/config_test.go)。前端检查直接使用 Go 的 Provider 注册数据。 |
+| 日志与关闭 | 已编写普通、Debug、关闭日志、会话保留及链接保护的[日志测试](../../backend/internal/logging/session_test.go)。[关闭测试](../../backend/internal/app/app_test.go)使用临时 loopback 端口，检查已接收的请求能完成响应。 |
+| 静态检查 | Codex 在 Windows 工作区核对 Go 导入和格式、Provider JSON 与 API 示例、稳定错误码与 HTTP 映射、前端检查脚本语法及变更文档链接。 |
+| 运行验收 | 用户于 2026 年 11 月 27 日确认阶段 02 验收完成并批准提交。逐项命令输出和跨平台结果未随确认提供。验收步骤见[后端检查及启动验收](../DEVELOPMENT.md#go-后端)。 |
+
 ## 迁移任务与测试映射
 
-下表任务均待实现。Python 测试相对于固定提交的 [`backend/tests/`](https://github.com/runoobjerry/Rename_Studio/tree/e3cffab2054219c19fdf1cea7cf5a0191e6a505e/backend/tests)。按任务迁移可观察结果与故障分支。同一文件中的跨模块场景按最早具备完整调用链的任务验收。查找基线实现见[职责与依赖表](ARCHITECTURE.md#python-基线职责与依赖)。
+HTTP 与进程基础设施已通过用户验收。Python 测试相对于固定提交的 [`backend/tests/`](https://github.com/runoobjerry/Rename_Studio/tree/e3cffab2054219c19fdf1cea7cf5a0191e6a505e/backend/tests)。按任务迁移可观察结果与故障分支。同一文件中的跨模块场景按最早具备完整调用链的任务验收。查找基线实现见[职责与依赖表](ARCHITECTURE.md#python-基线职责与依赖)。
 
 | Go 任务与前置依赖 | Python 测试及应继承的场景 | Go 验收入口 |
 | --- | --- | --- |
-| **HTTP 与进程骨架**。可直接开始。 | `test_api.py` 的标准校验错误与移除路由；`test_logging.py` 的日志格式、级别与异常脱敏。健康检查以 API 文档为依据。 | `cmd/rename-studio`、`app`、`httpapi`、`fault`。用 `httptest` 验证 `GET /health`、HTTP 200 与 JSON、CORS 和错误编码。用户联调 Vite `/api/health`。 |
+| **HTTP 与进程骨架**。阶段 02 已通过用户验收。 | `test_api.py` 的标准校验错误与移除路由；`test_logging.py` 的日志格式、级别与异常脱敏。健康检查以 API 文档为依据。 | `cmd/rename-studio`、`app`、`httpapi`、`fault`。用 `httptest` 验证 `GET /health`、HTTP 200 与 JSON、CORS 和错误编码。用户联调 Vite `/api/health`。 |
 | **配置、连接与应用设置**。依赖 HTTP 骨架的 DTO 和错误形状；可用测试 Provider 验证状态。 | `test_storage_connections.py` 的首次初始化、Documents、损坏状态、失败保存、无变化提交、名称变更、默认连接保护、跨账号默认目录、PATCH 与重置。OAuth 和预览清理由依赖任务补验。 | `config`、`statefile`、`storage`、连接和设置 API。用隔离的 v3 状态样本双向读取，注入保存失败，检查旧状态与凭据，验证忙碌及版本检查。 |
 | **本地 Provider 与目录选择**。依赖连接能力和[本地文件专项验证](#专项技术验证)。 | `test_local_provider.py` 的排序、路径边界、保留名、链接与 Junction、已占用目标、硬链接、目录改名和 OS 错误分类；`test_api.py` 的仅大小写变化；`test_storage_connections.py` 的草稿选择无写入。 | `provider/local`、`folderpicker`、两个选择接口。用临时文件树验证无覆盖、链接策略、身份变化和目录内项目不被改动；用户在 Windows/macOS 验证原生选择与取消。 |
 | **规则与元数据**。可与连接及 Provider 任务独立推进。 | `test_rename_engine.py` 的配置解析、有序链及空规则；`test_case_rule.py`、`test_delete_rule.py`、`test_insert_rule.py`、`test_padding_rule.py`、`test_serialize_rule.py`、`test_text_operations.py`、`test_user_input_rule.py` 的参数化输入、Unicode、扩展名和返回值。`test_api.py` 补验元数据、严格整数与结果顺序。 | `rules` 和 `GET /rules`。使用语言无关的名称变换样本保留预期输出及错误；比对前端使用的 Schema 和翻译键。 |
@@ -62,6 +72,6 @@
 
 ## 下一项可独立开展的任务
 
-先建立 `backend/cmd/rename-studio/` 的 HTTP 进程入口、`internal/app/` 装配和 `internal/httpapi/` 的 `GET /health`。从[健康状态 API](../api/health/index.md)、基线 `backend/app/main.py` 与 `backend/app/api/router.py` 确认请求和生命周期，以 [HTTP 与进程骨架](#迁移任务与测试映射)中的场景验收。规则样本与 Unicode 验证可独立准备。需要写入本地或云盘的任务各自依赖对应专项结果。
+下一阶段可以在现有配置和注册表上接入 v3 状态文件、连接与应用设置。先验证隔离样本的首次初始化、失败保存和重新加载，再接入对应的 HTTP 路由。规则样本与 Unicode 验证可独立准备。需要写入本地或云盘的任务各自依赖对应专项结果。
 
-首个 Go 包建立后，用户在 `backend/` 执行 `go test ./...`、`go test -race ./...`、`go vet ./...`，再按[开发环境](../DEVELOPMENT.md)验证 Vite 代理。后续记录注明日期、版本或工作区、环境、执行者、命令或场景、结果和剩余依赖。
+用户在 `backend/` 执行 `go test ./...`、`go test -race ./...`、`go vet ./...`，再按[开发环境](../DEVELOPMENT.md)验证 Vite 代理。后续记录注明日期、版本或工作区、环境、执行者、命令或场景、结果和剩余依赖。

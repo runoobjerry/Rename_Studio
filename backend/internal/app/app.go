@@ -1,0 +1,79 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/config"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/httpapi"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider"
+)
+
+const Address = "127.0.0.1:8000"
+
+// Run owns the listener, HTTP server and development log session.
+func Run(ctx context.Context, backendDir, logLevel string) (err error) {
+	settings, err := config.Load(backendDir)
+	if err != nil {
+		return err
+	}
+	registry, err := provider.Registry()
+	if err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp4", Address)
+	if err != nil {
+		return err
+	}
+	session, logErr := logging.Open(filepath.Join(filepath.Dir(backendDir), ".runtime"), logLevel)
+	if logErr != nil {
+		fmt.Fprintln(os.Stderr, "Development log directory is unavailable.")
+	} else if session.Path != "" {
+		fmt.Fprintln(os.Stdout, "Development log:", session.Path)
+	}
+	defer func() { err = errors.Join(err, session.Close()) }()
+	session.Logger.Printf(slog.LevelInfo, "App", "Development server process started version=1.0.0-alpha4")
+	defer session.Logger.Printf(slog.LevelInfo, "App", "Development server process stopped")
+	server := &http.Server{
+		Handler:           httpapi.New(settings.FrontendOrigin, registry, session.Logger),
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		// net/http diagnostics can include request bytes or exception text.
+		ErrorLog: log.New(io.Discard, "", 0),
+	}
+	return serve(ctx, server, listener)
+}
+
+func serve(ctx context.Context, server *http.Server, listener net.Listener) error {
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	var serveErr error
+	select {
+	case serveErr = <-done:
+	case <-ctx.Done():
+	}
+	// A listener failure can also leave accepted connections in flight.
+	stop, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := server.Shutdown(stop)
+	if err != nil {
+		err = errors.Join(err, server.Close())
+	}
+	if serveErr == nil {
+		serveErr = <-done
+	}
+	if errors.Is(serveErr, http.ErrServerClosed) {
+		serveErr = nil
+	}
+	return errors.Join(err, serveErr)
+}

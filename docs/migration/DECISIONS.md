@@ -20,7 +20,7 @@ Go 模块设在 `backend/`，与前端及扩展各自的开发工具链并列。
 | 文本与系统接口 | 名称处理优先以 `unicode`、`strings` 和码点索引实现。`golang.org/x/text` 用于专项样本证实需要的完整大小写映射或 Unicode 归一化。可用的系统文件原语在本地 Provider 封装，`golang.org/x/sys` 按已确认的 Windows/macOS 能力引入。 |
 | 测试与交付 | 使用 `testing`、`net/http/httptest`、`t.TempDir` 与可控时间和同步点。发布方向为各平台 Go 可执行文件、现有构建后的 WebUI 静态资源及启动入口；沿用随包的 `frontend/dist` 布局。归档保留许可和校验和。 |
 
-以上是目标选型。第三方版本在首次引入时固定，并检查 Go 1.26 兼容性。当前 `go.mod` 只声明模块和 Go 版本。[标准 HTTP Transport](https://pkg.go.dev/net/http#Transport) · [TOML 解码器](https://pkg.go.dev/github.com/pelletier/go-toml/v2#Decoder.DisallowUnknownFields) · [Unicode 大小写](https://pkg.go.dev/golang.org/x/text/cases) · [OAuth2](https://pkg.go.dev/golang.org/x/oauth2)
+阶段 02 在[模块文件](../../backend/go.mod)固定 TOML 解码器和 `golang.org/x/sys` 版本。缓存配置保留键名大小写及 TOML 原始值类型，再逐字段校验。Windows 通过 Known Folder API 获取当前用户的 Documents 路径，保留目录重定向。运行结果见[阶段进度](PROGRESS.md)。[标准 HTTP Transport](https://pkg.go.dev/net/http#Transport) · [TOML 解码器](https://pkg.go.dev/github.com/pelletier/go-toml/v2) · [Unicode 大小写](https://pkg.go.dev/golang.org/x/text/cases) · [OAuth2](https://pkg.go.dev/golang.org/x/oauth2)
 
 ## 已确定的实现差异
 
@@ -45,6 +45,6 @@ Go 模块设在 `backend/`，与前端及扩展各自的开发工具链并列。
 
 ## 前端开发检查
 
-i18n 检查继续校验源码和翻译词典。规则类型、Provider 及配置字段的 26 个翻译键来自固定的 Python 注册表，保存在 [backend-i18n-keys.json](../../frontend/scripts/backend-i18n-keys.json)，供当前阶段的动态键检查使用。迁移规则和 Provider 注册时，需同步这些键，并用实际的 Go 注册数据接替基线清单。
+i18n 检查继续校验源码和翻译词典。Provider 名称、账号标签和配置字段的翻译键直接取自 [Go 注册元数据](../../backend/internal/provider/builtin.json)。规则类型继续使用[基线键清单](../../frontend/scripts/backend-i18n-keys.json)，在规则注册表迁移时接入实际数据。
 
-当前 Go 后端仅有骨架，Frontend CI 将 `backend/` 的 PR 变更交给完整前端检查。纯翻译变更继续使用原有分流。
+Frontend CI 将 `backend/` 的 PR 变更交给完整前端检查。纯翻译变更继续使用原有分流。

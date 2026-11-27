@@ -1,0 +1,206 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"maps"
+	"net/http"
+	"path"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
+)
+
+type providerCatalog interface {
+	Definitions() []storage.ProviderInfo
+}
+
+type healthResponse struct {
+	Status string `json:"status"`
+}
+
+type endpoint func(*http.Request) (any, error)
+
+type methods map[string]endpoint
+
+type Server struct {
+	mux    *http.ServeMux
+	origin string
+	logger *logging.Logger
+}
+
+func New(origin string, catalog providerCatalog, logger *logging.Logger) *Server {
+	s := &Server{mux: http.NewServeMux(), origin: origin, logger: logger}
+	s.route("/health", methods{"GET": func(*http.Request) (any, error) {
+		return healthResponse{Status: "ok"}, nil
+	}})
+	s.route("/storage-providers", methods{"GET": func(*http.Request) (any, error) {
+		return catalog.Definitions(), nil
+	}})
+	return s
+}
+
+type requestKey struct{}
+
+type requestLog struct {
+	id, route, exceptionType, stack string
+	status                          int
+	code                            fault.Code
+}
+
+func (s *Server) route(path string, handlers methods) {
+	allow := strings.Join(slices.Sorted(maps.Keys(handlers)), ", ")
+	dispatch := func(w http.ResponseWriter, r *http.Request) {
+		event := r.Context().Value(requestKey{}).(*requestLog)
+		event.route = path
+		handle, ok := handlers[r.Method]
+		if !ok {
+			w.Header().Set("Allow", allow)
+			event.status = http.StatusMethodNotAllowed
+			writeJSON(w, event.status, []byte(`{"detail":"Method Not Allowed"}`))
+			return
+		}
+		body, err := handle(r)
+		var data []byte
+		if err == nil {
+			data, err = json.Marshal(body)
+		}
+		if err != nil {
+			s.writeError(w, event, err)
+			return
+		}
+		event.status = http.StatusOK
+		writeJSON(w, event.status, data)
+	}
+	s.mux.HandleFunc(path, dispatch)
+	s.mux.HandleFunc("/api"+path, dispatch)
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	event := &requestLog{id: requestID(r.Header.Get("X-Request-ID")), route: "unmatched"}
+	r = r.WithContext(context.WithValue(r.Context(), requestKey{}, event))
+	w.Header().Set("X-Request-ID", event.id)
+	defer func() {
+		if p := recover(); p != nil {
+			event.exceptionType = fmt.Sprintf("%T", p)
+			if s.logger.Debug {
+				event.stack = appFrames()
+			}
+			if event.status != 0 {
+				panic(http.ErrAbortHandler) // Headers have already been sent.
+			}
+			s.writeError(w, event, nil)
+		}
+		s.logRequest(r.Method, event, time.Since(start))
+	}()
+	if status, handled := cors(w, r, s.origin); handled {
+		event.status = status
+		return
+	}
+
+	escaped := r.URL.EscapedPath()
+	if _, pattern := s.mux.Handler(r); pattern != "" && path.Clean(escaped) == escaped {
+		s.mux.ServeHTTP(w, r)
+		return
+	}
+	// FastAPI redirects a trailing slash on a registered path only.
+	if trimmed, slash := strings.CutSuffix(escaped, "/"); slash && trimmed != "" && path.Clean(trimmed) == trimmed {
+		target := *r.URL
+		target.Path, target.RawPath = strings.TrimSuffix(target.Path, "/"), trimmed
+		probe := *r
+		probe.URL = &target
+		if _, matched := s.mux.Handler(&probe); matched != "" {
+			target.Scheme, target.Host = "http", r.Host
+			event.status = http.StatusTemporaryRedirect
+			w.Header().Set("Location", target.String())
+			w.WriteHeader(event.status)
+			return
+		}
+	}
+	event.status = http.StatusNotFound
+	writeJSON(w, event.status, []byte(`{"detail":"Not Found"}`))
+}
+
+func (s *Server) writeError(w http.ResponseWriter, event *requestLog, err error) {
+	status, response := encodeError(err, event.id)
+	data, marshalErr := json.Marshal(response)
+	if marshalErr != nil {
+		err = marshalErr
+		status, response = encodeError(nil, event.id)
+		data, _ = json.Marshal(response)
+	}
+	if status == http.StatusInternalServerError && event.exceptionType == "" {
+		event.exceptionType = fmt.Sprintf("%T", err)
+	}
+	event.status, event.code = status, response.Error.Code
+	writeJSON(w, status, data)
+}
+
+func writeJSON(w http.ResponseWriter, status int, data []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(data)
+}
+
+func (s *Server) logRequest(method string, event *requestLog, elapsed time.Duration) {
+	level, message := slog.LevelDebug, "HTTP request completed"
+	switch {
+	case event.exceptionType != "":
+		level, message = slog.LevelError, "Unhandled HTTP request error"
+	case event.status >= 400:
+		level, message = slog.LevelWarn, "HTTP request failed"
+	case event.route == "/health" || event.route == "unmatched":
+		return
+	case elapsed >= time.Second:
+		level = slog.LevelInfo
+	case !s.logger.Debug:
+		return
+	}
+	switch method {
+	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
+	default:
+		method = "OTHER"
+	}
+	fields := fmt.Sprintf("method=%s route=%s status=%d duration_ms=%.2f", method, event.route, event.status, float64(elapsed)/float64(time.Millisecond))
+	if event.code != "" {
+		fields += " error_code=" + string(event.code)
+	}
+	if s.logger.Debug {
+		fields += " request_id=" + event.id
+	}
+	if event.exceptionType != "" {
+		fields += " exception_type=" + event.exceptionType
+	}
+	if event.stack != "" {
+		fields += " error_stack=" + event.stack
+	}
+	s.logger.Printf(level, "API", "%s %s", message, fields)
+}
+
+// Keep application function names and line numbers only. A raw Go stack
+// contains absolute paths and may include function arguments.
+func appFrames() string {
+	var pcs [32]uintptr
+	n := runtime.Callers(3, pcs[:])
+	frames := runtime.CallersFrames(pcs[:n])
+	var locations []string
+	for {
+		frame, more := frames.Next()
+		if name, ok := strings.CutPrefix(frame.Function, "github.com/runoobjerry/Rename_Studio_Go/backend/"); ok {
+			locations = append(locations, name+":"+strconv.Itoa(frame.Line))
+		}
+		if !more {
+			break
+		}
+	}
+	return strings.Join(locations, ",")
+}

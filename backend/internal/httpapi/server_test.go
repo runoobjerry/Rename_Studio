@@ -1,0 +1,195 @@
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider"
+)
+
+const origin = "http://localhost:5173"
+const testID = "e590f704-482c-47f4-bd78-6f964159cbcb"
+
+func newServer(t *testing.T, log io.Writer, debug bool) *Server {
+	t.Helper()
+	catalog, err := provider.Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return New(origin, catalog, logging.New(log, debug))
+}
+
+func send(s http.Handler, method, path, body string, headers map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, req)
+	return w
+}
+
+func TestBasicRoutes(t *testing.T) {
+	s := newServer(t, io.Discard, false)
+	for _, base := range []string{"", "/api"} {
+		res := send(s, "GET", base+"/health?ignored=true", "", map[string]string{"X-Request-ID": strings.ToUpper(testID)})
+		if res.Code != 200 || res.Body.String() != `{"status":"ok"}` || res.Header().Get("Content-Type") != "application/json" || res.Header().Get("X-Request-ID") != testID {
+			t.Fatalf("unexpected health response: %v %s", res.Result(), res.Body)
+		}
+		res = send(s, "GET", base+"/storage-providers", "", nil)
+		var list []map[string]json.RawMessage
+		if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &list) != nil || len(list) != 3 {
+			t.Fatalf("unexpected providers: %d %s", res.Code, res.Body)
+		}
+		for i, kind := range []string{"local", "onedrive", "google_drive"} {
+			if len(list[i]) != 9 || string(list[i]["provider_type"]) != fmt.Sprintf("%q", kind) {
+				t.Fatalf("provider %d: %s", i, res.Body)
+			}
+		}
+		if string(list[0]["browser_navigation"]) != "null" || string(list[1]["browser_auth"]) != "true" {
+			t.Fatalf("provider capabilities: %s", res.Body)
+		}
+		for _, method := range []string{"POST", "HEAD", "OPTIONS"} {
+			res := send(s, method, base+"/health", "", nil)
+			if res.Code != 405 || res.Header().Get("Allow") != "GET" ||
+				(method != "HEAD" && res.Body.String() != `{"detail":"Method Not Allowed"}`) {
+				t.Fatalf("wrong method: %d %s", res.Code, res.Body)
+			}
+		}
+		res = send(s, "GET", base+"/health/?x=1", "", nil)
+		if res.Code != 307 || res.Header().Get("Location") != "http://example.com"+base+"/health?x=1" {
+			t.Fatalf("trailing slash: %d %v", res.Code, res.Header())
+		}
+		res = send(s, "POST", base+"/rename/preview", "{}", nil)
+		if res.Code != 404 || res.Body.String() != `{"detail":"Not Found"}` {
+			t.Fatalf("removed route: %d %s", res.Code, res.Body)
+		}
+	}
+}
+
+func TestCORS(t *testing.T) {
+	s := newServer(t, io.Discard, false)
+	for _, tc := range []struct {
+		origin, method, headers string
+		want                    int
+	}{
+		{origin, "PATCH", "content-type", 200},
+		{origin, "DELETE", "ACCEPT, content-language", 200},
+		{"http://localhost:51730", "GET", "", 400},
+		{origin, "HEAD", "", 400},
+		{origin, "GET", "Content-Type, Authorization", 400},
+	} {
+		res := send(s, "OPTIONS", "/api/health", "", map[string]string{
+			"Origin": tc.origin, "Access-Control-Request-Method": tc.method, "Access-Control-Request-Headers": tc.headers,
+		})
+		if res.Code != tc.want || res.Header().Get("Vary") != "Origin" || res.Header().Get("Access-Control-Allow-Credentials") != "" ||
+			(res.Header().Get("Access-Control-Allow-Origin") == origin) != (tc.origin == origin) {
+			t.Fatalf("preflight %+v: %d %v", tc, res.Code, res.Header())
+		}
+	}
+	for _, source := range []string{origin, "https://untrusted.test"} {
+		res := send(s, "GET", "/health", "", map[string]string{"Origin": source})
+		if res.Code != 200 || (res.Header().Get("Access-Control-Allow-Origin") == origin) != (source == origin) {
+			t.Fatalf("simple request from %s: %v", source, res.Header())
+		}
+	}
+}
+
+func TestRequestValidation(t *testing.T) {
+	s := newServer(t, io.Discard, false)
+	// Exercise the actual DTO and middleware without publishing a business API.
+	s.route("/fixture", methods{"POST": func(r *http.Request) (any, error) {
+		model, err := readExecuteRequest(r.Body)
+		return model.PreviewID, err
+	}})
+	for _, tc := range []struct{ body, issue string }{
+		{"", "missing"}, {"null", "missing"}, {"[]", "model_attributes_type"},
+		{"{", "json_invalid"}, {"{} {}", "json_invalid"},
+		{`{"client_secret":"fixture-secret"}`, "missing"}, {`{"preview_id":null}`, "string_type"},
+		{`{"preview_id":9007199254740993}`, "string_type"}, {`{"preview_id":""}`, "string_too_short"},
+	} {
+		res := send(s, "POST", "/api/fixture", tc.body, nil)
+		var envelope struct {
+			Error struct {
+				Code    fault.Code
+				Details struct{ Errors []validationIssue }
+			}
+		}
+		if res.Code != 422 || json.Unmarshal(res.Body.Bytes(), &envelope) != nil ||
+			envelope.Error.Code != fault.RequestValidation || len(envelope.Error.Details.Errors) != 1 {
+			t.Fatalf("validation: %d %s", res.Code, res.Body)
+		}
+		issue := envelope.Error.Details.Errors[0]
+		if issue.Type != tc.issue || len(issue.Loc) == 0 || issue.Loc[0] != "body" || issue.Msg == "" ||
+			strings.Contains(res.Body.String(), "fixture-secret") {
+			t.Fatalf("invalid issue: %s", res.Body)
+		}
+	}
+	res := send(s, "POST", "/fixture", `{"preview_id":"测试","unknown":9007199254740993}`, nil)
+	if res.Code != 200 || res.Body.String() != `"测试"` {
+		t.Fatalf("valid request: %d %s", res.Code, res.Body)
+	}
+}
+
+func TestErrorMapping(t *testing.T) {
+	groups := map[int][]fault.Code{
+		400: {fault.Application}, 401: {fault.Authentication}, 403: {fault.PermissionDenied},
+		404: {fault.NotFound, fault.PreviewNotFound},
+		409: {fault.PreviewExpired, fault.StorageChanged, fault.StorageBusy, fault.AccountAlreadyConnected, fault.RenameConflict},
+		422: {fault.RequestValidation, fault.Validation, fault.RuleConfiguration},
+		429: {fault.RateLimit}, 502: {fault.Provider, fault.RenameOutcomeUnknown},
+	}
+	for status, codes := range groups {
+		for _, code := range codes {
+			cause := errors.New("private cause")
+			err := fmt.Errorf("private wrapper: %w", &fault.Error{Code: code, Message: "public", Cause: cause})
+			got, body := encodeError(err, testID)
+			if !errors.Is(err, cause) || got != status || body.Error.Code != code || body.Error.Message != "public" ||
+				!reflect.DeepEqual(body.Error.Details, map[string]any{}) {
+				t.Fatalf("code %s: %d %+v", code, got, body)
+			}
+		}
+	}
+}
+
+func TestRequestLogsAndUnexpectedErrors(t *testing.T) {
+	for _, debug := range []bool{false, true} {
+		var log bytes.Buffer
+		s := newServer(t, &log, debug)
+		s.route("/panic", methods{"GET": func(*http.Request) (any, error) { panic("fixture-private") }})
+		s.route("/error", methods{"GET": func(*http.Request) (any, error) { return nil, errors.New("fixture-private") }})
+		headers := map[string]string{"X-Request-ID": testID, "Authorization": "fixture-private"}
+		send(s, "GET", "/api/health", "", headers)
+		if log.Len() != 0 {
+			t.Fatalf("health generated log %s", &log)
+		}
+		send(s, "GET", "/storage-providers", "", headers)
+		if strings.Contains(log.String(), "DEBUG [API]") != debug {
+			t.Fatalf("debug level: %s", &log)
+		}
+		for _, path := range []string{"/api/panic", "/error"} {
+			res := send(s, "GET", path+"?code=fixture-private", "", headers)
+			if res.Code != 500 || !strings.Contains(res.Body.String(), string(fault.Internal)) ||
+				!strings.Contains(res.Body.String(), testID) || strings.Contains(res.Body.String(), "fixture-private") {
+				t.Fatalf("unexpected error response: %d %s", res.Code, res.Body)
+			}
+		}
+		headers["X-Request-ID"] = "fixture-private"
+		res := send(s, "GET", "/fixture-private", "", headers)
+		if len(res.Header().Get("X-Request-ID")) != 36 || strings.Contains(log.String(), "fixture-private") ||
+			strings.Contains(log.String(), "request_id="+testID) != debug || strings.Contains(log.String(), "error_stack=") != debug ||
+			!strings.Contains(log.String(), "ERROR [API]") || !strings.Contains(log.String(), "route=unmatched") {
+			t.Fatalf("request metadata: %s", &log)
+		}
+	}
+}

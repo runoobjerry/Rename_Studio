@@ -192,6 +192,18 @@ export function checkProject(root = projectRoot) {
   } catch (error) {
     result.errors.push(`${metadataPath}: ${error.message}`);
   }
+  const providersPath = "backend/internal/provider/builtin.json";
+  try {
+    const providers = parseJson(readFileSync(join(root, providersPath), "utf8"));
+    for (const { provider_type, config_fields } of providers) {
+      const prefix = `providers:${provider_type}`;
+      required.add(`${prefix}.name`);
+      required.add(`${prefix}.accountLabel`);
+      for (const field of config_fields) required.add(`${prefix}.fields.${field.key}.label`);
+    }
+  } catch (error) {
+    result.errors.push(`${providersPath}: ${error.message}`);
+  }
   for (const key of required) {
     if (!result.bundles.get("en-US")?.has(key)) result.errors.push(`en-US: missing required code/metadata key ${key}`);
   }

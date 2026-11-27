@@ -16,21 +16,36 @@ Go 1.26 是最后支持 macOS 12 的 Go 版本。目标系统支持情况以迁�
 
 ### Go 后端
 
-安装 Go 后重新打开终端，从仓库根目录执行以下命令。当前可确认 Go 可用及模块可识别。
+在 Go 仓库根目录打开终端，进入模块目录，运行后端检查。
 
 ```powershell
 go version
 cd backend
-go list -m
-```
-
-`go list -m` 应输出 `github.com/runoobjerry/Rename_Studio_Go/backend`。当前模块只有目录骨架。加入 Go 包后，在 `backend/` 执行后端验收。
-
-```powershell
 go test ./...
 go test -race ./...
 go vet ./...
 ```
+
+在同一终端启动服务。首次运行 Go 命令时会按 `go.mod` 和 `go.sum` 获取依赖。Windows 运行 race detector 需要启用 cgo 并具备兼容的 C 编译器。
+
+```powershell
+go run ./cmd/rename-studio
+```
+
+在另一个 PowerShell 终端核对响应。
+
+```powershell
+curl.exe -i http://127.0.0.1:8000/health
+curl.exe -i http://127.0.0.1:8000/api/storage-providers
+curl.exe -i -X POST http://127.0.0.1:8000/health
+curl.exe -i http://127.0.0.1:8000/providers
+```
+
+macOS 使用 `curl`。健康检查应返回 HTTP 200、`{"status":"ok"}` 和 `X-Request-ID`。Provider 列表按 `local`、`onedrive`、`google_drive` 排列。后两项分别应返回 HTTP 405 和 HTTP 404，JSON 的 `detail` 分别为 `Method Not Allowed` 和 `Not Found`。请求体校验和 HTTP 500 脱敏通过 `httpapi` 包的测试路由验收。
+
+从 `backend/` 启动时，服务按进程环境、`backend/.env`、仓库根目录 `.env` 的优先级读取设置。可配置字段见[迁移说明](migration/MIGRATION.md#兼容配置与用户状态)。[cache.toml](../backend/cache.toml) 设置目录缓存参数，非法配置会阻止启动。此阶段仅解析 `settings.json` 的路径，状态文件由后续连接模块管理。
+
+普通日志写入仓库的 `.runtime/logs/session-*/app.log`。使用 `go run ./cmd/rename-studio --debug` 记录 Debug 事件，使用 `--no-log` 关闭文件日志。也可设置 `RENAME_STUDIO_DEV_LOG_LEVEL=DEBUG` 或 `OFF`。按 Ctrl+C 停止服务，正常关闭的会话会生成 `.closed` 标记。新会话保留最近的 9 个其他会话，只清理更早、已关闭且内容符合预期的日志目录。日志目录不可用时，终端提示异常，HTTP 服务仍可启动。
 
 ### React 前端
 

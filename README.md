@@ -1,6 +1,6 @@
 # Rename Studio Go
 
-Rename Studio 的 Go 后端迁移仓库。当前处于开发准备阶段，包含 React 前端、浏览器扩展、HTTP 契约和 Go 后端骨架。项目状态与迁移范围见[迁移说明](docs/migration/MIGRATION.md)。
+Rename Studio 的 Go 后端迁移仓库。当前 Go 服务提供健康检查和存储 Provider 定义，React 前端和浏览器扩展沿用现有 HTTP 契约。启动方式见[开发环境](docs/DEVELOPMENT.md#go-后端)，其余业务接口的迁移状态见[阶段进度](docs/migration/PROGRESS.md)。
 
 ## 开发入门
 

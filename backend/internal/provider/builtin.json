@@ -1,0 +1,129 @@
+[
+  {
+    "provider_type": "local",
+    "config_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "root_path": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "title": "Root Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root_path"
+      ],
+      "title": "LocalConfig",
+      "type": "object"
+    },
+    "config_fields": [
+      {
+        "key": "root_path",
+        "input_type": "directory",
+        "target": "config",
+        "required": true,
+        "nullable": false
+      }
+    ],
+    "icon": "computer",
+    "locations": [
+      "root",
+      "path",
+      "id"
+    ],
+    "can_rename": true,
+    "browser_auth": false,
+    "browser_navigation": null,
+    "local_picker": true
+  },
+  {
+    "provider_type": "onedrive",
+    "config_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "client_id": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Client Id"
+        }
+      },
+      "title": "OneDriveConfig",
+      "type": "object"
+    },
+    "config_fields": [
+      {
+        "key": "client_id",
+        "input_type": "text",
+        "target": "config",
+        "required": false,
+        "nullable": true
+      }
+    ],
+    "icon": "cloud",
+    "locations": [
+      "root",
+      "id"
+    ],
+    "can_rename": true,
+    "browser_auth": true,
+    "browser_navigation": "onedrive_personal",
+    "local_picker": false
+  },
+  {
+    "provider_type": "google_drive",
+    "config_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "client_id": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Client Id"
+        }
+      },
+      "title": "GoogleDriveConfig",
+      "type": "object"
+    },
+    "config_fields": [
+      {
+        "key": "client_id",
+        "input_type": "text",
+        "target": "config",
+        "required": false,
+        "nullable": true
+      },
+      {
+        "key": "client_secret",
+        "input_type": "text",
+        "target": "client_secret",
+        "required": false,
+        "nullable": false
+      }
+    ],
+    "icon": "cloud",
+    "locations": [
+      "root",
+      "id"
+    ],
+    "can_rename": true,
+    "browser_auth": true,
+    "browser_navigation": "google_drive_my_drive",
+    "local_picker": false
+  }
+]
