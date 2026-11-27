@@ -1,0 +1,33 @@
+# Local configuration, credentials and application data
+.env
+.env.*
+!.env.example
+*.local
+/backend/settings.json
+/backend/settings.json.*
+/.runtime/
+/backend/local_storage/
+
+# Go binaries and coverage
+/bin/
+/backend/bin/
+/backend/rename-studio
+*.exe
+*.test
+*.coverprofile
+/backend/coverage.out
+
+# Frontend and browser extension outputs
+node_modules/
+/frontend/.npm-cache/
+dist/
+coverage/
+/frontend/test-results/
+*.tsbuildinfo
+
+# Logs and system metadata
+*.log
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini

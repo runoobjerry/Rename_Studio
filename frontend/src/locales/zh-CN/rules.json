@@ -1,0 +1,143 @@
+{
+  "editor": {
+    "title": "规则编辑",
+    "clear": "清空",
+    "add": "添加",
+    "loading": "正在加载规则",
+    "unavailable": "暂无可用规则",
+    "checkRegistry": "无法加载可用规则。请刷新页面；若仍不可用，请重启应用。",
+    "empty": "规则按从上到下的顺序应用，可添加多个规则。",
+    "moveUp": "上移规则",
+    "moveDown": "下移规则",
+    "copy": "复制规则",
+    "remove": "删除规则",
+    "editParameters": "编辑",
+    "collapseParameters": "收起",
+    "enabledLabel": "{{name}}启用状态"
+  },
+  "fields": {
+    "paddingMode": "填充类型",
+    "numberPadding": "数字补零",
+    "textPadding": "文本填充",
+    "length": "目标长度",
+    "fillCharacter": "填充字符",
+    "side": "填充位置",
+    "left": "从左侧填充",
+    "right": "从右侧填充",
+    "search": "查找内容",
+    "removeText": "移除内容",
+    "replacement": "替换为",
+    "occurrence": "匹配范围",
+    "all": "全部",
+    "first": "首个",
+    "last": "末个",
+    "caseSensitive": "区分大小写",
+    "wholeWord": "仅全字匹配",
+    "ignoreExtension": "忽略扩展名",
+    "insertText": "插入内容",
+    "position": "插入位置",
+    "prefix": "前缀",
+    "suffix": "后缀",
+    "indexPosition": "指定字符位置",
+    "beforeText": "指定文本之前",
+    "afterText": "指定文本之后",
+    "index": "字符位置",
+    "anchor": "指定文本",
+    "fromRight": "从右往左计数"
+  },
+  "delete": {
+    "from": "起始",
+    "until": "直到",
+    "delimiter": "分隔符",
+    "fromDelimiter": "起点分隔符",
+    "untilDelimiter": "终点分隔符",
+    "count": "字符数",
+    "end": "直到末尾",
+    "currentName": "删除当前名称",
+    "fromRight": "从右到左",
+    "keepDelimiters": "不移除分隔符"
+  },
+  "case": {
+    "mode": "转换方式",
+    "modes": {
+      "capitalizeWords": "每个单词首字母大写",
+      "lower": "全部小写",
+      "upper": "全部大写",
+      "invert": "反转大小写",
+      "capitalizeFirst": "首字母大写",
+      "sentence": "每句首字母大写",
+      "none": "不做整体转换"
+    },
+    "extensionCase": "扩展名大小写",
+    "followSettings": "跟随转换设置",
+    "forceUpper": "始终大写",
+    "forceLower": "始终小写",
+    "fragments": "固定词语的大小写",
+    "fragmentsHint": "多个短语使用逗号分隔。",
+    "preserveCase": "保留其余字母的大小写"
+  },
+  "serialize": {
+    "numberingSystem": "编号方式",
+    "systems": {
+      "decimal": "十进制数字",
+      "alphabetic": "英文字母",
+      "roman": "罗马数字",
+      "music": "音符",
+      "chinese": "简体中文数字"
+    },
+    "start": "起始序号",
+    "repeat": "重复次数",
+    "step": "步长",
+    "reset": "重置间隔",
+    "resetEvery": "每组文件数",
+    "pad": "填充 0 补足长度",
+    "padLength": "补齐长度",
+    "replaceName": "替换整个名称",
+    "range": "此编号方式支持的范围为 {{min}}~{{max}}"
+  },
+  "userInput": {
+    "text": "文件名输入",
+    "hint": "输入新的文件名，每行对应一个，按顺序应用。",
+    "expand": "展开输入框",
+    "drawerTitle": "输入新的文件名",
+    "position": "应用方式",
+    "prefix": "添加为前缀",
+    "suffix": "添加为后缀",
+    "replace": "替换当前名称"
+  },
+  "unsupported": "不支持的规则类型：{{type}}",
+  "types": {
+    "padding": {
+      "name": "填充",
+      "description": "为名称中已有的数字补零，或从左侧、右侧填充文本"
+    },
+    "replace": {
+      "name": "替换",
+      "description": "查找文本并替换为新文本"
+    },
+    "remove": {
+      "name": "移除",
+      "description": "删除匹配的文本"
+    },
+    "insert": {
+      "name": "插入",
+      "description": "在前缀、后缀、字符位置或指定文本旁插入内容"
+    },
+    "delete": {
+      "name": "删除",
+      "description": "删除名称中指定范围的字符"
+    },
+    "case": {
+      "name": "大小写",
+      "description": "转换名称及扩展名中的字母大小写"
+    },
+    "serialize": {
+      "name": "序列编号",
+      "description": "按照文件顺序添加连续编号"
+    },
+    "user_input": {
+      "name": "自定义",
+      "description": "按照顺序应用逐行输入的新文件名"
+    }
+  }
+}

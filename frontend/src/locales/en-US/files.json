@@ -1,0 +1,131 @@
+{
+  "externalNavigation": {
+    "opened": "Opened a folder from {{host}}",
+    "unconfirmed": "No open result received. Please check Rename Studio.",
+    "rejected": "External navigation stopped ({{code}}). Check the file source or finish the current operation, then retry."
+  },
+  "types": {
+    "file": "File",
+    "folder": "Folder"
+  },
+  "title": "File selection",
+  "invert": "Invert selection",
+  "filterItems": "Filter items",
+  "filters": {
+    "all": "All",
+    "type": "File type",
+    "name": "File name",
+    "clearName": "Clear file name search",
+    "clearExtensions": "Clear extensions",
+    "extensionsHelp": "Press Enter to add",
+    "invalidExtension": "Enter a valid extension, e.g. jpg or png"
+  },
+  "refreshingDirectory": "Refreshing directory",
+  "selectAll": "Select all displayed items that can be renamed",
+  "resizeColumn": "Resize {{column}} column",
+  "columns": {
+    "name": "File name",
+    "extension": "Extension",
+    "modified": "Modified"
+  },
+  "emptyDirectory": "This directory is empty.",
+  "breadcrumbs": {
+    "label": "File path",
+    "parents": "Show parent folders"
+  },
+  "preview": {
+    "currentNameUnavailable": "Current name not provided",
+    "filters": {
+      "error": "Error",
+      "unchanged": "Unchanged",
+      "pending": "To rename",
+      "renamed": "Renamed"
+    },
+    "currentStorage": "the current file source",
+    "title": "Preview",
+    "filter": "Status",
+    "original": "Original",
+    "new": "New",
+    "failed": "Rename failed",
+    "notModified": "Not renamed",
+    "conflict": "Name conflict",
+    "invalid": "Cannot rename",
+    "summary": "{{pending}} to rename · {{unchanged}} unchanged",
+    "empty": "Refresh the preview to see the new names. Previewing leaves the files in {{storageName}} unchanged.",
+    "executeFailed": "Execution failed: {{message}}",
+    "unknownOutcome": "Some rename results are unconfirmed. Refresh the directory or verify the files in the corresponding cloud drive or local folder.",
+    "needsVerification": "Needs verification",
+    "unknown": "This item could not be confirmed."
+  },
+  "rename": {
+    "phases": {
+      "waiting": "Confirm renaming",
+      "validating": "Revalidating",
+      "renaming": "Renaming",
+      "failed": "Execution failed",
+      "submitting": "Submitting rename request"
+    },
+    "refreshing": "Refreshing…",
+    "preview": "Refresh",
+    "start": "Rename",
+    "progress": "Rename progress",
+    "returnedError": "An error was returned: {{message}}. Try refreshing the file directory.",
+    "progressUnavailable": "Progress is temporarily unavailable: {{message}}. The execution request is still in progress; do not submit it again.",
+    "processed": "Processed {{processed}} of {{total}} items in this task.",
+    "confirm": "Rename {{count}} items in the file source “{{storageName}}” according to the current preview."
+  },
+  "notifications": {
+    "renamedElsewhere": "Renamed successfully, but the item has moved to another directory.",
+    "rootSelected": "Local root folder selected.",
+    "sessionUnavailable": "The browser cannot save the current directory. You will need to reopen it after refreshing the page.",
+    "defaultUnavailable": "Could not read the default location. Opening the cloud drive root.",
+    "refreshed": "Directory refreshed.",
+    "completed": "Renaming completed. Items renamed: {{count}}.",
+    "pickFailed": "Could not select a folder: {{message}}",
+    "defaultSaved": "Set “{{path}}” as the default location for the current account.",
+    "defaultRootSaved": "Set the root directory as the default location for the current account.",
+    "defaultSaveFailed": "Could not save the default location: {{message}}",
+    "refreshFailed": "Refresh failed: {{message}}",
+    "ended": "Renaming finished: {{results}}.",
+    "resultSeparator": ", ",
+    "renamedCount": "{{count}} renamed",
+    "skippedCount": "{{count}} skipped",
+    "failedCount": "{{count}} failed",
+    "unknownCount": "{{count}} need verification"
+  },
+  "location": {
+    "title": "Directory location",
+    "openNavigation": "Open navigation",
+    "setDefault": "Set default",
+    "picking": "Waiting for selection…",
+    "browse": "Browse…",
+    "pickerFailed": "Could not open the folder picker: {{message}}"
+  },
+  "workspace": {
+    "loading": "Loading homepage configuration…",
+    "loadingStorages": "Loading file sources…",
+    "loadingDirectory": "Loading directory…",
+    "unavailable": "The directory is temporarily unavailable. Check the file source settings.",
+    "loadFailed": "Could not load the homepage information. Restart the app.",
+    "directoryFailed": "Could not load the directory: {{message}}",
+    "authorizeToBrowse": "Sign in and authorize your {{service}} account in Settings to browse cloud files."
+  },
+  "summary": "Total: {{total}} · Selected: {{selected}}",
+  "summaryTotal": "Total: {{total}}",
+  "showing": " · {{count}} shown",
+  "refreshFailed": "Could not refresh the directory. Showing the last loaded contents: {{message}}",
+  "listLabel": "{{storageName}} file list",
+  "selectFile": "Select file {{name}}",
+  "selectFolder": "Select folder {{name}}",
+  "verification": {
+    "required": "Rename results are unconfirmed. Refresh the directory or verify the actual names in the corresponding cloud drive or local folder. Do not repeat the operation until you have verified the results."
+  },
+  "quickRename": {
+    "title": "Rename",
+    "editLabel": "Rename {{name}}",
+    "name": "New name",
+    "extension": "Extension",
+    "applying": "Renaming",
+    "failed": "The item could not be renamed. Check the current file and try again."
+  }
+}

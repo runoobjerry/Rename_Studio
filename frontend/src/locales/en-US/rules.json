@@ -1,0 +1,143 @@
+{
+  "editor": {
+    "title": "Rule editor",
+    "clear": "Clear",
+    "add": "Add",
+    "loading": "Loading rules",
+    "unavailable": "No rules available",
+    "checkRegistry": "Could not load available rules. Refresh the page; if they are still unavailable, restart the app.",
+    "empty": "Rules are applied from top to bottom. You can add multiple rules.",
+    "moveUp": "Move rule up",
+    "moveDown": "Move rule down",
+    "copy": "Duplicate rule",
+    "remove": "Delete rule",
+    "editParameters": "Edit",
+    "collapseParameters": "Collapse",
+    "enabledLabel": "Enable {{name}}"
+  },
+  "fields": {
+    "paddingMode": "Padding type",
+    "numberPadding": "Pad numbers with zeros",
+    "textPadding": "Text padding",
+    "length": "Target length",
+    "fillCharacter": "Padding characters",
+    "side": "Padding side",
+    "left": "Left",
+    "right": "Right",
+    "search": "Find",
+    "removeText": "Remove",
+    "replacement": "Replace",
+    "occurrence": "Match scope",
+    "all": "All",
+    "first": "First",
+    "last": "Last",
+    "caseSensitive": "Case sensitive",
+    "wholeWord": "Whole words only",
+    "ignoreExtension": "Skip extension",
+    "insertText": "Insert",
+    "position": "Where",
+    "prefix": "Prefix",
+    "suffix": "Suffix",
+    "indexPosition": "Position",
+    "beforeText": "Before text",
+    "afterText": "After text",
+    "index": "Character position",
+    "anchor": "Specified text",
+    "fromRight": "Right to left"
+  },
+  "delete": {
+    "from": "From",
+    "until": "Until",
+    "delimiter": "Delimiter",
+    "fromDelimiter": "Starting delimiter",
+    "untilDelimiter": "Ending delimiter",
+    "count": "Count",
+    "end": "End of name",
+    "currentName": "Delete current name",
+    "fromRight": "Right to left",
+    "keepDelimiters": "Do not remove delimiters"
+  },
+  "case": {
+    "mode": "Case conversion",
+    "modes": {
+      "capitalizeWords": "Capitalize Each Word",
+      "lower": "lowercase",
+      "upper": "UPPERCASE",
+      "invert": "iNVERT cASE",
+      "capitalizeFirst": "Capitalize first letter",
+      "sentence": "Sentence case",
+      "none": "No general conversion"
+    },
+    "extensionCase": "Extension case",
+    "followSettings": "Use conversion settings",
+    "forceUpper": "Always uppercase",
+    "forceLower": "Always lowercase",
+    "fragments": "Letter case for specific words",
+    "fragmentsHint": "Separate multiple phrases with commas.",
+    "preserveCase": "Preserve existing case"
+  },
+  "serialize": {
+    "numberingSystem": "Numbering system",
+    "systems": {
+      "decimal": "Decimal digits",
+      "alphabetic": "English letters",
+      "roman": "Roman numerals",
+      "music": "Music notes",
+      "chinese": "Simplified Chinese numerals"
+    },
+    "start": "Start at",
+    "repeat": "Repeat",
+    "step": "Step",
+    "reset": "Reset interval",
+    "resetEvery": "Files per group",
+    "pad": "Pad with zeros",
+    "padLength": "Padding length",
+    "replaceName": "Replace current name",
+    "range": "This numbering system supports {{min}}–{{max}}."
+  },
+  "userInput": {
+    "text": "File name input",
+    "hint": "Enter new file names, one per line. Names are applied in order.",
+    "expand": "Expand input field",
+    "drawerTitle": "Enter new file names",
+    "position": "Apply text",
+    "prefix": "Add as prefix",
+    "suffix": "Add as suffix",
+    "replace": "Replace current name"
+  },
+  "unsupported": "Unsupported rule type: {{type}}",
+  "types": {
+    "padding": {
+      "name": "Padding",
+      "description": "Pad existing numbers in names with zeros, or pad text on the left or right"
+    },
+    "replace": {
+      "name": "Replace",
+      "description": "Find text and replace it with new text"
+    },
+    "remove": {
+      "name": "Remove",
+      "description": "Remove matching text"
+    },
+    "insert": {
+      "name": "Insert",
+      "description": "Insert text at the start, end, a character position, or next to specified text"
+    },
+    "delete": {
+      "name": "Delete",
+      "description": "Delete characters in a specified range"
+    },
+    "case": {
+      "name": "Case",
+      "description": "Change letter case in names and extensions"
+    },
+    "serialize": {
+      "name": "Serialize",
+      "description": "Add sequential numbers in file order"
+    },
+    "user_input": {
+      "name": "Custom",
+      "description": "Apply new file names in order, one per line"
+    }
+  }
+}
