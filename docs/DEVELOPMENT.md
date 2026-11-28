@@ -68,6 +68,36 @@ python -B internal/rules/testdata/check_python.py ../../Rename_Studio
 
 在 Go 仓库的 `frontend/` 运行 `npm run i18n:check`，核对注册规则所需的翻译键。完整前端检查使用 `npm run check`。
 
+### 存储管理与持久化验收
+
+在 Go 仓库的 `backend/` 运行状态仓储、Provider 校验、存储管理器（含并发与互斥测试）和 HTTP 测试。
+
+```powershell
+go test -v ./internal/statefile ./internal/provider ./internal/storage ./internal/httpapi
+go test ./...
+go test -race ./...
+go vet ./...
+```
+
+使用隔离的 `STORAGE_STATE_FILE` 和 `LOCAL_STORAGE_ROOT` 启动服务，避免改动本地正式配置，再在另一个 PowerShell 终端核对连接与应用设置接口。
+
+```powershell
+$env:STORAGE_STATE_FILE = "$env:TEMP\rename-studio-test-settings.json"
+$env:LOCAL_STORAGE_ROOT = "$env:TEMP\rename-studio-test-root"
+go run ./cmd/rename-studio
+```
+
+```powershell
+curl.exe -i http://127.0.0.1:8000/api/storages
+curl.exe -i -X POST http://127.0.0.1:8000/api/storages -H "Content-Type: application/json" -d '{"provider_type":"google_drive","name":"Test GD","config":{},"client_secret":"test-secret"}'
+curl.exe -i http://127.0.0.1:8000/api/app-settings
+curl.exe -i -X PATCH http://127.0.0.1:8000/api/app-settings -H "Content-Type: application/json" -d '{"language":"zh-CN","theme":"dark"}'
+curl.exe -i -X DELETE http://127.0.0.1:8000/api/storages/default-local
+curl.exe -i -X POST http://127.0.0.1:8000/api/app-settings/factory-reset
+```
+
+预期结果：首次启动生成 `default-local` 与默认偏好；创建 `google_drive` 返回 HTTP 201 且响应不含 `test-secret`；`PATCH /api/app-settings` 返回更新后的偏好；删除 `default-local` 返回 HTTP 422 `DEFAULT_CONNECTION_DELETE_FORBIDDEN`；`POST /api/app-settings/factory-reset` 返回默认偏好并移除测试连接与凭据。验收后可删除临时状态文件与目录。
+
 ### React 前端
 
 从仓库根目录打开另一个终端。安装依赖后可执行前端静态检查、测试、构建和 Vite 开发预览。

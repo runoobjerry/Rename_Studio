@@ -2,15 +2,21 @@
 
 [文档索引](README.md) · [前端架构](frontend/ARCHITECTURE.md) · [扩展架构](browser-extensions/ARCHITECTURE.md) · [Go 后端架构](migration/ARCHITECTURE.md)
 
-[React 工作台](../frontend/src/WorkspaceApp.tsx)管理文件浏览、规则编辑和重命名交互，经[前端客户端](../frontend/src/api/client.ts)调用后端。浏览器扩展通过[浏览器消息](browser-extensions/ARCHITECTURE.md#消息与生命周期)请求工作台导航。Go 后端当前提供[健康检查](api/health/index.md)、[Provider 定义](api/providers/index.md)和[规则定义](api/rules/list.md)。下列业务流程按[迁移进度](migration/PROGRESS/index.md)分阶段接入。
+[React 工作台](../frontend/src/WorkspaceApp.tsx)管理文件浏览、规则编辑和重命名交互，经[前端客户端](../frontend/src/api/client.ts)调用后端。浏览器扩展通过[浏览器消息](browser-extensions/ARCHITECTURE.md#消息与生命周期)请求工作台导航。Go 后端当前提供[健康检查](api/health/index.md)、[Provider 定义](api/providers/index.md)、[规则定义](api/rules/list.md)、[存储连接](api/storages/index.md)和[应用设置](api/settings/index.md)。下列业务流程按[迁移进度](migration/PROGRESS/index.md)分阶段接入。
 
 ## 后端基础设施
 
-[进程入口](../backend/cmd/rename-studio/main.go)接收日志参数和系统信号。[应用装配](../backend/internal/app/app.go)读取配置，注册 Provider，在 `127.0.0.1:8000` 接收请求。根路径和 `/api` 共用同一个注册表。收到关闭信号后，服务停止接收新请求，给在途 HTTP 请求留出 10 秒，随后关闭日志文件并标记会话结束。
+[进程入口](../backend/cmd/rename-studio/main.go)接收日志参数和系统信号。[应用装配](../backend/internal/app/app.go)读取配置，注册 Provider，引导状态文件并装配 `storage.Manager`，在 `127.0.0.1:8000` 接收请求。根路径和 `/api` 共用同一组服务实例。收到关闭信号后，服务停止接收新请求，给在途 HTTP 请求留出 10 秒，随后等待在用驱动租约关闭、关闭日志文件并标记会话结束。
 
 [HTTP 层](../backend/internal/httpapi/)负责请求 ID、CORS、JSON 编解码和状态映射。[业务错误](../backend/internal/fault/error.go)区分公开诊断与内部原因。意外错误返回 HTTP 500，响应携带可关联日志的请求 ID。请求日志只记录已注册的路由模板、受限的方法名、状态和耗时。Debug 模式附加请求 ID，发生 panic 时记录应用函数及行号。
 
-[内置 Provider 元数据](../backend/internal/provider/builtin.json)同时供 Go 注册表和前端翻译检查使用。当前只接入能力查询。目录读取、OAuth 和重命名驱动随对应用例接入。
+[内置 Provider 元数据](../backend/internal/provider/builtin.json)同时供 Go 注册表和前端翻译检查使用。[内置装配](../backend/internal/provider/builtin.go)为其绑定配置校验、目录缓存标记与密钥能力；目录读取、OAuth 和重命名驱动随对应用例接入。
+
+## 存储管理与持久化
+
+[状态文件仓储](../backend/internal/statefile/repository.go)读写 `schema_version: 3` 的 `settings.json`，严格校验字段、偏好和凭据类型并保留连接顺序。写入通过同目录临时文件、`Sync`、`0600` 权限与平台原子替换完成，失败时清理临时文件且保留既有状态。
+
+[存储管理器](../backend/internal/storage/manager.go)拥有连接配置、凭据、`revision`、应用偏好、OAuth 会话、驱动实例和单连接执行占用。持久化提交由 `commitMu` 串行化，内存态由 `mu` 保护，磁盘 I/O 与配置路径检查在 `mu` 外执行，持久化成功后才发布新状态。`AcquireExecution` 原子核对连接版本并排他占用连接，提交期间与配置变更和重置严格同步；`AcquireDriver` 通过引用计数租约延迟关闭已淘汰驱动。参见[存储连接契约](api/storages/index.md)和[应用设置契约](api/settings/index.md)。
 
 ## 规则引擎
 

@@ -20,12 +20,25 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
-type providerCatalog interface {
-	Definitions() []storage.ProviderInfo
+type storageService interface {
+	ProviderDefinitions() []storage.ProviderInfo
+	ListConnections() []storage.StorageInfo
+	Create(req storage.CreateRequest) (storage.StorageInfo, error)
+	Info(storageID string) (storage.StorageInfo, error)
+	Update(storageID string, req storage.UpdateRequest) (storage.StorageInfo, error)
+	Delete(storageID string) error
+	AppSettings() storage.AppSettings
+	UpdateAppSettings(patch storage.AppSettingsPatch) (storage.AppSettings, error)
+	Reset() (storage.AppSettings, error)
 }
 
 type healthResponse struct {
 	Status string `json:"status"`
+}
+
+type response struct {
+	status int
+	body   any
 }
 
 type endpoint func(*http.Request) (any, error)
@@ -33,22 +46,44 @@ type endpoint func(*http.Request) (any, error)
 type methods map[string]endpoint
 
 type Server struct {
-	mux    *http.ServeMux
-	origin string
-	logger *logging.Logger
+	mux      *http.ServeMux
+	origin   string
+	storages storageService
+	logger   *logging.Logger
 }
 
-func New(origin string, catalog providerCatalog, ruleRegistry *rules.Registry, logger *logging.Logger) *Server {
-	s := &Server{mux: http.NewServeMux(), origin: origin, logger: logger}
+func New(origin string, storages storageService, ruleRegistry *rules.Registry, logger *logging.Logger) *Server {
+	s := &Server{
+		mux:      http.NewServeMux(),
+		origin:   origin,
+		storages: storages,
+		logger:   logger,
+	}
 	s.route("/health", methods{"GET": func(*http.Request) (any, error) {
 		return healthResponse{Status: "ok"}, nil
 	}})
 	s.route("/storage-providers", methods{"GET": func(*http.Request) (any, error) {
-		return catalog.Definitions(), nil
+		return s.storages.ProviderDefinitions(), nil
 	}})
 	s.route("/rules", methods{"GET": func(*http.Request) (any, error) {
 		return ruleRegistry.Definitions(), nil
 	}})
+	s.route("/storages", methods{
+		"GET":  s.listStorages,
+		"POST": s.createStorage,
+	})
+	s.route("/storages/{storage_id}", methods{
+		"GET":    s.getStorage,
+		"PUT":    s.updateStorage,
+		"DELETE": s.deleteStorage,
+	})
+	s.route("/app-settings", methods{
+		"GET":   s.getAppSettings,
+		"PATCH": s.patchAppSettings,
+	})
+	s.route("/app-settings/factory-reset", methods{
+		"POST": s.factoryReset,
+	})
 	return s
 }
 
@@ -72,16 +107,28 @@ func (s *Server) route(path string, handlers methods) {
 			writeJSON(w, event.status, []byte(`{"detail":"Method Not Allowed"}`))
 			return
 		}
-		body, err := handle(r)
-		var data []byte
-		if err == nil {
-			data, err = json.Marshal(body)
-		}
+		result, err := handle(r)
 		if err != nil {
 			s.writeError(w, event, err)
 			return
 		}
-		event.status = http.StatusOK
+		status := http.StatusOK
+		body := result
+		if resp, ok := result.(response); ok {
+			status = resp.status
+			body = resp.body
+		}
+		if status == http.StatusNoContent {
+			event.status = http.StatusNoContent
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		data, err := json.Marshal(body)
+		if err != nil {
+			s.writeError(w, event, err)
+			return
+		}
+		event.status = status
 		writeJSON(w, event.status, data)
 	}
 	s.mux.HandleFunc(path, dispatch)

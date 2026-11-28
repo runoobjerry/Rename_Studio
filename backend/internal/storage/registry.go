@@ -1,8 +1,13 @@
 package storage
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"sync"
+
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 )
 
 type ConfigField struct {
@@ -25,26 +30,148 @@ type ProviderInfo struct {
 	LocalPicker       bool            `json:"local_picker"`
 }
 
-// Registry is assembled once, before serving requests. Definitions and the
-// nested metadata are read-only after registration.
+// Driver represents a storage driver bound to a specific connection revision.
+// Directory and rename methods are satisfied by concrete providers and accessed
+// via narrow consumer interfaces as those stages are implemented.
+type Driver interface {
+	ProviderType() string
+	Close() error
+}
+
+// AuthPersistOptions controls how an AuthService commit interacts with execution occupancy.
+type AuthPersistOptions struct {
+	// RequireMutable rejects commits while the connection is busy (used by
+	// user-initiated OAuth callback and disconnect; false for in-flight token refresh).
+	RequireMutable bool
+}
+
+// AuthPersistFunc persists updated provider config and credentials atomically.
+type AuthPersistFunc func(config map[string]any, credentials map[string]string, opts AuthPersistOptions) error
+
+// AuthGuardFunc verifies the auth instance is still active and the connection is not busy.
+type AuthGuardFunc func() error
+
+// AuthService manages OAuth authorization and token refresh for a cloud connection.
+type AuthService interface {
+	Status() AuthorizationStatus
+	Disconnect() error
+	StartAuthorization(redirectURI string) (AuthorizationStart, error)
+	FinishAuthorization(ctx context.Context, code, state string) error
+	AccessToken(ctx context.Context, forceRefresh bool) (string, error)
+}
+
+type ConfigValidator func(config map[string]any) (map[string]any, error)
+type DriverFactory func(record Record, auth AuthService) (Driver, error)
+type AuthFactory func(record Record, persist AuthPersistFunc, guard AuthGuardFunc) (AuthService, error)
+
+// ProviderDefinition combines public provider metadata with runtime hooks.
+type ProviderDefinition struct {
+	Info                ProviderInfo
+	CacheDirectories    bool
+	AcceptsClientSecret bool
+	ValidateConfig      ConfigValidator
+	DriverFactory       DriverFactory
+	AuthFactory         AuthFactory
+}
+
+// Registry stores registered storage providers in registration order.
 type Registry struct {
-	definitions []ProviderInfo
+	mu          sync.RWMutex
+	order       []string
+	definitions map[string]ProviderDefinition
 }
 
-func NewRegistry(definitions []ProviderInfo) (*Registry, error) {
-	seen := make(map[string]bool)
-	registered := make([]ProviderInfo, 0, len(definitions))
-	for _, d := range definitions {
-		if d.ProviderType == "" || seen[d.ProviderType] {
-			return nil, fmt.Errorf("missing or duplicate provider type %q", d.ProviderType)
-		}
-		seen[d.ProviderType] = true
-		if d.ConfigFields == nil {
-			d.ConfigFields = []ConfigField{}
-		}
-		registered = append(registered, d)
+func NewRegistry(definitions []ProviderDefinition) (*Registry, error) {
+	r := &Registry{
+		order:       make([]string, 0, len(definitions)),
+		definitions: make(map[string]ProviderDefinition, len(definitions)),
 	}
-	return &Registry{definitions: registered}, nil
+	for _, d := range definitions {
+		if err := r.Register(d); err != nil {
+			return nil, err
+		}
+	}
+	return r, nil
 }
 
-func (r *Registry) Definitions() []ProviderInfo { return r.definitions }
+func (r *Registry) Register(def ProviderDefinition) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if def.Info.ProviderType == "" {
+		return fmt.Errorf("missing provider type")
+	}
+	if _, exists := r.definitions[def.Info.ProviderType]; exists {
+		return fmt.Errorf("duplicate provider type %q", def.Info.ProviderType)
+	}
+	if def.Info.ConfigFields == nil {
+		def.Info.ConfigFields = []ConfigField{}
+	} else {
+		def.Info.ConfigFields = slices.Clone(def.Info.ConfigFields)
+	}
+	if def.Info.Locations == nil {
+		def.Info.Locations = []string{}
+	} else {
+		def.Info.Locations = slices.Clone(def.Info.Locations)
+	}
+	if def.Info.ConfigSchema != nil {
+		def.Info.ConfigSchema = slices.Clone(def.Info.ConfigSchema)
+	}
+	if def.Info.BrowserNavigation != nil {
+		nav := *def.Info.BrowserNavigation
+		def.Info.BrowserNavigation = &nav
+	}
+	r.order = append(r.order, def.Info.ProviderType)
+	r.definitions[def.Info.ProviderType] = def
+	return nil
+}
+
+func (r *Registry) Definitions() []ProviderInfo {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]ProviderInfo, 0, len(r.order))
+	for _, kind := range r.order {
+		out = append(out, r.definitions[kind].Info)
+	}
+	return out
+}
+
+func (r *Registry) Definition(providerType string) (ProviderDefinition, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	def, ok := r.definitions[providerType]
+	if !ok {
+		return ProviderDefinition{}, &fault.Error{
+			Code:    fault.Validation,
+			Message: "Unknown storage provider",
+			Details: map[string]any{"provider": providerType},
+		}
+	}
+	return def, nil
+}
+
+func (r *Registry) ValidateConfig(providerType string, config map[string]any) (map[string]any, error) {
+	def, err := r.Definition(providerType)
+	if err != nil {
+		return nil, err
+	}
+	if config == nil {
+		return nil, &fault.Error{
+			Code:    fault.Validation,
+			Message: "Invalid storage configuration",
+			Details: map[string]any{"provider": providerType},
+		}
+	}
+	if def.ValidateConfig == nil {
+		return CloneConfig(config), nil
+	}
+	validated, err := def.ValidateConfig(CloneConfig(config))
+	if err != nil {
+		return nil, &fault.Error{
+			Code:    fault.Validation,
+			Message: "Invalid storage configuration",
+			Details: map[string]any{"provider": providerType},
+			Cause:   err,
+		}
+	}
+	return CloneConfig(validated), nil
+}

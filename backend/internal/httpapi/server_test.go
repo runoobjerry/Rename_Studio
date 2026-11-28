@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -16,12 +17,14 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/statefile"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
 const origin = "http://localhost:5173"
 const testID = "e590f704-482c-47f4-bd78-6f964159cbcb"
 
-func newServer(t *testing.T, log io.Writer, debug bool) *Server {
+func newTestServer(t *testing.T, log io.Writer, debug bool) (*Server, *storage.Manager, string) {
 	t.Helper()
 	catalog, err := provider.Registry()
 	if err != nil {
@@ -31,7 +34,22 @@ func newServer(t *testing.T, log io.Writer, debug bool) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(origin, catalog, ruleRegistry, logging.New(log, debug))
+	tmp := t.TempDir()
+	stateFile := filepath.Join(tmp, "settings.json")
+	logger := logging.New(log, debug)
+	mgr, err := storage.Bootstrap(catalog, statefile.New(stateFile, logger), filepath.Join(tmp, "files"), storage.ManagerOptions{
+		Logger: logger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return New(origin, mgr, ruleRegistry, logger), mgr, stateFile
+}
+
+func newServer(t *testing.T, log io.Writer, debug bool) *Server {
+	t.Helper()
+	s, _, _ := newTestServer(t, log, debug)
+	return s
 }
 
 func send(s http.Handler, method, path, body string, headers map[string]string) *httptest.ResponseRecorder {
@@ -195,6 +213,7 @@ func TestRequestLogsAndUnexpectedErrors(t *testing.T) {
 	for _, debug := range []bool{false, true} {
 		var log bytes.Buffer
 		s := newServer(t, &log, debug)
+		log.Reset()
 		s.route("/panic", methods{"GET": func(*http.Request) (any, error) { panic("fixture-private") }})
 		s.route("/error", methods{"GET": func(*http.Request) (any, error) { return nil, errors.New("fixture-private") }})
 		headers := map[string]string{"X-Request-ID": testID, "Authorization": "fixture-private"}

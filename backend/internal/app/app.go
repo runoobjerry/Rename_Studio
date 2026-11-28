@@ -18,11 +18,13 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/statefile"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
 const Address = "127.0.0.1:8000"
 
-// Run owns the listener, HTTP server and development log session.
+// Run owns the listener, storage manager, HTTP server, and development log session.
 func Run(ctx context.Context, backendDir, logLevel string) (err error) {
 	settings, err := config.Load(backendDir)
 	if err != nil {
@@ -36,10 +38,6 @@ func Run(ctx context.Context, backendDir, logLevel string) (err error) {
 	if err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp4", Address)
-	if err != nil {
-		return err
-	}
 	session, logErr := logging.Open(filepath.Join(filepath.Dir(backendDir), ".runtime"), logLevel)
 	if logErr != nil {
 		fmt.Fprintln(os.Stderr, "Development log directory is unavailable.")
@@ -47,10 +45,28 @@ func Run(ctx context.Context, backendDir, logLevel string) (err error) {
 		fmt.Fprintln(os.Stdout, "Development log:", session.Path)
 	}
 	defer func() { err = errors.Join(err, session.Close()) }()
+
+	repo := statefile.New(settings.StorageStateFile, session.Logger)
+	storages, err := storage.Bootstrap(registry, repo, settings.LocalStorageRoot, storage.ManagerOptions{
+		Logger: session.Logger,
+	})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		err = errors.Join(err, storages.Close(closeCtx))
+	}()
+
+	listener, err := net.Listen("tcp4", Address)
+	if err != nil {
+		return err
+	}
 	session.Logger.Printf(slog.LevelInfo, "App", "Development server process started version=1.0.0-alpha4")
 	defer session.Logger.Printf(slog.LevelInfo, "App", "Development server process stopped")
 	server := &http.Server{
-		Handler:           httpapi.New(settings.FrontendOrigin, registry, ruleRegistry, session.Logger),
+		Handler:           httpapi.New(settings.FrontendOrigin, storages, ruleRegistry, session.Logger),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		// net/http diagnostics can include request bytes or exception text.
