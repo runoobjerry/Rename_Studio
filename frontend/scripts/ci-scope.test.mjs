@@ -20,7 +20,7 @@ describe("PR frontend checks", () => {
     ["lockfile", [change("frontend/package-lock.json")], "full"],
     ["CI classifier", [change("frontend/scripts/ci-scope.mjs")], "full"],
     ["workflow", [change(".github/workflows/frontend-ci.yml")], "full"],
-    ["backend metadata keys", [change("frontend/scripts/backend-i18n-keys.json")], "full"],
+    ["rule definitions", [change("backend/internal/rules/builtin.json")], "full"],
     ["new default namespace", [change(english, "A")], "full"],
   ])("routes %s to the appropriate checks", (_scenario, changes, expected) => {
     expect(classifyChanges(changes)).toBe(expected);

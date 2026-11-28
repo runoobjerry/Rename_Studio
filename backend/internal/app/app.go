@@ -17,6 +17,7 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/httpapi"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
 )
 
 const Address = "127.0.0.1:8000"
@@ -28,6 +29,10 @@ func Run(ctx context.Context, backendDir, logLevel string) (err error) {
 		return err
 	}
 	registry, err := provider.Registry()
+	if err != nil {
+		return err
+	}
+	ruleRegistry, err := rules.NewRegistry()
 	if err != nil {
 		return err
 	}
@@ -45,7 +50,7 @@ func Run(ctx context.Context, backendDir, logLevel string) (err error) {
 	session.Logger.Printf(slog.LevelInfo, "App", "Development server process started version=1.0.0-alpha4")
 	defer session.Logger.Printf(slog.LevelInfo, "App", "Development server process stopped")
 	server := &http.Server{
-		Handler:           httpapi.New(settings.FrontendOrigin, registry, session.Logger),
+		Handler:           httpapi.New(settings.FrontendOrigin, registry, ruleRegistry, session.Logger),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		// net/http diagnostics can include request bytes or exception text.

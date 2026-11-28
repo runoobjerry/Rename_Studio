@@ -15,6 +15,7 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
 )
 
 const origin = "http://localhost:5173"
@@ -26,7 +27,11 @@ func newServer(t *testing.T, log io.Writer, debug bool) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(origin, catalog, logging.New(log, debug))
+	ruleRegistry, err := rules.NewRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return New(origin, catalog, ruleRegistry, logging.New(log, debug))
 }
 
 func send(s http.Handler, method, path, body string, headers map[string]string) *httptest.ResponseRecorder {
@@ -74,6 +79,30 @@ func TestBasicRoutes(t *testing.T) {
 		if res.Code != 404 || res.Body.String() != `{"detail":"Not Found"}` {
 			t.Fatalf("removed route: %d %s", res.Code, res.Body)
 		}
+	}
+}
+
+func TestRulesMetadata(t *testing.T) {
+	s := newServer(t, io.Discard, false)
+	var canonical string
+	for _, path := range []string{"/rules", "/api/rules"} {
+		res := send(s, "GET", path, "", nil)
+		var definitions []rules.Definition
+		if res.Code != 200 || res.Header().Get("Content-Type") != "application/json" || json.Unmarshal(res.Body.Bytes(), &definitions) != nil {
+			t.Fatalf("GET %s: %d %s", path, res.Code, res.Body)
+		}
+		expected := []string{"padding", "replace", "remove", "insert", "delete", "case", "serialize", "user_input"}
+		var kinds []string
+		for _, d := range definitions {
+			kinds = append(kinds, d.Type)
+		}
+		if !reflect.DeepEqual(kinds, expected) || !bytes.Contains(definitions[0].ConfigSchema, []byte(`"required":["mode","length"]`)) {
+			t.Fatalf("unexpected rule definitions: %s", res.Body)
+		}
+		if canonical != "" && canonical != res.Body.String() {
+			t.Fatalf("GET %s returned a different rule catalog", path)
+		}
+		canonical = res.Body.String()
 	}
 }
 

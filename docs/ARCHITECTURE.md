@@ -2,7 +2,7 @@
 
 [文档索引](README.md) · [前端架构](frontend/ARCHITECTURE.md) · [扩展架构](browser-extensions/ARCHITECTURE.md) · [Go 后端架构](migration/ARCHITECTURE.md)
 
-[React 工作台](../frontend/src/WorkspaceApp.tsx)管理文件浏览、规则编辑和重命名交互，经[前端客户端](../frontend/src/api/client.ts)调用后端。浏览器扩展通过[浏览器消息](browser-extensions/ARCHITECTURE.md#消息与生命周期)请求工作台导航。Go 后端当前提供[健康检查](api/health/index.md)和 [Provider 定义](api/providers/index.md)。下列业务流程按[迁移进度](migration/PROGRESS.md)分阶段接入。
+[React 工作台](../frontend/src/WorkspaceApp.tsx)管理文件浏览、规则编辑和重命名交互，经[前端客户端](../frontend/src/api/client.ts)调用后端。浏览器扩展通过[浏览器消息](browser-extensions/ARCHITECTURE.md#消息与生命周期)请求工作台导航。Go 后端当前提供[健康检查](api/health/index.md)、[Provider 定义](api/providers/index.md)和[规则定义](api/rules/list.md)。下列业务流程按[迁移进度](migration/PROGRESS.md)分阶段接入。
 
 ## 后端基础设施
 
@@ -11,6 +11,12 @@
 [HTTP 层](../backend/internal/httpapi/)负责请求 ID、CORS、JSON 编解码和状态映射。[业务错误](../backend/internal/fault/error.go)区分公开诊断与内部原因。意外错误返回 HTTP 500，响应携带可关联日志的请求 ID。请求日志只记录已注册的路由模板、受限的方法名、状态和耗时。Debug 模式附加请求 ID，发生 panic 时记录应用函数及行号。
 
 [内置 Provider 元数据](../backend/internal/provider/builtin.json)同时供 Go 注册表和前端翻译检查使用。当前只接入能力查询。目录读取、OAuth 和重命名驱动随对应用例接入。
+
+## 规则引擎
+
+[规则注册表](../backend/internal/rules/registry.go)按[内置规则定义](../backend/internal/rules/builtin.json)的顺序注册规则，以内置定义响应 `GET /rules`；各规则使用强类型 Go 配置结构体执行严格 JSON 解码与校验，并通过单元测试保证与内置 Schema 一致。前端的翻译检查从该定义读取规则类型。
+
+`DecodeSpecs` 校验规则列表及单条规则的外层字段。`Registry.Prepare` 按请求顺序解析启用规则，应用默认值并校验配置。`Chain.Apply` 接收有序的名称和目录标志，使用同一个选中项位置执行该项的全部规则。序列编号和自定义规则按这个位置取值。发生规则错误时整批返回错误。预览服务接入后负责提供名称和选中顺序，并检查候选名称和冲突。参见[规则契约](api/rules/index.md)和[规则验收](DEVELOPMENT.md#规则引擎验收)。
 
 ## 核心流程
 

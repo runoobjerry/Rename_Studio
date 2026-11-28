@@ -26,7 +26,7 @@ go test -race ./...
 go vet ./...
 ```
 
-在同一终端启动服务。首次运行 Go 命令时会按 `go.mod` 和 `go.sum` 获取依赖。Windows 运行 race detector 需要启用 cgo 并具备兼容的 C 编译器。
+在同一终端启动服务。首次运行 Go 命令时会按 `go.mod` 和 `go.sum` 获取依赖。Windows 运行 race detector 需要 `windows/amd64` 工具链、启用 cgo，并具备兼容的 C 编译器。
 
 ```powershell
 go run ./cmd/rename-studio
@@ -46,6 +46,27 @@ macOS 使用 `curl`。健康检查应返回 HTTP 200、`{"status":"ok"}` 和 `X-
 从 `backend/` 启动时，服务按进程环境、`backend/.env`、仓库根目录 `.env` 的优先级读取设置。可配置字段见[迁移说明](migration/MIGRATION.md#兼容配置与用户状态)。[cache.toml](../backend/cache.toml) 设置目录缓存参数，非法配置会阻止启动。此阶段仅解析 `settings.json` 的路径，状态文件由后续连接模块管理。
 
 普通日志写入仓库的 `.runtime/logs/session-*/app.log`。使用 `go run ./cmd/rename-studio --debug` 记录 Debug 事件，使用 `--no-log` 关闭文件日志。也可设置 `RENAME_STUDIO_DEV_LOG_LEVEL=DEBUG` 或 `OFF`。按 Ctrl+C 停止服务，正常关闭的会话会生成 `.closed` 标记。新会话保留最近的 9 个其他会话，只清理更早、已关闭且内容符合预期的日志目录。日志目录不可用时，终端提示异常，HTTP 服务仍可启动。
+
+### 规则引擎验收
+
+在 Go 仓库的 `backend/` 运行规则和 HTTP 测试。规则测试使用[共享样本](../backend/internal/rules/testdata/compatibility.json)，覆盖有序规则链、Unicode、扩展名、编号、配置错误和条目顺序。HTTP 测试检查 `/rules` 和 `/api/rules` 的响应及规则顺序。
+
+```powershell
+go test ./internal/rules ./internal/httpapi
+go test ./...
+go test -race ./...
+go vet ./...
+```
+
+从同一目录核对参考仓库的提交。`git rev-parse` 输出应与[固定基线](migration/MIGRATION.md#python-参考基线)一致，`git diff` 不应输出参考后端的改动。使用已安装基线后端依赖的 Python 3.12 及以上解释器运行对照脚本，必要时用解释器的完整路径替换 `python`。脚本调用基线的规则注册表和规则引擎，比较同一份样本中的文件名、错误和规则定义。`-B` 禁止生成字节码缓存。运行只需要样本和规则代码。
+
+```powershell
+git -C ../../Rename_Studio rev-parse HEAD
+git -C ../../Rename_Studio diff HEAD -- backend
+python -B internal/rules/testdata/check_python.py ../../Rename_Studio
+```
+
+在 Go 仓库的 `frontend/` 运行 `npm run i18n:check`，核对注册规则所需的翻译键。完整前端检查使用 `npm run check`。
 
 ### React 前端
 

@@ -75,7 +75,7 @@ describe("translation validation", () => {
 });
 
 describe("code and registered metadata coverage", () => {
-  const metadataFile = () => join(root, "frontend/scripts/backend-i18n-keys.json");
+  const rulesFile = () => join(root, "backend/internal/rules/builtin.json");
 
   it("finds calls, conditional keys, notifications, phases and errors, and reports dynamic expressions", () => {
     const scan = scanSource(`const { t } = useTranslation("settings");
@@ -97,12 +97,12 @@ describe("code and registered metadata coverage", () => {
     expect(scanSource('const ui = <button aria-label="Untranslated">Press me</button>;', "Probe.tsx").errors).toHaveLength(2);
   });
 
-  it("requires translations for baseline rule types and provider fields", () => {
+  it("requires translations for registered rule types and provider fields", () => {
     const keys = [
       "rules:types.demo_rule.name", "rules:types.demo_rule.description", "providers:demo_provider.name",
       "providers:demo_provider.accountLabel", "providers:demo_provider.fields.raw_path.label",
     ];
-    write(metadataFile(), keys.slice(0, 2));
+    write(rulesFile(), [{ type: "demo_rule", config_schema: {} }]);
     write(join(root, "backend/internal/provider/builtin.json"), [
       { provider_type: "demo_provider", config_fields: [{ key: "raw_path" }] },
     ]);
@@ -112,10 +112,10 @@ describe("code and registered metadata coverage", () => {
     for (const key of keys) expect(errors).toContain(`missing required code/metadata key ${key}`);
   });
 
-  it("reports an absent or empty metadata list", () => {
-    expect(checkProject(root).errors.join("\n")).toContain("backend-i18n-keys.json: ENOENT");
-    write(metadataFile(), []);
-    expect(checkProject(root).errors.join("\n")).toContain("backend-i18n-keys.json: expected a non-empty array");
+  it("reports an absent or empty rule definition list", () => {
+    expect(checkProject(root).errors.join("\n")).toContain("backend/internal/rules/builtin.json: ENOENT");
+    write(rulesFile(), []);
+    expect(checkProject(root).errors.join("\n")).toContain("backend/internal/rules/builtin.json: expected a non-empty array");
   });
 
   it("checks the repository dictionaries and metadata keys together", () => {

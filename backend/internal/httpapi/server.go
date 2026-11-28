@@ -16,6 +16,7 @@ import (
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
@@ -37,13 +38,16 @@ type Server struct {
 	logger *logging.Logger
 }
 
-func New(origin string, catalog providerCatalog, logger *logging.Logger) *Server {
+func New(origin string, catalog providerCatalog, ruleRegistry *rules.Registry, logger *logging.Logger) *Server {
 	s := &Server{mux: http.NewServeMux(), origin: origin, logger: logger}
 	s.route("/health", methods{"GET": func(*http.Request) (any, error) {
 		return healthResponse{Status: "ok"}, nil
 	}})
 	s.route("/storage-providers", methods{"GET": func(*http.Request) (any, error) {
 		return catalog.Definitions(), nil
+	}})
+	s.route("/rules", methods{"GET": func(*http.Request) (any, error) {
+		return ruleRegistry.Definitions(), nil
 	}})
 	return s
 }

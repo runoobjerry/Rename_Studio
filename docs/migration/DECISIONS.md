@@ -29,7 +29,8 @@ Go 模块设在 `backend/`，与前端及扩展各自的开发工具链并列。
 | Go 入口显式装配实例，路由共享同一实例 | Python 在 `api/dependencies.py` 以进程级缓存装配。显式装配使测试可以隔离状态，并让根路径和 `/api` 在发布版共用连接、预览与进度。 |
 | 以使用场景划分 DTO、业务对象和状态文件结构 | Python Schema 同时服务路由、业务与持久化。Go 在各自边界做转换，公开字段、缺失和空值语义及持久化结构保持兼容。按基线校验模型处理严格与可忽略的额外字段。 |
 | 产品 API 沿用已登记的路由 | 基线另有 FastAPI 生成的文档 UI 和 OpenAPI 路由。已检查的 React 客户端和扩展依赖产品 API、`config_schema` 与消息协议。Go 首期以 API Markdown 和注册表满足这些调用，框架自带开发路由是否另行提供留待确认。 |
-| 规则适配保留各自的 Python 匹配语义 | 基线的搜索和替换使用字面文本。整词、固定词语边界与大小写转换分别按各实现核对。Go `regexp` 的 `\b` 使用 ASCII 边界；基线还使用 lookaround 表达 Unicode 边界，Go 用显式边界检查保留输出。具体 Unicode 映射及数值处理由样本裁定。[Go 正则语法](https://pkg.go.dev/regexp/syntax) |
+| 规则跟随 Go 标准库的 Unicode 版本（Go 1.26 为 Unicode 17.0） | 字面匹配使用显式的 Unicode 词边界和单码点忽略大小写匹配，整体大小写转换保留多码点展开及词尾 sigma。字符属性与简单大小写映射直接复用 Go 标准库 `unicode` 包，不再为 Python 3.12 基线的 Unicode 15.0 做人工降级；仅对 Unicode 15.1 至 17.0 新增或变更属性的码点存在有意差异（由 Go 单元测试覆盖），常规字符与现有 129 条共享样本一致。参见 [Unicode 数据](https://www.unicode.org/Public/17.0.0/ucd/SpecialCasing.txt)和[完整大小写数据](../../backend/internal/rules/unicode_data.go)。 |
+| 规则配置采用强类型 Go 结构体与严格 JSON 校验 | [内置定义](../../backend/internal/rules/builtin.json)继续作为 `GET /rules` 元数据与前端 i18n 检查的单一来源，由单元测试核对其字段、默认值、范围、可空性与额外字段策略。配置解码改为各规则的强类型 Go 结构体与统一严格 JSON 类型校验（布尔仅接受 `true`/`false`，整数仅接受无小数部分的 JSON 整数），不再模拟 Python/Pydantic 的宽松类型强转；校验错误保留 `details.errors` 的 `type`、`loc`、`msg` 结构，移除 Pydantic 文档链接与 Python 术语（非对象错误统一为 `object_type`，枚举错误统一为 `enum`）。序列编号在乘法前核对范围。运行对照见[规则引擎验收](../DEVELOPMENT.md#规则引擎验收)。 |
 | 本地写入与状态保存采用各自的系统原语 | 本地改名要求目标不被覆盖，状态保存要求同目录安全替换。Python `LocalDriver.rename` 在目标检查后调用路径改名，外部文件系统变化可发生在两步之间。Go 实现须以受限根目录和平台原语满足[约束](MIGRATION.md#业务与安全不变量)，由专项验证证明。`os.Root` 可限制逃逸，同时允许仍在根内的链接；`os.Rename` 可替换目标。两项行为都需结合各自的调用边界验证。[Go 文件访问边界](https://go.dev/blog/osroot) · [Go Rename](https://pkg.go.dev/os#Rename) |
 
 ## 待专项验证的决策
@@ -37,7 +38,6 @@ Go 模块设在 `backend/`，与前端及扩展各自的开发工具链并列。
 | 决策点 | 当前边界 |
 | --- | --- |
 | Windows/macOS 文件原语、状态替换和目录选择 | 以[专项验证](PROGRESS.md#专项技术验证)的系统实测确定链接拒绝、文件和目录无覆盖改名、仅大小写变化、原子状态替换和对话框实现。平台选择需覆盖发布目标实际使用的卷格式。 |
-| Unicode 映射、JSON 数值与 Schema 输出 | 以固定基线样本决定可复用库、手工兼容规则及 Schema 片段的维护方式。每条规则和 Provider 各有唯一的元数据注册入口。 |
 | OAuth 与 Provider 网络机制 | 基线区分业务请求恢复及授权交换、刷新。验证库的授权头与请求次数、传输层重送和重定向策略、分页与批子项校验后再确定适配实现。 |
 | 发布与启动器 | 保留 loopback、既有浏览器入口、就绪探测、关闭收尾与用户状态。具体打包、进程归属信号及 Windows/macOS 启动形态由发布验证确定。 |
 
@@ -45,6 +45,6 @@ Go 模块设在 `backend/`，与前端及扩展各自的开发工具链并列。
 
 ## 前端开发检查
 
-i18n 检查继续校验源码和翻译词典。Provider 名称、账号标签和配置字段的翻译键直接取自 [Go 注册元数据](../../backend/internal/provider/builtin.json)。规则类型继续使用[基线键清单](../../frontend/scripts/backend-i18n-keys.json)，在规则注册表迁移时接入实际数据。
+i18n 检查继续校验源码和翻译词典。Provider 翻译键取自 [Provider 定义](../../backend/internal/provider/builtin.json)，规则的名称和说明翻译键取自[规则定义](../../backend/internal/rules/builtin.json)。
 
 Frontend CI 将 `backend/` 的 PR 变更交给完整前端检查。纯翻译变更继续使用原有分流。

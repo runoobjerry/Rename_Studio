@@ -182,15 +182,18 @@ export function checkProject(root = projectRoot) {
     scan.dynamic.forEach((key) => dynamic.add(key));
     result.errors.push(...scan.errors);
   }
-  const metadataPath = "frontend/scripts/backend-i18n-keys.json";
+  const rulesPath = "backend/internal/rules/builtin.json";
   try {
-    const keys = parseJson(readFileSync(join(root, metadataPath), "utf8"));
-    if (!Array.isArray(keys) || !keys.length || keys.some((key) => typeof key !== "string" || !key.trim())) {
-      throw new Error("expected a non-empty array of translation keys");
+    const rules = parseJson(readFileSync(join(root, rulesPath), "utf8"));
+    if (!Array.isArray(rules) || !rules.length || rules.some((rule) => typeof rule?.type !== "string" || !rule.type.trim())) {
+      throw new Error("expected a non-empty array of rule definitions with a type");
     }
-    keys.forEach((key) => required.add(key));
+    for (const { type } of rules) {
+      required.add(`rules:types.${type}.name`);
+      required.add(`rules:types.${type}.description`);
+    }
   } catch (error) {
-    result.errors.push(`${metadataPath}: ${error.message}`);
+    result.errors.push(`${rulesPath}: ${error.message}`);
   }
   const providersPath = "backend/internal/provider/builtin.json";
   try {
