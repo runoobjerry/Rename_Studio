@@ -1,8 +1,8 @@
 # Go 后端架构
 
-[文档索引](../README.md) · [系统架构](../ARCHITECTURE.md) · [迁移说明](MIGRATION.md) · [迁移决策](DECISIONS.md) · [阶段进度](PROGRESS.md)
+[文档索引](../README.md) · [系统架构](../ARCHITECTURE.md) · [迁移说明](MIGRATION.md) · [迁移决策](DECISIONS.md) · [阶段进度](PROGRESS/index.md)
 
-本文记录固定 Python 基线中的后端职责和 Go 目标结构。已实现的 HTTP、配置、日志和 Provider 注册关系见[系统架构](../ARCHITECTURE.md#后端基础设施)。其余包随对应业务接入，验收状态见[迁移进度](PROGRESS.md)。
+本文记录固定 Python 基线中的后端职责和 Go 目标结构。已实现的 HTTP、配置、日志和 Provider 注册关系见[系统架构](../ARCHITECTURE.md#后端基础设施)。其余包随对应业务接入，验收状态见[迁移进度](PROGRESS/index.md)。
 
 ## Python 基线职责与依赖
 

@@ -2,7 +2,7 @@
 
 [开发文档索引](../README.md) · [系统架构](../ARCHITECTURE.md) · [前端架构](../frontend/ARCHITECTURE.md) · [Go 后端架构](../migration/ARCHITECTURE.md)
 
-本文记录 Python 基线与 React 前端之间的 HTTP 契约，供 Go 后端按资源实现和验收。各页维护接口路径、字段、枚举值和错误码。已迁移范围见[迁移进度](../migration/PROGRESS.md)。
+本文记录 Python 基线与 React 前端之间的 HTTP 契约，供 Go 后端按资源实现和验收。各页维护接口路径、字段、枚举值和错误码。已迁移范围见[迁移进度](../migration/PROGRESS/index.md)。
 
 ## 全局说明
 

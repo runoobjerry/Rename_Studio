@@ -24,7 +24,7 @@ npm run build:dev
 
 ## 本地加载与调试
 
-包含目录读取的联调需要可用的本体服务。Go 后端的实现状态见[迁移进度](../migration/PROGRESS.md)。
+包含目录读取的联调需要可用的本体服务。Go 后端的实现状态见[迁移进度](../migration/PROGRESS/index.md)。
 
 1. 在 `chrome://extensions` 或 `edge://extensions` 启用开发者模式，点击“加载已解压的扩展”，选择对应构建目录。
 2. 启动配套模式的本体，只保留一个可用标签页；开发版与发布版扩展不要同时启用。

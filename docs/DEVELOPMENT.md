@@ -1,6 +1,6 @@
 # 开发环境
 
-[文档索引](README.md) · [Go 后端架构](migration/ARCHITECTURE.md) · [阶段进度](migration/PROGRESS.md)
+[文档索引](README.md) · [Go 后端架构](migration/ARCHITECTURE.md) · [阶段进度](migration/PROGRESS/index.md)
 
 | 工具 | 要求 |
 | --- | --- |

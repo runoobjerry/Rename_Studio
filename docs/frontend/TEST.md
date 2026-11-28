@@ -23,7 +23,7 @@
 
 数据工厂、可控异步响应和接线工具位于 [src/test](../../frontend/src/test)。Hook 场景保留真实 QueryClient 与 Store，组件测试验证用户入口，工作台测试承接跨模块关系；可变场景显式安装/清理生命周期，不并发共享。异步断言等待目标 DOM 状态更新。
 
-用户在 `frontend/` 执行 `npm run check`，覆盖翻译静态检查、Vitest、TypeScript 与 Vite 构建。单个测试文件可用 `npm test -- <测试文件>` 执行。安装与开发环境见[开发环境](../DEVELOPMENT.md#环境与开发启动)，脚本以 [package.json](../../frontend/package.json) 为准。迁移阶段的验证结果见[迁移进度](../migration/PROGRESS.md)。
+用户在 `frontend/` 执行 `npm run check`，覆盖翻译静态检查、Vitest、TypeScript 与 Vite 构建。单个测试文件可用 `npm test -- <测试文件>` 执行。安装与开发环境见[开发环境](../DEVELOPMENT.md#环境与开发启动)，脚本以 [package.json](../../frontend/package.json) 为准。迁移阶段的验证结果见[迁移进度](../migration/PROGRESS/index.md)。
 
 [Frontend CI](../../.github/workflows/frontend-ci.yml) 在 PR 与手动触发时上报同一检查，由 [ci-scope](../../frontend/scripts/ci-scope.mjs) 区分无关变更、纯翻译和完整检查。规则和 Provider 翻译键的检查依据见[迁移决策](../migration/DECISIONS.md#前端开发检查)。本地运行权限见[根级指令](../../AGENTS.md#验证与交付)。
 

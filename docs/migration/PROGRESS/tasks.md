@@ -1,0 +1,25 @@
+# 迁移任务与测试映射
+
+[迁移进度](index.md) · [迁移说明](../MIGRATION.md) · [Go 后端架构](../ARCHITECTURE.md) · [专项技术验证](verifications.md)
+
+HTTP 与进程基础设施（阶段 02）及规则引擎（阶段 03）已通过用户验收。Python 测试相对于固定提交的 [`backend/tests/`](https://github.com/runoobjerry/Rename_Studio/tree/e3cffab2054219c19fdf1cea7cf5a0191e6a505e/backend/tests)。按任务迁移可观察结果与故障分支。同一文件中的跨模块场景按最早具备完整调用链的任务验收。查找基线实现见[职责与依赖表](../ARCHITECTURE.md#python-基线职责与依赖)。
+
+## 任务与测试对照
+
+| Go 任务与前置依赖 | Python 测试及应继承的场景 | Go 验收入口 |
+| --- | --- | --- |
+| **HTTP 与进程骨架**。阶段 02 已通过用户验收。 | `test_api.py` 的标准校验错误与移除路由；`test_logging.py` 的日志格式、级别与异常脱敏。健康检查以 API 文档为依据。 | `cmd/rename-studio`、`app`、`httpapi`、`fault`。用 `httptest` 验证 `GET /health`、HTTP 200 与 JSON、CORS 和错误编码。用户联调 Vite `/api/health`。 |
+| **配置、连接与应用设置**。依赖 HTTP 骨架的 DTO 和错误形状；可用测试 Provider 验证状态。 | `test_storage_connections.py` 的首次初始化、Documents、损坏状态、失败保存、无变化提交、名称变更、默认连接保护、跨账号默认目录、PATCH 与重置。OAuth 和预览清理由依赖任务补验。 | `config`、`statefile`、`storage`、连接和设置 API。用隔离的 v3 状态样本双向读取，注入保存失败，检查旧状态与凭据，验证忙碌及版本检查。 |
+| **本地 Provider 与目录选择**。依赖连接能力和[本地文件专项验证](verifications.md#验证清单)。 | `test_local_provider.py` 的排序、路径边界、保留名、链接与 Junction、已占用目标、硬链接、目录改名和 OS 错误分类；`test_api.py` 的仅大小写变化；`test_storage_connections.py` 的草稿选择无写入。 | `provider/local`、`folderpicker`、两个选择接口。用临时文件树验证无覆盖、链接策略、身份变化和目录内项目不被改动；用户在 Windows/macOS 验证原生选择与取消。 |
+| **规则与元数据**。阶段 03 已通过用户验收。 | `test_rename_engine.py` 的配置解析、有序链及空规则，七份规则测试中的参数化输入、Unicode、扩展名和返回值，以及 `test_api.py` 的元数据、严格整数与结果顺序。 | [共享样本与验收命令](../../DEVELOPMENT.md#规则引擎验收)。 |
+| **目录读取与缓存**。依赖连接快照、Provider 目录能力；并发边界可用测试驱动先行。 | `test_directory_cache.py`、`test_directory_service.py` 的 TTL / LRU、合并读取、等待者取消、迟到失败、别名与祖先、刷新、revision 及写入协调。云盘各自场景见下表对应任务。 | `directory` 和目录 API。用可控时钟与同步点验证四种模式、连接隔离、在途读代次和修补范围。云盘接入后补验真实位置与完整分页。 |
+| **重命名预览**。依赖目录、规则和 Provider 命名能力。 | `test_preview_service.py` 的只读、有序源项、重复 ID、重复目标、同目录已有项目、链接与过期；`test_api.py` 的替换、失败保留及释放；`test_storage_rename_contract.py` 的多个重名所有者与 Provider 权限。 | `rename` 预览与快照、预览 API。核对逐项数组、快照副本、revision 和冲突集合。重置、替换、释放与过期均按固定契约验证。 |
+| **批量执行与进度**。依赖预览、实时目录读取和连接占用。 | `test_execute_service.py` 的复核、消费、进度、部分失败及目录改名；`test_storage_rename_contract.py` 的分组边界、完成顺序、未知暂停补组、取消与收尾；`test_api.py` 的未知 HTTP 结果、进度和有序预览执行。 | `rename` 调度、进度与执行 API。构造写后断线、未知恢复失败、确认名称不同、多个在途组与取消；核对各项结果、补组行为和缓存。 |
+| **单项直接执行**。依赖连接占用与 Provider 单项读写；与批量相交的互斥场景在两者就绪后验收。 | `test_single_rename_service.py` 的未知核对、旧 revision、忙碌及取消；`test_storage_rename_contract.py` 的名称限制、权限及无重放；`test_api.py` 的独立输入、同名、权限和错误响应。 | `rename` 单项与单项 API。验证原名仅为上下文、`RenameFile` 可无显示路径、不消费预览，以及单项与批量不能同时占用同一连接。 |
+| **OneDrive**。依赖连接和对应目录、读写能力接口。 | `test_onedrive_auth.py` 的个人账号、PKCE 与身份；`test_onedrive_provider.py` 的分页、真实 ID、路径提示、批子项、并发上限、明确拒绝、坏元数据和未知；`test_storage_connections.py` 的通用授权提交保护。 | `provider/onedrive` 与授权、目录、改名接口。用本地 HTTP 替身核对 Graph 编解码、请求次数和错误映射，用户用测试账号联调。 |
+| **Google Drive**。依赖连接和对应目录、读写能力接口。 | `test_google_drive_auth.py` 的密钥隔离、状态校验、换号、迟到提交、失败保存及刷新；`test_google_drive_provider.py` 的 My Drive 限制、祖先与分页、multipart、只重试明确拒绝、未知核对和权限。 | `provider/googledrive` 与授权、目录、改名接口。用本地 HTTP 替身核对 multipart、预算、冷却、401/403/429 分类与未知分支，用户用测试账号联调。 |
+| **发布、前端与扩展联调**。依赖完整 API 和目标平台专项结果。 | `test_logging.py` 的脱敏场景、[基线后端验收](https://github.com/runoobjerry/Rename_Studio/blob/e3cffab2054219c19fdf1cea7cf5a0191e6a505e/docs/backend/TEST.md)的实际启动与关闭场景，以及现存前端、扩展测试。 | 核对同进程根路径和 `/api`、WebUI 静态文件、OAuth 弹窗、导航账号与实时目录、复核失败、未知恢复、用户状态保留和打包排除项。[前端测试](../../frontend/TEST.md) · [扩展验证](../../browser-extensions/DEVELOPMENT.md#验证) |
+
+## 测试设计约定
+
+`provider_fixtures.py` 中的虚构 Provider 配置和可控冷却时钟可作为协议测试设计依据。客户端契约优先从基线提取脱敏的 HTTP 请求及响应样本。并发测试使用可控同步点复现顺序，写入测试使用临时目录或本地 HTTP 替身。按任务保留现有测试断言所验证的行为。

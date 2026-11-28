@@ -1,6 +1,6 @@
 # 迁移决策
 
-[文档索引](../README.md) · [迁移说明](MIGRATION.md) · [Go 后端架构](ARCHITECTURE.md) · [阶段进度](PROGRESS.md)
+[文档索引](../README.md) · [迁移说明](MIGRATION.md) · [Go 后端架构](ARCHITECTURE.md) · [阶段进度](PROGRESS/index.md)
 
 ## Go 模块和版本
 
@@ -20,7 +20,7 @@ Go 模块设在 `backend/`，与前端及扩展各自的开发工具链并列。
 | 文本与系统接口 | 名称处理优先以 `unicode`、`strings` 和码点索引实现。`golang.org/x/text` 用于专项样本证实需要的完整大小写映射或 Unicode 归一化。可用的系统文件原语在本地 Provider 封装，`golang.org/x/sys` 按已确认的 Windows/macOS 能力引入。 |
 | 测试与交付 | 使用 `testing`、`net/http/httptest`、`t.TempDir` 与可控时间和同步点。发布方向为各平台 Go 可执行文件、现有构建后的 WebUI 静态资源及启动入口；沿用随包的 `frontend/dist` 布局。归档保留许可和校验和。 |
 
-阶段 02 在[模块文件](../../backend/go.mod)固定 TOML 解码器和 `golang.org/x/sys` 版本。缓存配置保留键名大小写及 TOML 原始值类型，再逐字段校验。Windows 通过 Known Folder API 获取当前用户的 Documents 路径，保留目录重定向。运行结果见[阶段进度](PROGRESS.md)。[标准 HTTP Transport](https://pkg.go.dev/net/http#Transport) · [TOML 解码器](https://pkg.go.dev/github.com/pelletier/go-toml/v2) · [Unicode 大小写](https://pkg.go.dev/golang.org/x/text/cases) · [OAuth2](https://pkg.go.dev/golang.org/x/oauth2)
+阶段 02 在[模块文件](../../backend/go.mod)固定 TOML 解码器和 `golang.org/x/sys` 版本。缓存配置保留键名大小写及 TOML 原始值类型，再逐字段校验。Windows 通过 Known Folder API 获取当前用户的 Documents 路径，保留目录重定向。运行结果见[阶段进度](PROGRESS/index.md)。[标准 HTTP Transport](https://pkg.go.dev/net/http#Transport) · [TOML 解码器](https://pkg.go.dev/github.com/pelletier/go-toml/v2) · [Unicode 大小写](https://pkg.go.dev/golang.org/x/text/cases) · [OAuth2](https://pkg.go.dev/golang.org/x/oauth2)
 
 ## 已确定的实现差异
 
@@ -37,11 +37,11 @@ Go 模块设在 `backend/`，与前端及扩展各自的开发工具链并列。
 
 | 决策点 | 当前边界 |
 | --- | --- |
-| Windows/macOS 文件原语、状态替换和目录选择 | 以[专项验证](PROGRESS.md#专项技术验证)的系统实测确定链接拒绝、文件和目录无覆盖改名、仅大小写变化、原子状态替换和对话框实现。平台选择需覆盖发布目标实际使用的卷格式。 |
+| Windows/macOS 文件原语、状态替换和目录选择 | 以[专项验证](PROGRESS/verifications.md)的系统实测确定链接拒绝、文件和目录无覆盖改名、仅大小写变化、原子状态替换和对话框实现。平台选择需覆盖发布目标实际使用的卷格式。 |
 | OAuth 与 Provider 网络机制 | 基线区分业务请求恢复及授权交换、刷新。验证库的授权头与请求次数、传输层重送和重定向策略、分页与批子项校验后再确定适配实现。 |
 | 发布与启动器 | 保留 loopback、既有浏览器入口、就绪探测、关闭收尾与用户状态。具体打包、进程归属信号及 Windows/macOS 启动形态由发布验证确定。 |
 
-后续如需改变公开契约、安全语义或用户可见行为，应记录基线证据、影响和验收条件，再按 [AGENTS.md](../../AGENTS.md#迁移原则)确认。迁移任务和专项验证的当前状态见[迁移进度](PROGRESS.md)。
+后续如需改变公开契约、安全语义或用户可见行为，应记录基线证据、影响和验收条件，再按 [AGENTS.md](../../AGENTS.md#迁移原则)确认。迁移任务和专项验证的当前状态见[迁移进度](PROGRESS/index.md)。
 
 ## 前端开发检查
 

@@ -2,7 +2,7 @@
 
 从 OneDrive 或 Google Drive 网页一键打开 Rename Studio 中对应账号的当前目录，省去手动查找。
 
-以下使用说明对应已发布的 Python 版及配套扩展。Go 版联调进展见[迁移进度](../migration/PROGRESS.md)。
+以下使用说明对应已发布的 Python 版及配套扩展。Go 版联调进展见[迁移进度](../migration/PROGRESS/index.md)。
 
 [项目主页](../../README.md) · [原项目 Releases](https://github.com/runoobjerry/Rename_Studio/releases) · [扩展架构](ARCHITECTURE.md) · [扩展开发](DEVELOPMENT.md) · [开发知识库](../README.md)
 

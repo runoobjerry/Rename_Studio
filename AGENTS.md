@@ -20,7 +20,7 @@ Rename Studio 正在将 Python 后端迁移至 Go。以现有业务行为、API 
 | 迁移范围、基线与兼容要求 | `docs/migration/MIGRATION.md` |
 | Go 目标架构 | `docs/migration/ARCHITECTURE.md` |
 | 迁移决策与有意差异 | `docs/migration/DECISIONS.md` |
-| 阶段进度与验收 | `docs/migration/PROGRESS.md` |
+| 阶段进度与验收 | `docs/migration/PROGRESS/index.md` |
 | 共享技术资料 | `docs/README.md` |
 | HTTP 契约 | `docs/api/README.md` |
 | 前端任务 | `frontend/AGENTS.md` |
