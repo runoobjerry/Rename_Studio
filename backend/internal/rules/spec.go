@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/jsonvalue"
 )
 
 const maxRules = 20
@@ -52,7 +53,7 @@ func DecodeSpecs(raw json.RawMessage) ([]Spec, error) {
 		}
 		var fields map[string]json.RawMessage
 		_ = json.Unmarshal(trimmed, &fields)
-		kind, ok := jsonString(fields["type"])
+		kind, ok := jsonvalue.String(fields["type"])
 		switch {
 		case fields["type"] == nil:
 			issues = append(issues, issue{Type: "missing", Loc: fieldLoc(i, "type"), Msg: "Field required", Input: entry})

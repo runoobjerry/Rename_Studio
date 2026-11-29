@@ -220,6 +220,36 @@ func TestRequestValidation(t *testing.T) {
 	}
 }
 
+func TestJSONTypeValidationDiagnostics(t *testing.T) {
+	s := newServer(t, io.Discard, false)
+	const listPath = "/api/storages/default-local/files/list"
+	for _, tc := range []struct {
+		path string
+		body string
+		want validationIssue
+	}{
+		{listPath, `[]`, validationIssue{"model_attributes_type", []any{"body"}, "Input should be a valid JSON object"}},
+		{listPath, `{"location":[]}`, validationIssue{"model_attributes_type", []any{"body", "location"}, "Input should be a valid JSON object"}},
+		{listPath, `{"location":{"kind":"unknown"}}`, validationIssue{"union_tag_invalid", []any{"body", "location", "kind"}, "kind must be one of 'root', 'id', or 'path'"}},
+		{"/api/storages", `{"provider_type":"local","name":"Local","config":[]}`,
+			validationIssue{"dict_type", []any{"body", "config"}, "Input should be a valid JSON object"}},
+		{"/api/storages/default-local/rename/single/execute", `{"operation_id":42,"revision":1,"file_id":"demo.txt","original_name":"demo.txt","target_name":"new.txt"}`,
+			validationIssue{"uuid_type", []any{"body", "operation_id"}, "UUID input must be a string"}},
+	} {
+		res := send(s, "POST", tc.path, tc.body, nil)
+		var envelope struct {
+			Error struct {
+				Code    fault.Code
+				Details struct{ Errors []validationIssue }
+			}
+		}
+		if res.Code != 422 || json.Unmarshal(res.Body.Bytes(), &envelope) != nil ||
+			envelope.Error.Code != fault.RequestValidation || !reflect.DeepEqual(envelope.Error.Details.Errors, []validationIssue{tc.want}) {
+			t.Fatalf("%s %s: expected issue %+v, got %d %s", tc.path, tc.body, tc.want, res.Code, res.Body)
+		}
+	}
+}
+
 func TestErrorMapping(t *testing.T) {
 	groups := map[int][]fault.Code{
 		400: {fault.Application}, 401: {fault.Authentication}, 403: {fault.PermissionDenied},

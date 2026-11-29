@@ -17,3 +17,9 @@
 | 静态检查 | 对照固定基线 `e3cffab2054219c19fdf1cea7cf5a0191e6a505e` 逐行核对 `preview_store.py`、`preview_service.py`、`write_outcome.py`、`batch_execute_service.py`、`single_rename_service.py`、`schemas/rename*.py`、`api/{router,storage_router}.py` 与 5 份基线测试文件；逐文件核对导入、窄接口签名、锁顺序无环（`batchSem` → 叶子锁与 `Cache.mu`、`Manager.mu` 分离）、Go 协程竞态确定性及前端 `frontend/src/api/client.ts` 与 `types/index.ts` 的全部本地重命名契约；完成过度防御专项审查并精简 6 处冗余深拷贝、不可达死分支、非 `*fault.Error` 降级兜底与可简化控制流；确认参考仓库 `Rename_Studio` 未修改。 |
 | 运行验收 | 用户于 2026 年 11 月 29 日确认阶段 07 验收通过并批准提交，达成里程碑 M1（Go 版本实现本地文件完整重命名业务闭环，完成与现有 React 前端的首次完整集成测试）。验收步骤见[重命名业务服务与前后端集成验收](../../DEVELOPMENT.md#重命名业务服务与前后端集成验收)；依赖真实云盘 ID、分页及限流的回归场景待 OneDrive 与 Google Drive Provider 接入后补验。 |
 | 下游依赖 | 阶段 07 验收通过后，本地文件源全链路（浏览、目录选择、规则配置、预览、批量执行、进度轮询、单项快速改名、偏好与工厂重置）已完整可用；后续可并行推进 OneDrive 与 Google Drive Provider 及 OAuth 迁移。 |
+
+## JSON 解析维护
+
+HTTP 请求与规则配置通过 [`internal/jsonvalue`](../../../backend/internal/jsonvalue/scalar.go) 共用字符串、布尔值、`null` 和严格整数的解析逻辑。各入口继续处理字段是否提交、数值范围和错误诊断。已静态核对调用点及整数溢出分支，补充单项 `revision` 和序列化规则的回归用例。Go 测试和 `go vet` 待用户在 [Go 后端验收](../../DEVELOPMENT.md#go-后端) 中执行。
+
+HTTP 校验文案使用 JSON 对象、位置字段 `kind` 和 UUID 字符串来描述输入要求。静态核对确认校验分支、HTTP 状态、错误类型和字段位置沿用现有契约。已补充错误响应测试用例，待运行验证。

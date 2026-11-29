@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/jsonvalue"
 )
 
 type issue struct {
@@ -123,7 +125,7 @@ func (r *objectReader) integer(name string, fallback, minVal, maxVal int) int {
 // nullableInt returns nil when the field is omitted or explicitly null.
 func (r *objectReader) nullableInt(name string, minVal, maxVal int) *int {
 	raw, ok := r.lookup(name)
-	if !ok || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+	if !ok || jsonvalue.IsNull(raw) {
 		return nil
 	}
 	v, problem := parseStrictInt(raw, minVal, maxVal)
@@ -157,24 +159,16 @@ func (r *objectReader) forbidExtra() {
 }
 
 func parseStrictBool(raw json.RawMessage) (bool, *issue) {
-	switch string(bytes.TrimSpace(raw)) {
-	case "true":
-		return true, nil
-	case "false":
-		return false, nil
-	default:
+	value, ok := jsonvalue.Bool(raw)
+	if !ok {
 		return false, configIssue("bool_type", "Input should be a valid boolean", nil)
 	}
+	return value, nil
 }
 
 func parseStrictInt(raw json.RawMessage, minVal, maxVal int) (int, *issue) {
-	trimmed := bytes.TrimSpace(raw)
-	if !isJSONInteger(trimmed) {
-		return 0, configIssue("int_type", "Input should be a valid integer", nil)
-	}
-	// ParseInt saturates to MinInt64/MaxInt64 with ErrRange on overflow.
-	// All rule bounds fit inside int64, so oversized integers report the exact bound error.
-	n, err := strconv.ParseInt(string(trimmed), 10, 64)
+	// Use the saturated value on overflow to report the rule's bound error.
+	n, err := jsonvalue.Int(raw, 64)
 	if err != nil && !errors.Is(err, strconv.ErrRange) {
 		return 0, configIssue("int_type", "Input should be a valid integer", nil)
 	}
@@ -187,26 +181,8 @@ func parseStrictInt(raw json.RawMessage, minVal, maxVal int) (int, *issue) {
 	return int(n), nil
 }
 
-func isJSONInteger(raw []byte) bool {
-	if len(raw) == 0 {
-		return false
-	}
-	if raw[0] == '-' {
-		raw = raw[1:]
-		if len(raw) == 0 {
-			return false
-		}
-	}
-	for _, b := range raw {
-		if b < '0' || b > '9' {
-			return false
-		}
-	}
-	return true
-}
-
 func parseString(raw json.RawMessage, maxLen int) (string, *issue) {
-	str, ok := jsonString(raw)
+	str, ok := jsonvalue.String(raw)
 	if !ok {
 		return "", configIssue("string_type", "Input should be a valid string", nil)
 	}
@@ -218,7 +194,7 @@ func parseString(raw json.RawMessage, maxLen int) (string, *issue) {
 }
 
 func parseEnum(raw json.RawMessage, options []string) (string, *issue) {
-	str, ok := jsonString(raw)
+	str, ok := jsonvalue.String(raw)
 	if ok && slices.Contains(options, str) {
 		return str, nil
 	}
@@ -231,18 +207,6 @@ func parseEnum(raw json.RawMessage, options []string) (string, *issue) {
 		expected = strings.Join(parts[:last], ", ") + " or " + parts[last]
 	}
 	return "", configIssue("enum", "Input should be "+expected, map[string]any{"expected": expected})
-}
-
-func jsonString(raw json.RawMessage) (string, bool) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '"' {
-		return "", false
-	}
-	var value string
-	if err := json.Unmarshal(trimmed, &value); err != nil {
-		return "", false
-	}
-	return value, true
 }
 
 func plural(n int) string {

@@ -13,8 +13,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/jsonvalue"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
+
+const jsonObjectTypeMessage = "Input should be a valid JSON object"
 
 // Validation issues contain public diagnostics only. In particular, private
 // storage and settings bodies cannot enter the response through input or ctx.
@@ -64,7 +67,7 @@ func readObject(r io.Reader) (map[string]json.RawMessage, error) {
 		return nil, invalidBody("json_invalid", "JSON decode error", utf8.RuneCount(raw[:len(raw)-len(extra)]))
 	}
 	if err != nil {
-		return nil, invalidBody("model_attributes_type", "Input should be a valid dictionary or object to extract fields from")
+		return nil, invalidBody("model_attributes_type", jsonObjectTypeMessage)
 	}
 	if fields == nil {
 		return nil, invalidBody("missing", "Field required")
@@ -98,7 +101,7 @@ func newBodyDecoder(r io.Reader) (*objectDecoder, error) {
 func (d *objectDecoder) subObject(raw json.RawMessage, loc ...any) (*objectDecoder, bool) {
 	fields, ok := decodeObjectMap[json.RawMessage](raw)
 	if !ok {
-		d.addIssue("model_attributes_type", "Input should be a valid dictionary or object to extract fields from", loc...)
+		d.addIssue("model_attributes_type", jsonObjectTypeMessage, loc...)
 		return nil, false
 	}
 	return &objectDecoder{
@@ -172,7 +175,7 @@ func (d *objectDecoder) optionalString(name string, minLen, maxLen int) (string,
 
 func (d *objectDecoder) optionalNullableString(name string, minLen, maxLen int) (*string, bool) {
 	raw, ok := d.lookup(name)
-	if !ok || isJSONNull(raw) {
+	if !ok || jsonvalue.IsNull(raw) {
 		return nil, true
 	}
 	s, valid := d.parseBoundedString(raw, minLen, maxLen, name)
@@ -184,7 +187,7 @@ func (d *objectDecoder) optionalNullableString(name string, minLen, maxLen int) 
 
 func (d *objectDecoder) optionalNullableClientSecret(name string) (*string, bool) {
 	raw, ok := d.lookup(name)
-	if !ok || isJSONNull(raw) {
+	if !ok || jsonvalue.IsNull(raw) {
 		return nil, true
 	}
 	s, valid := d.parseBoundedString(raw, 1, storage.MaxClientSecretRunes, name)
@@ -204,7 +207,7 @@ func (d *objectDecoder) optionalEnum(name string, valid func(string) bool, messa
 	if !ok {
 		return "", false
 	}
-	s, isStr := decodeString(raw)
+	s, isStr := jsonvalue.String(raw)
 	if !isStr || !valid(s) {
 		d.addIssue("enum", message, name)
 		return "", false
@@ -217,7 +220,7 @@ func (d *objectDecoder) optionalBool(name string) (bool, bool) {
 	if !ok {
 		return false, false
 	}
-	b, valid := decodeStrictBool(raw)
+	b, valid := jsonvalue.Bool(raw)
 	if !valid {
 		d.addIssue("bool_type", "Input should be a valid boolean", name)
 		return false, false
@@ -233,7 +236,7 @@ func (d *objectDecoder) requiredMap(name string) (map[string]any, bool) {
 	}
 	m, valid := decodeObjectMap[any](raw)
 	if !valid {
-		d.addIssue("dict_type", "Input should be a valid dictionary", name)
+		d.addIssue("dict_type", jsonObjectTypeMessage, name)
 		return nil, false
 	}
 	return m, true
@@ -241,12 +244,12 @@ func (d *objectDecoder) requiredMap(name string) (map[string]any, bool) {
 
 func (d *objectDecoder) optionalNullableMap(name string) (map[string]any, bool) {
 	raw, ok := d.lookup(name)
-	if !ok || isJSONNull(raw) {
+	if !ok || jsonvalue.IsNull(raw) {
 		return nil, true
 	}
 	m, valid := decodeObjectMap[any](raw)
 	if !valid {
-		d.addIssue("dict_type", "Input should be a valid dictionary", name)
+		d.addIssue("dict_type", jsonObjectTypeMessage, name)
 		return nil, false
 	}
 	return m, true
@@ -259,7 +262,7 @@ func (d *objectDecoder) optionalRawMap(name string) (map[string]json.RawMessage,
 	}
 	m, valid := decodeObjectMap[json.RawMessage](raw)
 	if !valid {
-		d.addIssue("dict_type", "Input should be a valid dictionary", name)
+		d.addIssue("dict_type", jsonObjectTypeMessage, name)
 		return nil, false
 	}
 	return m, true
@@ -278,6 +281,8 @@ func (d *objectDecoder) requiredLocation(name string) (storage.Location, bool, e
 }
 
 func (d *objectDecoder) decodeLocation(raw json.RawMessage, loc ...any) (storage.Location, bool, error) {
+	const kindMessage = "kind must be one of 'root', 'id', or 'path'"
+
 	sub, ok := d.subObject(raw, loc...)
 	if !ok {
 		return storage.Location{}, false, nil
@@ -287,9 +292,9 @@ func (d *objectDecoder) decodeLocation(raw json.RawMessage, loc ...any) (storage
 		sub.addIssue("missing", "Field required", "kind")
 		return storage.Location{}, false, nil
 	}
-	kind, isStr := decodeString(rawKind)
+	kind, isStr := jsonvalue.String(rawKind)
 	if !isStr {
-		sub.addIssue("union_tag_invalid", "Input tag should be 'root', 'id' or 'path'", "kind")
+		sub.addIssue("union_tag_invalid", kindMessage, "kind")
 		return storage.Location{}, false, nil
 	}
 
@@ -324,13 +329,13 @@ func (d *objectDecoder) decodeLocation(raw json.RawMessage, loc ...any) (storage
 		}
 		return storage.PathLocation(normalized), true, nil
 	default:
-		sub.addIssue("union_tag_invalid", "Input tag should be 'root', 'id' or 'path'", "kind")
+		sub.addIssue("union_tag_invalid", kindMessage, "kind")
 		return storage.Location{}, false, nil
 	}
 }
 
 func (d *objectDecoder) parseBoundedString(raw json.RawMessage, minLen, maxLen int, loc ...any) (string, bool) {
-	s, ok := decodeString(raw)
+	s, ok := jsonvalue.String(raw)
 	if !ok {
 		d.addIssue("string_type", "Input should be a valid string", loc...)
 		return "", false
@@ -366,33 +371,6 @@ func decodeObjectMap[V any](raw json.RawMessage) (map[string]V, bool) {
 	return m, true
 }
 
-func decodeString(raw json.RawMessage) (string, bool) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '"' {
-		return "", false
-	}
-	var s string
-	if err := json.Unmarshal(trimmed, &s); err != nil {
-		return "", false
-	}
-	return s, true
-}
-
-func decodeStrictBool(raw json.RawMessage) (bool, bool) {
-	switch string(bytes.TrimSpace(raw)) {
-	case "true":
-		return true, true
-	case "false":
-		return false, true
-	default:
-		return false, false
-	}
-}
-
-func isJSONNull(raw json.RawMessage) bool {
-	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
-}
-
 func (d *objectDecoder) requiredStringSlice(name string, minItems int) ([]string, bool) {
 	raw, ok := d.lookup(name)
 	if !ok {
@@ -416,7 +394,7 @@ func (d *objectDecoder) requiredStringSlice(name string, minItems int) ([]string
 	out := make([]string, len(entries))
 	valid := true
 	for i, entry := range entries {
-		s, isStr := decodeString(entry)
+		s, isStr := jsonvalue.String(entry)
 		if !isStr {
 			d.addIssue("string_type", "Input should be a valid string", name, i)
 			valid = false
@@ -443,14 +421,9 @@ func (d *objectDecoder) requiredInt(name string, minVal int) (int, bool) {
 		d.addIssue("missing", "Field required", name)
 		return 0, false
 	}
-	trimmed := bytes.TrimSpace(raw)
-	if !isStrictJSONInt(trimmed) {
-		d.addIssue("int_type", "Input should be a valid integer", name)
-		return 0, false
-	}
-	n, err := strconv.ParseInt(string(trimmed), 10, 0)
+	n, err := jsonvalue.Int(raw, strconv.IntSize)
 	if err != nil {
-		if errors.Is(err, strconv.ErrRange) && trimmed[0] == '-' {
+		if errors.Is(err, strconv.ErrRange) && n < 0 {
 			d.addIssue("greater_than_equal", fmt.Sprintf("Input should be greater than or equal to %d", minVal), name)
 			return 0, false
 		}
@@ -464,33 +437,15 @@ func (d *objectDecoder) requiredInt(name string, minVal int) (int, bool) {
 	return int(n), true
 }
 
-func isStrictJSONInt(raw []byte) bool {
-	if len(raw) == 0 {
-		return false
-	}
-	if raw[0] == '-' {
-		raw = raw[1:]
-		if len(raw) == 0 {
-			return false
-		}
-	}
-	for _, b := range raw {
-		if b < '0' || b > '9' {
-			return false
-		}
-	}
-	return true
-}
-
 func (d *objectDecoder) requiredUUID(name string) (string, bool) {
 	raw, ok := d.lookup(name)
 	if !ok {
 		d.addIssue("missing", "Field required", name)
 		return "", false
 	}
-	s, isStr := decodeString(raw)
+	s, isStr := jsonvalue.String(raw)
 	if !isStr {
-		d.addIssue("uuid_type", "UUID input should be a string, bytes or UUID object", name)
+		d.addIssue("uuid_type", "UUID input must be a string", name)
 		return "", false
 	}
 	canonical, valid := parseUUID(s)

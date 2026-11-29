@@ -412,6 +412,30 @@ func TestSingleRenameHTTPContract(t *testing.T) {
 			t.Fatalf("bad single body %s: expected 422 REQUEST_VALIDATION_ERROR, got %d %s", body, r.Code, r.Body)
 		}
 	}
+
+	for _, tc := range []struct{ revision, issueType string }{
+		{"1.0", "int_type"},
+		{"1e0", "int_type"},
+		{"9223372036854775808", "int_type"},
+		{"-9223372036854775809", "greater_than_equal"},
+	} {
+		body := `{"operation_id":"` + opLower + `","revision":` + tc.revision + `,"file_id":"occupied.txt","original_name":"occupied.txt","target_name":"a.txt"}`
+		res := send(s, "POST", "/api/storages/default-local/rename/single/execute", body, nil)
+		var envelope struct {
+			Error struct {
+				Code    fault.Code
+				Details struct{ Errors []validationIssue }
+			}
+		}
+		if res.Code != 422 || json.Unmarshal(res.Body.Bytes(), &envelope) != nil ||
+			envelope.Error.Code != fault.RequestValidation || len(envelope.Error.Details.Errors) != 1 {
+			t.Fatalf("revision %s: unexpected response %d %s", tc.revision, res.Code, res.Body)
+		}
+		issue := envelope.Error.Details.Errors[0]
+		if issue.Type != tc.issueType || !slices.Equal(issue.Loc, []any{"body", "revision"}) {
+			t.Fatalf("revision %s: expected %s at body.revision, got %+v", tc.revision, tc.issueType, issue)
+		}
+	}
 }
 
 type unknownHTTPDriver struct{}

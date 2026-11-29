@@ -8,6 +8,7 @@ import (
 	"slices"
 	"unicode/utf8"
 
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/jsonvalue"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
@@ -134,7 +135,7 @@ func readAppSettingsPatch(r io.Reader) (storage.AppSettingsPatch, error) {
 		patch.CloudDefaultLocations = make(map[string]*storage.CloudDefaultLocation, len(rawMap))
 		for _, key := range slices.Sorted(maps.Keys(rawMap)) {
 			valRaw := rawMap[key]
-			if isJSONNull(valRaw) {
+			if jsonvalue.IsNull(valRaw) {
 				patch.CloudDefaultLocations[key] = nil
 				continue
 			}

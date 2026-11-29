@@ -48,7 +48,7 @@
 | `params` | object | 否 | 否 | `reason` 对应的本地化展示参数。 |
 | `stop_reason` | string | 否 | 否 | 停止继续提交的应用错误码；当前为 `RENAME_OUTCOME_UNKNOWN`。本项结果见逐项 `status`。 |
 | `file_ids` | array of string | 否 | 否 | 预览选择错误涉及的 ID。 |
-| `errors` | array of object | 否 | 否 | 校验错误；每项通常含 `type`、`loc`、`msg`，可能有其他校验数据。 |
+| `errors` | array of object | 否 | 否 | 校验错误，通常包含校验类型 `type`、字段位置 `loc` 和诊断文案 `msg`，并可附带其他校验数据。 |
 | `rule_type` | string | 否 | 否 | 配置错误涉及的规则类型。 |
 | `storage_id` | string | 否 | 否 | 已绑定该账号的连接 ID。 |
 | `storage_name` | string | 否 | 否 | 已绑定该账号的连接名称。 |

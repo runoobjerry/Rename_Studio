@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/directory"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/jsonvalue"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
@@ -58,7 +59,7 @@ func readListFilesRequest(r io.Reader) (listFilesRequest, error) {
 	if reuse, ok := d.optionalBool("reuse_ancestors"); ok {
 		out.ReuseAncestors = reuse
 	}
-	if rawParent, ok := d.lookup("parent_location"); ok && !isJSONNull(rawParent) {
+	if rawParent, ok := d.lookup("parent_location"); ok && !jsonvalue.IsNull(rawParent) {
 		loc, valid, appErr := d.decodeLocation(rawParent, "parent_location")
 		if appErr != nil {
 			return listFilesRequest{}, appErr

@@ -183,6 +183,11 @@ func TestStrictJSONValidation(t *testing.T) {
 			rules: `[{"type":"serialize","config":{"start":-922337203685477580888}}]`,
 			want:  expectedError{Code: fault.RuleConfiguration, RuleType: "serialize", Issues: []string{"greater_than_equal"}},
 		},
+		{
+			name:  "reject positive oversized integer",
+			rules: `[{"type":"serialize","config":{"start":9223372036854775808}}]`,
+			want:  expectedError{Code: fault.RuleConfiguration, RuleType: "serialize", Issues: []string{"less_than_equal"}},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := runChain(r, json.RawMessage(tc.rules), []Item{{Name: "one.txt"}})

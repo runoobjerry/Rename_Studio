@@ -230,7 +230,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.mux.ServeHTTP(w, r)
 		return
 	}
-	// FastAPI redirects a trailing slash on a registered path only.
+	// Redirect a trailing slash only if the canonical route is registered.
 	if trimmed, slash := strings.CutSuffix(escaped, "/"); slash && trimmed != "" && path.Clean(trimmed) == trimmed {
 		target := *r.URL
 		target.Path, target.RawPath = strings.TrimSuffix(target.Path, "/"), trimmed
