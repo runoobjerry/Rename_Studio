@@ -1,13 +1,16 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/folderpicker"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
@@ -214,5 +217,113 @@ func TestAppSettingsPatchAndFactoryReset(t *testing.T) {
 	rawDisk, err := os.ReadFile(stateFile)
 	if err != nil || strings.Contains(string(rawDisk), "fixture-secret") {
 		t.Fatal("secret survived factory reset on disk")
+	}
+}
+
+func TestFolderPickerRoutes(t *testing.T) {
+	chosenDraft := filepath.Join(t.TempDir(), "draft-only")
+	chosenConn := t.TempDir()
+	resolvedChosenConn, err := filepath.EvalSymlinks(chosenConn)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var mode string
+	s, mgr, stateFile, defaultRoot := newTestServerWithPicker(t, io.Discard, false, func(_ context.Context, _ string) (string, bool, error) {
+		switch mode {
+		case "draft-select":
+			return chosenDraft, true, nil
+		case "draft-cancel":
+			return "", false, nil
+		case "conn-select":
+			return chosenConn, true, nil
+		case "conn-cancel":
+			return "", false, nil
+		case "picker-fail":
+			return "", false, &fault.Error{Code: fault.Provider, Message: "System folder picker failed"}
+		default:
+			return "", false, nil
+		}
+	})
+
+	diskBefore, err := os.ReadFile(stateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Draft picker works on both root and /api without writing state or creating directories.
+	for _, base := range []string{"", "/api"} {
+		mode = "draft-select"
+		res := send(s, "POST", base+"/local/folder-picker", "", nil)
+		var out folderpicker.PickResponse
+		if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &out) != nil || !out.Selected || out.RootPath != chosenDraft {
+			t.Fatalf("POST %s/local/folder-picker (select): %d %s", base, res.Code, res.Body)
+		}
+
+		mode = "draft-cancel"
+		res = send(s, "POST", base+"/local/folder-picker", "", nil)
+		if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &out) != nil || out.Selected || out.RootPath != defaultRoot {
+			t.Fatalf("POST %s/local/folder-picker (cancel): %d %s", base, res.Code, res.Body)
+		}
+	}
+	diskAfterDraft, err := os.ReadFile(stateFile)
+	if err != nil || string(diskAfterDraft) != string(diskBefore) {
+		t.Fatal("draft folder picker modified settings.json")
+	}
+	if _, err := os.Stat(chosenDraft); !os.IsNotExist(err) {
+		t.Fatal("draft folder picker created directory on disk")
+	}
+
+	// Connection pick updates root_path on both root and /api.
+	mode = "conn-select"
+	res := send(s, "POST", "/api/storages/default-local/local/pick", "", nil)
+	var picked folderpicker.PickResponse
+	if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &picked) != nil || !picked.Selected || picked.RootPath != resolvedChosenConn {
+		t.Fatalf("POST /api/storages/default-local/local/pick: %d %s", res.Code, res.Body)
+	}
+	info, err := mgr.Info("default-local")
+	if err != nil || info.Revision != 2 || info.Config["root_path"] != resolvedChosenConn {
+		t.Fatalf("connection was not updated by pick: %+v %v", info, err)
+	}
+
+	// Cancel preserves current root_path.
+	mode = "conn-cancel"
+	res = send(s, "POST", "/storages/default-local/local/pick", "", nil)
+	if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &picked) != nil || picked.Selected || picked.RootPath != resolvedChosenConn {
+		t.Fatalf("cancel connection pick: %d %s", res.Code, res.Body)
+	}
+
+	// Picker failure maps to HTTP 502 PROVIDER_ERROR.
+	mode = "picker-fail"
+	res = send(s, "POST", "/api/local/folder-picker", "", nil)
+	if res.Code != 502 || !strings.Contains(res.Body.String(), string(fault.Provider)) {
+		t.Fatalf("expected 502 PROVIDER_ERROR, got %d %s", res.Code, res.Body)
+	}
+
+	// Busy connection maps to HTTP 409 STORAGE_BUSY.
+	guard, err := mgr.AcquireExecution("default-local", info.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	busyRes := send(s, "POST", "/storages/default-local/local/pick", "", nil)
+	guard.Release()
+	if busyRes.Code != 409 || !strings.Contains(busyRes.Body.String(), string(fault.StorageBusy)) {
+		t.Fatalf("expected 409 STORAGE_BUSY, got %d %s", busyRes.Code, busyRes.Body)
+	}
+
+	// Non-local provider maps to HTTP 422 VALIDATION_ERROR.
+	cloud, err := mgr.Create(storage.CreateRequest{ProviderType: "onedrive", Name: "Cloud", Config: map[string]any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonLocal := send(s, "POST", "/api/storages/"+cloud.StorageID+"/local/pick", "", nil)
+	if nonLocal.Code != 422 || !strings.Contains(nonLocal.Body.String(), string(fault.Validation)) {
+		t.Fatalf("expected 422 VALIDATION_ERROR, got %d %s", nonLocal.Code, nonLocal.Body)
+	}
+
+	// Wrong HTTP method returns 405 Method Not Allowed.
+	wrongMethod := send(s, "GET", "/local/folder-picker", "", nil)
+	if wrongMethod.Code != 405 || wrongMethod.Header().Get("Allow") != "POST" {
+		t.Fatalf("expected 405 Allow: POST, got %d %v", wrongMethod.Code, wrongMethod.Header())
 	}
 }

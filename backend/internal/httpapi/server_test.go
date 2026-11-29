@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/folderpicker"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
@@ -24,7 +26,7 @@ import (
 const origin = "http://localhost:5173"
 const testID = "e590f704-482c-47f4-bd78-6f964159cbcb"
 
-func newTestServer(t *testing.T, log io.Writer, debug bool) (*Server, *storage.Manager, string) {
+func newTestServerWithPicker(t *testing.T, log io.Writer, debug bool, choose folderpicker.ChooseFunc) (*Server, *storage.Manager, string, string) {
 	t.Helper()
 	catalog, err := provider.Registry()
 	if err != nil {
@@ -35,15 +37,28 @@ func newTestServer(t *testing.T, log io.Writer, debug bool) (*Server, *storage.M
 		t.Fatal(err)
 	}
 	tmp := t.TempDir()
+	localRoot := filepath.Join(tmp, "files")
 	stateFile := filepath.Join(tmp, "settings.json")
 	logger := logging.New(log, debug)
-	mgr, err := storage.Bootstrap(catalog, statefile.New(stateFile, logger), filepath.Join(tmp, "files"), storage.ManagerOptions{
+	mgr, err := storage.Bootstrap(catalog, statefile.New(stateFile, logger), localRoot, storage.ManagerOptions{
 		Logger: logger,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(origin, mgr, ruleRegistry, logger), mgr, stateFile
+	if choose == nil {
+		choose = func(context.Context, string) (string, bool, error) {
+			return "", false, nil
+		}
+	}
+	picker := folderpicker.NewService(mgr, localRoot, choose)
+	return New(origin, mgr, ruleRegistry, picker, logger), mgr, stateFile, localRoot
+}
+
+func newTestServer(t *testing.T, log io.Writer, debug bool) (*Server, *storage.Manager, string) {
+	t.Helper()
+	s, mgr, stateFile, _ := newTestServerWithPicker(t, log, debug, nil)
+	return s, mgr, stateFile
 }
 
 func newServer(t *testing.T, log io.Writer, debug bool) *Server {

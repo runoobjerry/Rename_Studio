@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/config"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/folderpicker"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/httpapi"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider"
@@ -26,6 +27,7 @@ const Address = "127.0.0.1:8000"
 
 // Run owns the listener, storage manager, HTTP server, and development log session.
 func Run(ctx context.Context, backendDir, logLevel string) (err error) {
+	folderpicker.EnableProcessHiDPI()
 	settings, err := config.Load(backendDir)
 	if err != nil {
 		return err
@@ -59,6 +61,7 @@ func Run(ctx context.Context, backendDir, logLevel string) (err error) {
 		err = errors.Join(err, storages.Close(closeCtx))
 	}()
 
+	picker := folderpicker.NewService(storages, settings.LocalStorageRoot, nil)
 	listener, err := net.Listen("tcp4", Address)
 	if err != nil {
 		return err
@@ -66,7 +69,7 @@ func Run(ctx context.Context, backendDir, logLevel string) (err error) {
 	session.Logger.Printf(slog.LevelInfo, "App", "Development server process started version=1.0.0-alpha4")
 	defer session.Logger.Printf(slog.LevelInfo, "App", "Development server process stopped")
 	server := &http.Server{
-		Handler:           httpapi.New(settings.FrontendOrigin, storages, ruleRegistry, session.Logger),
+		Handler:           httpapi.New(settings.FrontendOrigin, storages, ruleRegistry, picker, session.Logger),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		// net/http diagnostics can include request bytes or exception text.

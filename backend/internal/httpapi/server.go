@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/folderpicker"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
@@ -32,6 +33,11 @@ type storageService interface {
 	Reset() (storage.AppSettings, error)
 }
 
+type folderPickerService interface {
+	PickDraft(ctx context.Context) (folderpicker.PickResponse, error)
+	PickConnection(ctx context.Context, storageID string) (folderpicker.PickResponse, error)
+}
+
 type healthResponse struct {
 	Status string `json:"status"`
 }
@@ -46,18 +52,20 @@ type endpoint func(*http.Request) (any, error)
 type methods map[string]endpoint
 
 type Server struct {
-	mux      *http.ServeMux
-	origin   string
-	storages storageService
-	logger   *logging.Logger
+	mux          *http.ServeMux
+	origin       string
+	storages     storageService
+	folderPicker folderPickerService
+	logger       *logging.Logger
 }
 
-func New(origin string, storages storageService, ruleRegistry *rules.Registry, logger *logging.Logger) *Server {
+func New(origin string, storages storageService, ruleRegistry *rules.Registry, folderPicker folderPickerService, logger *logging.Logger) *Server {
 	s := &Server{
-		mux:      http.NewServeMux(),
-		origin:   origin,
-		storages: storages,
-		logger:   logger,
+		mux:          http.NewServeMux(),
+		origin:       origin,
+		storages:     storages,
+		folderPicker: folderPicker,
+		logger:       logger,
 	}
 	s.route("/health", methods{"GET": func(*http.Request) (any, error) {
 		return healthResponse{Status: "ok"}, nil
@@ -76,6 +84,12 @@ func New(origin string, storages storageService, ruleRegistry *rules.Registry, l
 		"GET":    s.getStorage,
 		"PUT":    s.updateStorage,
 		"DELETE": s.deleteStorage,
+	})
+	s.route("/storages/{storage_id}/local/pick", methods{
+		"POST": s.pickStorageFolder,
+	})
+	s.route("/local/folder-picker", methods{
+		"POST": s.pickLocalFolderDraft,
 	})
 	s.route("/app-settings", methods{
 		"GET":   s.getAppSettings,

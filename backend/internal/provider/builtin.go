@@ -10,6 +10,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider/local"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
@@ -32,6 +34,17 @@ func Registry() (*storage.Registry, error) {
 		switch info.ProviderType {
 		case "local":
 			def.ValidateConfig = validateLocalConfig
+			def.DriverFactory = func(record storage.Record, _ storage.AuthService) (storage.Driver, error) {
+				root, ok := record.Config["root_path"].(string)
+				if !ok || root == "" {
+					return nil, &fault.Error{
+						Code:    fault.Validation,
+						Message: "Invalid storage configuration",
+						Details: map[string]any{"provider": "local"},
+					}
+				}
+				return local.NewDriver(root)
+			}
 		case "onedrive":
 			def.CacheDirectories = true
 			def.ValidateConfig = validateCloudClientConfig("OneDrive App ID")

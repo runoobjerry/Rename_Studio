@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -8,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/statefile"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
 func TestBuiltinRegistryCapabilities(t *testing.T) {
@@ -24,7 +27,7 @@ func TestBuiltinRegistryCapabilities(t *testing.T) {
 	}
 
 	localDef, err := reg.Definition("local")
-	if err != nil || localDef.CacheDirectories || localDef.AcceptsClientSecret || !localDef.Info.LocalPicker {
+	if err != nil || localDef.CacheDirectories || localDef.AcceptsClientSecret || !localDef.Info.LocalPicker || localDef.DriverFactory == nil {
 		t.Fatalf("unexpected local definition: %+v %v", localDef, err)
 	}
 	oneDriveDef, err := reg.Definition("onedrive")
@@ -104,5 +107,42 @@ func TestCloudConfigValidation(t *testing.T) {
 				t.Fatalf("%s expected VALIDATION_ERROR for %#v, got %v", providerType, bad, err)
 			}
 		}
+	}
+}
+
+func TestLocalDriverThroughStorageManagerUnifiedInterface(t *testing.T) {
+	reg, err := Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "files")
+	mgr, err := storage.Bootstrap(reg, statefile.New(filepath.Join(tmp, "settings.json"), nil), root, storage.ManagerOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mgr.Close(context.Background()) }()
+
+	if err := os.WriteFile(filepath.Join(root, "photo.jpg"), []byte("img"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	lease, err := mgr.AcquireDriver(storage.DefaultConnectionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+
+	drv := lease.Driver()
+	if drv.ProviderType() != "local" {
+		t.Fatalf("expected local driver, got %q", drv.ProviderType())
+	}
+	listing, err := drv.ReadDirectory(context.Background(), storage.RootLocation(), storage.DirectoryReadOptions{})
+	if err != nil || len(listing.Items) != 1 || listing.Items[0].ID != "photo.jpg" {
+		t.Fatalf("unexpected listing through unified driver: %+v %v", listing, err)
+	}
+	renamed, err := drv.Rename(context.Background(), "photo.jpg", "vacation.jpg")
+	if err != nil || renamed.ID != "vacation.jpg" {
+		t.Fatalf("rename through unified driver failed: %+v %v", renamed, err)
 	}
 }

@@ -30,14 +30,6 @@ type ProviderInfo struct {
 	LocalPicker       bool            `json:"local_picker"`
 }
 
-// Driver represents a storage driver bound to a specific connection revision.
-// Directory and rename methods are satisfied by concrete providers and accessed
-// via narrow consumer interfaces as those stages are implemented.
-type Driver interface {
-	ProviderType() string
-	Close() error
-}
-
 // AuthPersistOptions controls how an AuthService commit interacts with execution occupancy.
 type AuthPersistOptions struct {
 	// RequireMutable rejects commits while the connection is busy (used by

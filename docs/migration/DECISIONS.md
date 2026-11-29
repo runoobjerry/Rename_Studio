@@ -17,7 +17,7 @@ Go 模块设在 `backend/`，与前端及扩展各自的开发工具链并列。
 | 进程与并发 | 单进程、显式装配。使用 `context`、`sync`、`time` 和标准库 HTTP 生命周期。读操作可随请求取消。已提交写入有单独的有界上下文与关闭收尾。快照、进度和缓存放在内存。 |
 | 云盘与 OAuth | 使用 `net/http`、`net/url`、`mime/multipart` 等按 Provider 实现现有请求和批处理协议。Provider 自有预算、冷却及授权刷新。OAuth 的 `state`、PKCE、账号核验和凭据发布由业务及 Provider 边界控制。`golang.org/x/oauth2` 只在专项验证确认交换、刷新及请求次数语义后采用。 |
 | 配置与存储 | `settings.json` 继续使用 JSON 状态文件。选择 `github.com/pelletier/go-toml/v2` 解析 `cache.toml`，并在配置包校验字段和值。保持现有 `.env` 读取语义，解析方式由配置验证结果确定。 |
-| 文本与系统接口 | 名称处理优先以 `unicode`、`strings` 和码点索引实现。`golang.org/x/text` 用于专项样本证实需要的完整大小写映射或 Unicode 归一化。可用的系统文件原语在本地 Provider 封装，`golang.org/x/sys` 按已确认的 Windows/macOS 能力引入。 |
+| 文本与系统接口 | 名称处理优先以 `unicode`、`strings` 和码点索引实现。`golang.org/x/text` 用于专项样本证实需要的完整大小写映射或 Unicode 归一化。可用的系统文件原语在本地 Provider 封装，`golang.org/x/sys` 按已确认的 Windows/macOS 能力引入。原生目录选择采用纯 Go 跨平台库 `github.com/ncruces/zenity`（无 CGO）。 |
 | 测试与交付 | 使用 `testing`、`net/http/httptest`、`t.TempDir` 与可控时间和同步点。发布方向为各平台 Go 可执行文件、现有构建后的 WebUI 静态资源及启动入口；沿用随包的 `frontend/dist` 布局。归档保留许可和校验和。 |
 
 阶段 02 在[模块文件](../../backend/go.mod)固定 TOML 解码器和 `golang.org/x/sys` 版本。缓存配置保留键名大小写及 TOML 原始值类型，再逐字段校验。Windows 通过 Known Folder API 获取当前用户的 Documents 路径，保留目录重定向。运行结果见[阶段进度](PROGRESS/index.md)。[标准 HTTP Transport](https://pkg.go.dev/net/http#Transport) · [TOML 解码器](https://pkg.go.dev/github.com/pelletier/go-toml/v2) · [Unicode 大小写](https://pkg.go.dev/golang.org/x/text/cases) · [OAuth2](https://pkg.go.dev/golang.org/x/oauth2)
@@ -31,7 +31,7 @@ Go 模块设在 `backend/`，与前端及扩展各自的开发工具链并列。
 | 产品 API 沿用已登记的路由 | 基线另有 FastAPI 生成的文档 UI 和 OpenAPI 路由。已检查的 React 客户端和扩展依赖产品 API、`config_schema` 与消息协议。Go 首期以 API Markdown 和注册表满足这些调用，框架自带开发路由是否另行提供留待确认。 |
 | 规则跟随 Go 标准库的 Unicode 版本（Go 1.26 为 Unicode 17.0） | 字面匹配使用显式的 Unicode 词边界和单码点忽略大小写匹配，整体大小写转换保留多码点展开及词尾 sigma。字符属性与简单大小写映射直接复用 Go 标准库 `unicode` 包，不再为 Python 3.12 基线的 Unicode 15.0 做人工降级；仅对 Unicode 15.1 至 17.0 新增或变更属性的码点存在有意差异（由 Go 单元测试覆盖），常规字符与现有 129 条共享样本一致。参见 [Unicode 数据](https://www.unicode.org/Public/17.0.0/ucd/SpecialCasing.txt)和[完整大小写数据](../../backend/internal/rules/unicode_data.go)。 |
 | 规则配置采用强类型 Go 结构体与严格 JSON 校验 | [内置定义](../../backend/internal/rules/builtin.json)继续作为 `GET /rules` 元数据与前端 i18n 检查的单一来源，由单元测试核对其字段、默认值、范围、可空性与额外字段策略。配置解码改为各规则的强类型 Go 结构体与统一严格 JSON 类型校验（布尔仅接受 `true`/`false`，整数仅接受无小数部分的 JSON 整数），不再模拟 Python/Pydantic 的宽松类型强转；校验错误保留 `details.errors` 的 `type`、`loc`、`msg` 结构，移除 Pydantic 文档链接与 Python 术语（非对象错误统一为 `object_type`，枚举错误统一为 `enum`）。序列编号在乘法前核对范围。运行对照见[规则引擎验收](../DEVELOPMENT.md#规则引擎验收)。 |
-| 本地写入与状态保存采用各自的系统原语 | 本地改名要求目标不被覆盖，状态保存要求同目录安全替换。Python `LocalDriver.rename` 在目标检查后调用路径改名，外部文件系统变化可发生在两步之间。Go 实现须以受限根目录和平台原语满足[约束](MIGRATION.md#业务与安全不变量)，由专项验证证明。`os.Root` 可限制逃逸，同时允许仍在根内的链接；`os.Rename` 可替换目标。两项行为都需结合各自的调用边界验证。[Go 文件访问边界](https://go.dev/blog/osroot) · [Go Rename](https://pkg.go.dev/os#Rename) |
+| 本地写入与状态保存采用各自的系统原语 | 项目定位为轻量、单机本地、用户自身权限运行，不面向对抗性本地多用户竞态场景，因此不再实施逐级句柄/fd 遍历防祖先替换 TOCTOU。本地路径访问采用逐分量路径检查拒绝符号链接与 Windows Junction（Windows 通过 `GetFileAttributesEx` 与重解析标签 `IO_REPARSE_TAG_SYMLINK`/`IO_REPARSE_TAG_MOUNT_POINT` 识别，避免误伤 OneDrive 云占位文件；Unix/macOS 通过 `Lstat` 逐分量检查）；目录枚举在目标目录上使用批量系统接口（Windows `NtQueryDirectoryFile` + `FileFullDirectoryInformation`、macOS `getattrlistbulk`、Linux `getdents`+`fstatat`）；无覆盖改名使用平台内核原语（Windows `MoveFileExW(..., 0)`、macOS `renamex_np(..., RENAME_EXCL)` 与同条目仅大小写/NFD-NFC `rename`、Linux `renameat2(..., RENAME_NOREPLACE)`）。原生目录选择采用纯 Go 跨平台库 `github.com/ncruces/zenity`。实际卷格式行为待用户跨平台运行[专项验证](PROGRESS/verifications.md)。 |
 
 ## 待专项验证的决策
 

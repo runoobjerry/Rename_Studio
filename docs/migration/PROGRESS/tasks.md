@@ -2,7 +2,7 @@
 
 [迁移进度](index.md) · [迁移说明](../MIGRATION.md) · [Go 后端架构](../ARCHITECTURE.md) · [专项技术验证](verifications.md)
 
-HTTP 与进程基础设施（阶段 02）、规则引擎（阶段 03）及 Storage 管理与持久化（阶段 04）已通过用户验收。Python 测试相对于固定提交的 [`backend/tests/`](https://github.com/runoobjerry/Rename_Studio/tree/e3cffab2054219c19fdf1cea7cf5a0191e6a505e/backend/tests)。按任务迁移可观察结果与故障分支。同一文件中的跨模块场景按最早具备完整调用链的任务验收。查找基线实现见[职责与依赖表](../ARCHITECTURE.md#python-基线职责与依赖)。
+HTTP 与进程基础设施（阶段 02）、规则引擎（阶段 03）、Storage 管理与持久化（阶段 04）及本地文件 Provider（阶段 05）已通过用户验收。Python 测试相对于固定提交的 [`backend/tests/`](https://github.com/runoobjerry/Rename_Studio/tree/e3cffab2054219c19fdf1cea7cf5a0191e6a505e/backend/tests)。按任务迁移可观察结果与故障分支。同一文件中的跨模块场景按最早具备完整调用链的任务验收。查找基线实现见[职责与依赖表](../ARCHITECTURE.md#python-基线职责与依赖)。
 
 ## 任务与测试对照
 
@@ -10,7 +10,7 @@ HTTP 与进程基础设施（阶段 02）、规则引擎（阶段 03）及 Stora
 | --- | --- | --- |
 | **HTTP 与进程骨架**。阶段 02 已通过用户验收。 | `test_api.py` 的标准校验错误与移除路由；`test_logging.py` 的日志格式、级别与异常脱敏。健康检查以 API 文档为依据。 | `cmd/rename-studio`、`app`、`httpapi`、`fault`。用 `httptest` 验证 `GET /health`、HTTP 200 与 JSON、CORS 和错误编码。用户联调 Vite `/api/health`。 |
 | **配置、连接与应用设置**。阶段 04 已通过用户验收。 | `test_storage_connections.py` 的首次初始化、Documents、损坏状态、失败保存、无变化提交、名称变更、默认连接保护、跨账号默认目录、PATCH 与重置。OAuth 和预览清理由依赖任务补验。 | [存储管理验收](../../DEVELOPMENT.md#存储管理与持久化验收)。覆盖 `statefile`、`storage`、`provider` 与连接/设置 HTTP 接口的单测及并发竞态测试。 |
-| **本地 Provider 与目录选择**。依赖连接能力和[本地文件专项验证](verifications.md#验证清单)。 | `test_local_provider.py` 的排序、路径边界、保留名、链接与 Junction、已占用目标、硬链接、目录改名和 OS 错误分类；`test_api.py` 的仅大小写变化；`test_storage_connections.py` 的草稿选择无写入。 | `provider/local`、`folderpicker`、两个选择接口。用临时文件树验证无覆盖、链接策略、身份变化和目录内项目不被改动；用户在 Windows/macOS 验证原生选择与取消。 |
+| **本地 Provider 与目录选择**。阶段 05 已通过用户验收。 | `test_local_provider.py` 的排序、路径边界、保留名、链接与 Junction、已占用目标、硬链接、目录改名和 OS 错误分类；`test_api.py` 的仅大小写变化；`test_storage_connections.py` 的草稿选择无写入。 | [本地 Provider 验收](../../DEVELOPMENT.md#本地-provider-与目录选择验收)。覆盖 `provider/local`、`folderpicker`、两个选择接口及跨平台边界；用户在 Windows/macOS 验证原生选择与取消。 |
 | **规则与元数据**。阶段 03 已通过用户验收。 | `test_rename_engine.py` 的配置解析、有序链及空规则，七份规则测试中的参数化输入、Unicode、扩展名和返回值，以及 `test_api.py` 的元数据、严格整数与结果顺序。 | [共享样本与验收命令](../../DEVELOPMENT.md#规则引擎验收)。 |
 | **目录读取与缓存**。依赖连接快照、Provider 目录能力；并发边界可用测试驱动先行。 | `test_directory_cache.py`、`test_directory_service.py` 的 TTL / LRU、合并读取、等待者取消、迟到失败、别名与祖先、刷新、revision 及写入协调。云盘各自场景见下表对应任务。 | `directory` 和目录 API。用可控时钟与同步点验证四种模式、连接隔离、在途读代次和修补范围。云盘接入后补验真实位置与完整分页。 |
 | **重命名预览**。依赖目录、规则和 Provider 命名能力。 | `test_preview_service.py` 的只读、有序源项、重复 ID、重复目标、同目录已有项目、链接与过期；`test_api.py` 的替换、失败保留及释放；`test_storage_rename_contract.py` 的多个重名所有者与 Provider 权限。 | `rename` 预览与快照、预览 API。核对逐项数组、快照副本、revision 和冲突集合。重置、替换、释放与过期均按固定契约验证。 |

@@ -98,6 +98,44 @@ curl.exe -i -X POST http://127.0.0.1:8000/api/app-settings/factory-reset
 
 预期结果：首次启动生成 `default-local` 与默认偏好；创建 `google_drive` 返回 HTTP 201 且响应不含 `test-secret`；`PATCH /api/app-settings` 返回更新后的偏好；删除 `default-local` 返回 HTTP 422 `DEFAULT_CONNECTION_DELETE_FORBIDDEN`；`POST /api/app-settings/factory-reset` 返回默认偏好并移除测试连接与凭据。验收后可删除临时状态文件与目录。
 
+### 本地 Provider 与目录选择验收
+
+在 Go 仓库的 `backend/` 运行本地 Provider、目录选择服务、存储层与 HTTP 测试：
+
+```powershell
+go mod tidy
+go test -v ./internal/provider/local ./internal/folderpicker ./internal/provider ./internal/storage ./internal/httpapi
+go test ./...
+go test -race ./...
+go vet ./...
+```
+
+测试重点覆盖：
+
+- 目录优先且按 Unicode 大小写折叠排序，根目录及子目录元数据与 `can_rename` 字段。
+- 越界路径（`../`、盘符、UNC 路径、NUL 字符）和根目录重命名拒绝。
+- 符号链接、悬空链接目标与 Windows 目录联接（Junction）在列表占位与直接访问拒绝中的行为。
+- 禁止覆盖已有文件、目录、悬空链接及独立硬链接；同条目仅大小写修改（含 macOS APFS NFD/NFC 规范化）。
+- Windows 文件占用（`ERROR_SHARING_VIOLATION` / `winerror: 32`）、Unix 只读目录权限错误、OS 错误分类不重试，以及写后元数据确认失败返回 `RENAME_OUTCOME_UNKNOWN`。
+- 草稿目录选择不修改状态文件与磁盘；绑定连接选择核对 `STORAGE_BUSY`、`STORAGE_CONNECTION_CHANGED` 与非本地连接校验。
+
+在 Windows 或 macOS 桌面会话中验证原生目录选择器（需使用隔离的状态文件与临时目录）：
+
+```powershell
+$env:STORAGE_STATE_FILE = "$env:TEMP\rename-studio-test-settings.json"
+$env:LOCAL_STORAGE_ROOT = "$env:TEMP\rename-studio-test-root"
+go run ./cmd/rename-studio
+```
+
+在另一个终端触发草稿选择与连接根目录选择，分别测试「确认选择」与「取消」：
+
+```powershell
+curl.exe -i -X POST http://127.0.0.1:8000/api/local/folder-picker
+curl.exe -i -X POST http://127.0.0.1:8000/api/storages/default-local/local/pick
+```
+
+预期结果：弹出系统原生目录选择框；取消时返回 HTTP 200 与 `"selected":false` 且保留原路径与原 `revision`；确认选择时 `/api/local/folder-picker` 仅返回所选绝对路径而不改写 `settings.json`，`/api/storages/default-local/local/pick` 更新 `default-local` 的 `root_path` 并递增 `revision`。
+
 ### React 前端
 
 从仓库根目录打开另一个终端。安装依赖后可执行前端静态检查、测试、构建和 Vite 开发预览。

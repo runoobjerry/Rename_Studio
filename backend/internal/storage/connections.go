@@ -179,7 +179,19 @@ func (m *Manager) Update(storageID string, req UpdateRequest) (StorageInfo, erro
 	m.mu.RUnlock()
 
 	if !ok {
+		if req.ExpectedRevision != nil {
+			return StorageInfo{}, &fault.Error{
+				Code:    fault.StorageChanged,
+				Message: "Storage changed while choosing a directory",
+			}
+		}
 		return StorageInfo{}, notFoundError()
+	}
+	if req.ExpectedRevision != nil && before.Revision != *req.ExpectedRevision {
+		return StorageInfo{}, &fault.Error{
+			Code:    fault.StorageChanged,
+			Message: "Storage changed while choosing a directory",
+		}
 	}
 	if busy {
 		return StorageInfo{}, storageBusyError()

@@ -62,6 +62,14 @@ func (s *Server) factoryReset(*http.Request) (any, error) {
 	return s.storages.Reset()
 }
 
+func (s *Server) pickLocalFolderDraft(r *http.Request) (any, error) {
+	return s.folderPicker.PickDraft(r.Context())
+}
+
+func (s *Server) pickStorageFolder(r *http.Request) (any, error) {
+	return s.folderPicker.PickConnection(r.Context(), r.PathValue("storage_id"))
+}
+
 func readCreateStorageRequest(r io.Reader) (storage.CreateRequest, error) {
 	d, err := newBodyDecoder(r)
 	if err != nil {

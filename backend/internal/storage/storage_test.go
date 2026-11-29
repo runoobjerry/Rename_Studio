@@ -68,6 +68,7 @@ func (r *hookRepo) setOnSave(fn func(state storage.State) error) {
 }
 
 type fakeDriver struct {
+	storage.Driver
 	providerType string
 	closed       atomic.Int32
 	onClose      func()

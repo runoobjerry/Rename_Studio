@@ -120,10 +120,13 @@ type CreateRequest struct {
 
 // UpdateRequest is the validated input for updating an existing storage connection.
 // Nil fields preserve their previous values.
+// ExpectedRevision, when non-nil, requires the connection's current revision to match
+// atomically under commit serialization (used by interactive folder picker updates).
 type UpdateRequest struct {
-	Name         *string
-	Config       map[string]any
-	ClientSecret *string
+	Name             *string
+	Config           map[string]any
+	ClientSecret     *string
+	ExpectedRevision *int
 }
 
 type AuthorizationStatus struct {
