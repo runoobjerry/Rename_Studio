@@ -136,6 +136,8 @@ curl.exe -i -X POST http://127.0.0.1:8000/api/storages/default-local/local/pick
 
 预期结果：弹出系统原生目录选择框；取消时返回 HTTP 200 与 `"selected":false` 且保留原路径与原 `revision`；确认选择时 `/api/local/folder-picker` 仅返回所选绝对路径而不改写 `settings.json`，`/api/storages/default-local/local/pick` 更新 `default-local` 的 `root_path` 并递增 `revision`。
 
+在 Windows 上，从前台浏览器的设置页打开草稿选择框，从工作台打开绑定连接选择框。检查弹窗显示在浏览器前、任务栏有入口，后端控制台未被唤到前台。双屏环境可为两块屏幕设置不同缩放比例，再把浏览器分别移到两块屏幕上重复操作，检查弹窗与浏览器位于同一显示器且文字清晰。取消后立即重新打开，检查第二次弹窗可以正常操作。
+
 ### 目录服务与缓存验收
 
 在 Go 仓库的 `backend/` 运行目录缓存、目录服务并发竞态与 HTTP 接口测试：

@@ -31,4 +31,6 @@
 
 [本地 Provider 的 M1 后续调整](stage-05-local-provider.md#m1-后续调整)包括共享接口精简及标准库目录枚举，与[重命名服务的 M1 后续调整](stage-07-rename.md#m1-后续调整)（简化执行流程并支持关闭前端页面后后台继续改名）均已通过用户运行测试并验收完毕。
 
+[Windows 目录选择器简化](stage-05-local-provider.md#windows-目录选择器简化)已完成静态核对，待用户运行 Go 测试并复验桌面弹窗。
+
 用户在 `backend/` 执行 `go test ./...`、`go test -race ./...`、`go vet ./...`，再按[开发环境](../../DEVELOPMENT.md)验证 Vite 代理。新增阶段时在本目录下建立独立的 `stage-XX-<topic>.md` 记录交付与验收证据，并在本页[阶段总览](#阶段总览)登记。

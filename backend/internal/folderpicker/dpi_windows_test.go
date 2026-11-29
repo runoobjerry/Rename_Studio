@@ -4,6 +4,7 @@ package folderpicker
 
 import (
 	"context"
+	"runtime"
 	"sync"
 	"testing"
 
@@ -65,6 +66,9 @@ func TestEnableProcessHiDPIAndThreadContext(t *testing.T) {
 }
 
 func TestForegroundHookStatePromotesVisibleTopLevelDialogOnce(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	owner := createHiddenOwnerWindow()
 	if owner == 0 {
 		t.Fatal("expected hidden owner window handle")

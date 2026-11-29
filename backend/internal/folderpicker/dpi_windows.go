@@ -123,51 +123,38 @@ func setThreadPerMonitorV2() uintptr {
 }
 
 func restoreThreadDpiAwareness(prev uintptr) {
-	if prev != 0 && procSetThreadDpiAwarenessContext.Find() == nil {
+	if prev != 0 {
 		_, _, _ = procSetThreadDpiAwarenessContext.Call(prev)
 	}
 }
 
-// runWithNativePicker isolates the dialog on a dedicated STA COM thread with
-// Per-Monitor V2 DPI awareness, attaches a disposable hidden owner window so
-// zenity does not flash the backend console, and promotes the displayed dialog
-// above the active browser window.
+// runWithNativePicker runs the dialog synchronously on a locked OS thread
+// with STA COM, per-monitor DPI awareness, and a temporary hidden owner window.
 func runWithNativePicker(ctx context.Context, fn func(extraOpts ...zenity.Option) (string, error)) (string, error) {
 	EnableProcessHiDPI()
 
-	type result struct {
-		path string
-		err  error
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	prevDPI := setThreadPerMonitorV2()
+	defer restoreThreadDpiAwareness(prevDPI)
+
+	comErr := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED|windows.COINIT_DISABLE_OLE1DDE)
+	if comErr == nil || comErr == winSFalse {
+		defer windows.CoUninitialize()
 	}
-	ch := make(chan result, 1)
-	go func() {
-		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
 
-		prevDPI := setThreadPerMonitorV2()
-		defer restoreThreadDpiAwareness(prevDPI)
+	var extraOpts []zenity.Option
+	if owner := createHiddenOwnerWindow(); owner != 0 {
+		defer destroyWindow(owner)
+		extraOpts = append(extraOpts, zenity.Attach(uintptr(owner)))
+	}
 
-		comErr := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED|windows.COINIT_DISABLE_OLE1DDE)
-		if comErr == nil || comErr == winSFalse {
-			defer windows.CoUninitialize()
-		}
+	if cleanupHook := installForegroundDialogHook(ctx); cleanupHook != nil {
+		defer cleanupHook()
+	}
 
-		var extraOpts []zenity.Option
-		if owner := createHiddenOwnerWindow(); owner != 0 {
-			defer destroyWindow(owner)
-			extraOpts = append(extraOpts, zenity.Attach(uintptr(owner)))
-		}
-
-		if cleanupHook := installForegroundDialogHook(ctx); cleanupHook != nil {
-			defer cleanupHook()
-		}
-
-		p, err := fn(extraOpts...)
-		ch <- result{path: p, err: err}
-	}()
-
-	res := <-ch
-	return res.path, res.err
+	return fn(extraOpts...)
 }
 
 type foregroundHookState struct {
@@ -209,9 +196,6 @@ func (s *foregroundHookState) handleMessage(msg *cwpretStruct) {
 }
 
 func installForegroundDialogHook(ctx context.Context) func() {
-	if procSetWindowsHookExW.Find() != nil || procUnhookWindowsHookEx.Find() != nil || procCallNextHookEx.Find() != nil {
-		return nil
-	}
 	foregroundHookOnce.Do(func() {
 		foregroundHookCB = syscall.NewCallback(foregroundHookProc)
 	})
@@ -257,9 +241,6 @@ func foregroundHookProc(code, wParam uintptr, lParam *cwpretStruct) uintptr {
 // the active foreground window so IFileOpenDialog opens on the active monitor
 // and zenity skips enumerating/activating the backend console window.
 func createHiddenOwnerWindow() windows.HWND {
-	if procCreateWindowExW.Find() != nil || procDestroyWindow.Find() != nil {
-		return 0
-	}
 	className, err := windows.UTF16PtrFromString("STATIC")
 	if err != nil {
 		return 0
@@ -287,14 +268,12 @@ func createHiddenOwnerWindow() windows.HWND {
 }
 
 func destroyWindow(hwnd windows.HWND) {
-	if hwnd != 0 && procDestroyWindow.Find() == nil {
-		_, _, _ = procDestroyWindow.Call(uintptr(hwnd))
-	}
+	_, _, _ = procDestroyWindow.Call(uintptr(hwnd))
 }
 
 func activeWindowCenter() (int32, int32) {
 	fg := getForegroundWindow()
-	if fg == 0 || isIconic(fg) || procGetWindowRect.Find() != nil {
+	if fg == 0 || isIconic(fg) {
 		return 0, 0
 	}
 	var rc winRect
@@ -323,19 +302,11 @@ func bringWindowToForeground(hwnd windows.HWND) {
 		}
 	}
 
-	if procSetWindowPos.Find() == nil {
-		_, _, _ = procSetWindowPos.Call(uintptr(hwnd), hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpShowWindow)
-		_, _, _ = procSetWindowPos.Call(uintptr(hwnd), hwndNoTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize)
-	}
-	if procBringWindowToTop.Find() == nil {
-		_, _, _ = procBringWindowToTop.Call(uintptr(hwnd))
-	}
-	if procSetForegroundWindow.Find() == nil {
-		_, _, _ = procSetForegroundWindow.Call(uintptr(hwnd))
-	}
-	if procSetActiveWindow.Find() == nil {
-		_, _, _ = procSetActiveWindow.Call(uintptr(hwnd))
-	}
+	_, _, _ = procSetWindowPos.Call(uintptr(hwnd), hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpShowWindow)
+	_, _, _ = procSetWindowPos.Call(uintptr(hwnd), hwndNoTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize)
+	_, _, _ = procBringWindowToTop.Call(uintptr(hwnd))
+	_, _, _ = procSetForegroundWindow.Call(uintptr(hwnd))
+	_, _, _ = procSetActiveWindow.Call(uintptr(hwnd))
 
 	if attached {
 		attachThreadInput(curTID, fgTID, false)
@@ -343,17 +314,11 @@ func bringWindowToForeground(hwnd windows.HWND) {
 }
 
 func isChildWindow(hwnd windows.HWND) bool {
-	if procGetWindowLongW.Find() != nil {
-		return false
-	}
 	style, _, _ := procGetWindowLongW.Call(uintptr(hwnd), gwlStyle)
 	return (uint32(style) & wsChild) != 0
 }
 
 func ensureAppWindowStyle(hwnd windows.HWND) {
-	if procGetWindowLongW.Find() != nil || procSetWindowLongW.Find() != nil {
-		return
-	}
 	exStyle, _, _ := procGetWindowLongW.Call(uintptr(hwnd), gwlExStyle)
 	updated := uint32(exStyle) | wsExAppWindow
 	if updated != uint32(exStyle) {
@@ -362,41 +327,26 @@ func ensureAppWindowStyle(hwnd windows.HWND) {
 }
 
 func isWindowVisible(hwnd windows.HWND) bool {
-	if procIsWindowVisible.Find() != nil {
-		return false
-	}
 	r1, _, _ := procIsWindowVisible.Call(uintptr(hwnd))
 	return r1 != 0
 }
 
 func isIconic(hwnd windows.HWND) bool {
-	if procIsIconic.Find() != nil {
-		return false
-	}
 	r1, _, _ := procIsIconic.Call(uintptr(hwnd))
 	return r1 != 0
 }
 
 func getForegroundWindow() windows.HWND {
-	if procGetForegroundWindow.Find() != nil {
-		return 0
-	}
 	r1, _, _ := procGetForegroundWindow.Call()
 	return windows.HWND(r1)
 }
 
 func getWindowThreadProcessId(hwnd windows.HWND) uint32 {
-	if procGetWindowThreadProcessId.Find() != nil {
-		return 0
-	}
 	r1, _, _ := procGetWindowThreadProcessId.Call(uintptr(hwnd), 0)
 	return uint32(r1)
 }
 
 func attachThreadInput(attachTID, targetTID uint32, attach bool) bool {
-	if procAttachThreadInput.Find() != nil {
-		return false
-	}
 	var flag uintptr
 	if attach {
 		flag = 1
