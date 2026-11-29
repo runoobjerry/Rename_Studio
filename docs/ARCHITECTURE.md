@@ -10,7 +10,7 @@
 
 [HTTP 层](../backend/internal/httpapi/)负责请求 ID、CORS、JSON 编解码和状态映射。[业务错误](../backend/internal/fault/error.go)区分公开诊断与内部原因。意外错误返回 HTTP 500，响应携带可关联日志的请求 ID。请求日志只记录已注册的路由模板、受限的方法名、状态和耗时。Debug 模式附加请求 ID，发生 panic 时记录应用函数及行号。
 
-[内置 Provider 元数据](../backend/internal/provider/builtin.json)同时供 Go 注册表和前端翻译检查使用。[内置装配](../backend/internal/provider/builtin.go)为其绑定配置校验、目录缓存标记、密钥能力及本地驱动工厂；云盘驱动与 OAuth 协议随对应用例接入。
+[内置 Provider 元数据](../backend/internal/provider/builtin.json)同时供 Go 注册表和前端翻译检查使用。[内置装配](../backend/internal/provider/builtin.go)按 Provider 标识显式注册。[本地 Provider 定义](../backend/internal/provider/local/definition.go)负责本地配置校验和驱动构造。云盘配置、驱动和 OAuth 协议随对应用例接入。
 
 ## 存储管理与持久化
 
@@ -20,7 +20,7 @@
 
 ## 本地 Provider 与目录选择
 
-[本地 Provider](../backend/internal/provider/local/driver.go)实现统一 `storage.Driver` 接口，负责目录列表、单条与批量元数据读取、跨平台名称校验、单项与批量重命名（默认批次 20、并发 1）。
+[本地 Provider](../backend/internal/provider/local/driver.go)实现统一 `storage.Driver` 接口，负责目录读取、单条与批量元数据读取、目标名称校验、单项与批量重命名（默认批次 20、并发 1）。共享接口要求单项和批量重命名能力。基础列表读取、单次文件系统改名和通用名称校验由本地驱动内部调用。
 
 - **访问边界与链接策略**。项目定位为轻量、单机本地、用户自身权限运行，所有路径在配置根目录内逐分量检查，拒绝 `..`、驱动器或 UNC 前缀、NUL 字符、符号链接及 Windows 目录联接（不做逐级句柄/fd 遍历防对抗性祖先替换）。Windows 通过 `GetFileAttributesEx` 与重解析标签（`IO_REPARSE_TAG_SYMLINK`、`IO_REPARSE_TAG_MOUNT_POINT`）识别受限链接，不误伤 OneDrive 云占位文件；目录枚举在目标目录上使用 `NtQueryDirectoryFile`（64 KB 池化缓冲与 `FileFullDirectoryInformation`）批量读取。Unix/macOS 通过 `Lstat` 逐分量拒绝符号链接；目录枚举在 macOS 使用 `getattrlistbulk`，在 Linux 使用 `getdents` + `fstatat`。目录列表保留链接项作为占位（`is_directory: false`、`can_rename: false`），禁止直接读取、进入或改名，并在排序前预计算 Unicode 大小写折叠键。
 - **无覆盖改名与大小写修改**。改名前校验目标名与冲突状态，区分同目录独立硬链接和同条目仅大小写（以及 macOS APFS/HFS+ 规范化）修改。Windows 使用 `MoveFileExW(..., 0)`（不带 `MOVEFILE_REPLACE_EXISTING`）；macOS 常规改名使用 `renamex_np(..., RENAME_EXCL)`，已核验的同条目仅大小写改名使用 `rename`；Linux 使用 `renameat2(..., RENAME_NOREPLACE)`。写入成功但写后元数据核对失败时返回 `RENAME_OUTCOME_UNKNOWN`。

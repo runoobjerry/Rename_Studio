@@ -141,7 +141,7 @@ func TestLocalDriverThroughStorageManagerUnifiedInterface(t *testing.T) {
 	if err != nil || len(listing.Items) != 1 || listing.Items[0].ID != "photo.jpg" {
 		t.Fatalf("unexpected listing through unified driver: %+v %v", listing, err)
 	}
-	renamed, err := drv.Rename(context.Background(), "photo.jpg", "vacation.jpg")
+	renamed, err := drv.RenameSingle(context.Background(), "photo.jpg", "vacation.jpg")
 	if err != nil || renamed.ID != "vacation.jpg" {
 		t.Fatalf("rename through unified driver failed: %+v %v", renamed, err)
 	}

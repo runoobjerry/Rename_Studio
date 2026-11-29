@@ -16,3 +16,9 @@
 | 静态检查 | 对照固定基线 `e3cffab2054219c19fdf1cea7cf5a0191e6a505e` 核对 `providers/base.py`、`providers/local/{definition,driver}.py`、`providers/shared/name_validation.py`、`services/storage/local_folder_picker.py`、`api/storage_router.py`、`test_local_provider.py` 与 `test_storage_connections.py`。核对 `golang.org/x/sys` 缓存源码中的 Windows/Darwin/Linux 结构体字段、常量与系统调用签名、构建标签互斥性，并完成过度防御专项审查与轻量化简化；确认参考仓库 `Rename_Studio` 无任何改动。 |
 | 运行验收 | 用户于 2026 年 11 月 29 日确认阶段 05 验收通过并批准提交。验收步骤见[本地 Provider 与目录选择验收](../../DEVELOPMENT.md#本地-provider-与目录选择验收)。 |
 | 下游依赖 | 阶段 06 目录读取与缓存服务可直接通过 `storage.Manager.AcquireDriver` 调用统一 `storage.Driver` 接口读取本地目录，并复用 `DirectoryListing`、`DirectoryReadOptions` 与 `FileItem` 类型。 |
+
+## M1 后续调整
+
+本地配置校验和驱动构造移至 [本地 Provider 定义](../../../backend/internal/provider/local/definition.go)。共享 `storage.Driver` 移除 `ListDirectory`、`Rename` 和 `ValidateName`。目录读取、单项与批量改名及元数据核对接口继续供后续云盘迁移使用。
+
+静态核对了共享接口的调用点、本地配置校验与工厂迁移前后的行为，以及现有集成测试对 `RenameSingle` 返回 ID 的断言。运行验收待用户执行。

@@ -275,14 +275,11 @@ type Driver interface {
 	ProviderType() string
 	ExecutionLimits() ExecutionLimits
 	ReadDirectory(ctx context.Context, loc Location, opts DirectoryReadOptions) (DirectoryListing, error)
-	ListDirectory(ctx context.Context, loc Location) (DirectoryListing, error)
 	GetMetadata(ctx context.Context, fileID string) (FileItem, error)
 	GetMetadataMany(ctx context.Context, fileIDs []string) ([]FileItem, error)
 	GetSingleMetadata(ctx context.Context, fileID string) (RenameFile, error)
-	Rename(ctx context.Context, fileID, newName string) (FileItem, error)
 	RenameSingle(ctx context.Context, fileID, newName string) (RenameFile, error)
 	RenameMany(ctx context.Context, reqs []RenameRequest) map[string]RenameOutcome
-	ValidateName(name string) *NameValidationIssue
 	ValidateTargetName(item FileItem, name string) *NameValidationIssue
 	NormalizeName(name string) string
 	Close() error
