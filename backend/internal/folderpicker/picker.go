@@ -34,8 +34,11 @@ func ChooseLocalDirectory(ctx context.Context, initialDir string) (string, bool,
 		}
 	}
 
-	selected, err := runWithNativePicker(ctx, func() (string, error) {
-		return zenity.SelectFile(opts...)
+	selected, err := runWithNativePicker(ctx, func(extraOpts ...zenity.Option) (string, error) {
+		allOpts := make([]zenity.Option, 0, len(opts)+len(extraOpts))
+		allOpts = append(allOpts, opts...)
+		allOpts = append(allOpts, extraOpts...)
+		return zenity.SelectFile(allOpts...)
 	})
 	if err != nil {
 		if ctx.Err() != nil {
