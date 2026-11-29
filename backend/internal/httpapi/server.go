@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -176,6 +177,11 @@ func (s *Server) route(path string, handlers methods) {
 		}
 		result, err := handle(r)
 		if err != nil {
+			if r.Context().Err() != nil && errors.Is(err, context.Canceled) {
+				event.status = 499
+				w.WriteHeader(event.status)
+				return
+			}
 			s.writeError(w, event, err)
 			return
 		}

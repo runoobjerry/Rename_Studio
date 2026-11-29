@@ -1,14 +1,18 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/config"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/directory"
@@ -496,7 +500,8 @@ func (unknownHTTPDriver) ValidateTargetName(storage.FileItem, string) *storage.N
 func (unknownHTTPDriver) NormalizeName(name string) string                                     { return name }
 func (unknownHTTPDriver) Close() error                                                         { return nil }
 
-func TestExecutionAPIPreservesUnknownStatus(t *testing.T) {
+func newMockRenameServer(t *testing.T, drv storage.Driver, log io.Writer) (*Server, *storage.Manager, *rename.ExecuteService, *rename.SingleRenameService) {
+	t.Helper()
 	reg, err := storage.NewRegistry([]storage.ProviderDefinition{{
 		Info: storage.ProviderInfo{
 			ProviderType: "mock",
@@ -505,7 +510,7 @@ func TestExecutionAPIPreservesUnknownStatus(t *testing.T) {
 			CanRename:    true,
 		},
 		ValidateConfig: func(cfg map[string]any) (map[string]any, error) { return storage.CloneConfig(cfg), nil },
-		DriverFactory:  func(storage.Record, storage.AuthService) (storage.Driver, error) { return unknownHTTPDriver{}, nil },
+		DriverFactory:  func(storage.Record, storage.AuthService) (storage.Driver, error) { return drv, nil },
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -515,7 +520,7 @@ func TestExecutionAPIPreservesUnknownStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	tmp := t.TempDir()
-	logger := logging.New(io.Discard, false)
+	logger := logging.New(log, false)
 	dirCache := directory.NewCache(config.CacheSettings{}, directory.CacheOptions{Logger: logger})
 	previews := rename.NewPreviewStore(rename.StoreOptions{})
 	rec := storage.Record{
@@ -548,6 +553,11 @@ func TestExecutionAPIPreservesUnknownStatus(t *testing.T) {
 		Execute: execSvc,
 		Single:  singleSvc,
 	}, logger)
+	return s, mgr, execSvc, singleSvc
+}
+
+func TestExecutionAPIPreservesUnknownStatus(t *testing.T) {
+	s, _, _, _ := newMockRenameServer(t, unknownHTTPDriver{}, io.Discard)
 
 	// Batch unknown outcome.
 	prevRes := send(s, "POST", "/api/storages/mock-1/rename/preview", `{"file_ids":["old.txt"],"target_name":"new.txt"}`, nil)
@@ -578,5 +588,234 @@ func TestExecutionAPIPreservesUnknownStatus(t *testing.T) {
 		!strings.Contains(singleRes.Body.String(), `"error_code":"RENAME_OUTCOME_UNKNOWN"`) ||
 		!strings.Contains(singleRes.Body.String(), `"actual_name":null`) {
 		t.Fatalf("single unknown response: %d %s", singleRes.Code, singleRes.Body)
+	}
+}
+
+type disconnectMockDriver struct {
+	mu      sync.Mutex
+	items   map[string]storage.FileItem
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func newDisconnectMockDriver() *disconnectMockDriver {
+	loc := storage.RootLocation()
+	itemLoc := storage.PathLocation("old.txt")
+	canRename := true
+	return &disconnectMockDriver{
+		items: map[string]storage.FileItem{
+			"old.txt": {
+				ID:             "old.txt",
+				Name:           "old.txt",
+				Path:           "old.txt",
+				Location:       &itemLoc,
+				ParentLocation: &loc,
+				CanRename:      &canRename,
+			},
+		},
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+}
+
+func (d *disconnectMockDriver) resetGate() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.started = make(chan struct{})
+	d.release = make(chan struct{})
+	d.once = sync.Once{}
+}
+
+func (d *disconnectMockDriver) ProviderType() string { return "mock" }
+func (d *disconnectMockDriver) ExecutionLimits() storage.ExecutionLimits {
+	return storage.ExecutionLimits{BatchSize: 1, Concurrency: 1}
+}
+func (d *disconnectMockDriver) ReadDirectory(context.Context, storage.Location, storage.DirectoryReadOptions) (storage.DirectoryListing, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	loc := storage.RootLocation()
+	items := make([]storage.FileItem, 0, len(d.items))
+	for _, item := range d.items {
+		items = append(items, storage.CloneFileItem(item))
+	}
+	return storage.DirectoryListing{Provider: "mock", Location: &loc, Items: items}, nil
+}
+func (d *disconnectMockDriver) ListDirectory(ctx context.Context, loc storage.Location) (storage.DirectoryListing, error) {
+	return d.ReadDirectory(ctx, loc, storage.DirectoryReadOptions{})
+}
+func (d *disconnectMockDriver) GetMetadata(_ context.Context, id string) (storage.FileItem, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	item, ok := d.items[id]
+	if !ok {
+		return storage.FileItem{}, &fault.Error{Code: fault.NotFound, Message: "Not found"}
+	}
+	return storage.CloneFileItem(item), nil
+}
+func (d *disconnectMockDriver) GetMetadataMany(ctx context.Context, ids []string) ([]storage.FileItem, error) {
+	out := make([]storage.FileItem, 0, len(ids))
+	for _, id := range ids {
+		item, err := d.GetMetadata(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+func (d *disconnectMockDriver) GetSingleMetadata(ctx context.Context, id string) (storage.RenameFile, error) {
+	item, err := d.GetMetadata(ctx, id)
+	if err != nil {
+		return storage.RenameFile{}, err
+	}
+	return item.ToRenameFile(), nil
+}
+func (d *disconnectMockDriver) Rename(_ context.Context, id, newName string) (storage.FileItem, error) {
+	d.mu.Lock()
+	started := d.started
+	release := d.release
+	d.once.Do(func() { close(started) })
+	d.mu.Unlock()
+
+	<-release
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	item := d.items[id]
+	item.Name = newName
+	item.Path = newName
+	loc := storage.PathLocation(newName)
+	item.Location = &loc
+	d.items[id] = item
+	return storage.CloneFileItem(item), nil
+}
+func (d *disconnectMockDriver) RenameSingle(ctx context.Context, id, newName string) (storage.RenameFile, error) {
+	item, err := d.Rename(ctx, id, newName)
+	if err != nil {
+		return storage.RenameFile{}, err
+	}
+	return item.ToRenameFile(), nil
+}
+func (d *disconnectMockDriver) RenameMany(ctx context.Context, reqs []storage.RenameRequest) map[string]storage.RenameOutcome {
+	out := make(map[string]storage.RenameOutcome, len(reqs))
+	for _, r := range reqs {
+		item, err := d.Rename(ctx, r.FileID, r.NewName)
+		if err != nil {
+			out[r.FileID] = storage.RenameOutcome{Err: err}
+			continue
+		}
+		out[r.FileID] = storage.RenameOutcome{File: &item}
+	}
+	return out
+}
+func (d *disconnectMockDriver) ValidateName(string) *storage.NameValidationIssue                     { return nil }
+func (d *disconnectMockDriver) ValidateTargetName(storage.FileItem, string) *storage.NameValidationIssue { return nil }
+func (d *disconnectMockDriver) NormalizeName(name string) string                                     { return name }
+func (d *disconnectMockDriver) Close() error                                                         { return nil }
+
+func TestExecuteContinuesAfterHTTPClientDisconnect(t *testing.T) {
+	var logBuf bytes.Buffer
+	drv := newDisconnectMockDriver()
+	s, mgr, execSvc, singleSvc := newMockRenameServer(t, drv, &logBuf)
+
+	// 1. Batch execute continues after HTTP request cancellation.
+	prevRes := send(s, "POST", "/api/storages/mock-1/rename/preview", `{"file_ids":["old.txt"],"target_name":"batch.txt"}`, nil)
+	var prev rename.PreviewResponse
+	if prevRes.Code != 200 || json.Unmarshal(prevRes.Body.Bytes(), &prev) != nil {
+		t.Fatalf("preview: %d %s", prevRes.Code, prevRes.Body)
+	}
+
+	batchCtx, cancelBatch := context.WithCancel(context.Background())
+	batchDone := make(chan int, 1)
+	go func() {
+		req := httptest.NewRequest("POST", "/api/rename/execute", strings.NewReader(`{"preview_id":"`+prev.PreviewID+`"}`))
+		req = req.WithContext(batchCtx)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		batchDone <- w.Code
+	}()
+
+	select {
+	case <-drv.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for batch write start")
+	}
+	cancelBatch()
+
+	select {
+	case code := <-batchDone:
+		if code != 499 {
+			t.Fatalf("expected status 499 on client disconnect, got %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("HTTP handler did not exit promptly after client disconnect")
+	}
+	if !mgr.IsBusy("mock-1") {
+		t.Fatal("storage must remain busy while background batch finishes")
+	}
+
+	close(drv.release)
+	if err := execSvc.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if mgr.IsBusy("mock-1") {
+		t.Fatal("storage should be free after background batch finishes")
+	}
+	if prog := send(s, "GET", "/api/rename/progress/"+prev.PreviewID, "", nil); prog.Code != 200 ||
+		!strings.Contains(prog.Body.String(), `"phase":"finished"`) ||
+		!strings.Contains(prog.Body.String(), `"processed":1`) {
+		t.Fatalf("expected finished progress after background batch, got %d %s", prog.Code, prog.Body)
+	}
+	if item, err := drv.GetMetadata(context.Background(), "old.txt"); err != nil || item.Name != "batch.txt" {
+		t.Fatalf("expected item renamed to batch.txt, got %+v %v", item, err)
+	}
+
+	// 2. Single execute continues after HTTP request cancellation.
+	drv.resetGate()
+	singleCtx, cancelSingle := context.WithCancel(context.Background())
+	singleDone := make(chan int, 1)
+	go func() {
+		req := httptest.NewRequest("POST", "/api/storages/mock-1/rename/single/execute", strings.NewReader(`{
+			"operation_id":"72ec54b8-8818-42ec-9ca1-7ae217976c53",
+			"revision":1,
+			"file_id":"old.txt",
+			"original_name":"batch.txt",
+			"target_name":"single.txt"
+		}`))
+		req = req.WithContext(singleCtx)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		singleDone <- w.Code
+	}()
+
+	select {
+	case <-drv.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for single write start")
+	}
+	cancelSingle()
+
+	select {
+	case code := <-singleDone:
+		if code != 499 {
+			t.Fatalf("expected status 499 on single client disconnect, got %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("single HTTP handler did not exit promptly after client disconnect")
+	}
+
+	close(drv.release)
+	if err := singleSvc.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if mgr.IsBusy("mock-1") {
+		t.Fatal("storage should be free after background single rename finishes")
+	}
+	if item, err := drv.GetMetadata(context.Background(), "old.txt"); err != nil || item.Name != "single.txt" {
+		t.Fatalf("expected item renamed to single.txt, got %+v %v", item, err)
+	}
+	if strings.Contains(logBuf.String(), "ERROR [API]") {
+		t.Fatalf("client disconnect must not log ERROR [API], got logs:\n%s", logBuf.String())
 	}
 }

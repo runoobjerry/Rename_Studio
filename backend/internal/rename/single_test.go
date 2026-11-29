@@ -248,7 +248,7 @@ func TestSingleRenameRejectsStaleRevisionBusyAndUnsupportedBeforeWriting(t *test
 	}
 }
 
-func TestCancelledSingleWriteKeepsConnectionBusyUntilProviderFinishes(t *testing.T) {
+func TestCancelledSingleWriteContinuesAndReleasesConnection(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	drv := &directDriver{started: started, release: release}
@@ -268,28 +268,100 @@ func TestCancelledSingleWriteKeepsConnectionBusyUntilProviderFinishes(t *testing
 	}
 
 	cancel()
-	time.Sleep(20 * time.Millisecond)
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("caller did not return promptly after cancellation")
+	}
 
-	// Another single rename must be rejected with STORAGE_BUSY while write drains.
+	// Another single rename must be rejected with STORAGE_BUSY while write finishes.
 	_, busyErr := env.single.Execute(context.Background(), "direct", singleReq())
 	var fe *fault.Error
 	if !errors.As(busyErr, &fe) || fe.Code != fault.StorageBusy {
-		t.Fatalf("expected STORAGE_BUSY during cancelled write drain, got %v", busyErr)
+		t.Fatalf("expected STORAGE_BUSY while detached write runs, got %v", busyErr)
 	}
 
 	close(release)
-	if err := <-errCh; !errors.Is(err, context.Canceled) {
-		t.Fatalf("expected context.Canceled, got %v", err)
+	if err := env.single.Wait(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 
 	// Guard must now be released.
 	guard, err := env.manager.AcquireExecution("direct", 1)
 	if err != nil {
-		t.Fatalf("connection should be free after drain: %v", err)
+		t.Fatalf("connection should be free after completion: %v", err)
 	}
 	guard.Release()
 	if drv.writes != 1 {
 		t.Fatalf("expected exactly 1 write, got %d", drv.writes)
+	}
+}
+
+type blockingCachedSingleDriver struct {
+	*stableDriver
+	started chan struct{}
+	release chan struct{}
+}
+
+func (d *blockingCachedSingleDriver) RenameSingle(ctx context.Context, fileID, newName string) (storage.RenameFile, error) {
+	close(d.started)
+	<-d.release
+	return d.stableDriver.RenameSingle(ctx, fileID, newName)
+}
+
+func TestCancelledSingleWritePatchesDirectoryCache(t *testing.T) {
+	base := newStableDriver(map[string]string{"1": "alpha.txt"})
+	drv := &blockingCachedSingleDriver{
+		stableDriver: base,
+		started:      make(chan struct{}),
+		release:      make(chan struct{}),
+	}
+	env := newTestEnv(t, drv, testEnvOptions{
+		storageID:        "stable",
+		canRename:        true,
+		cacheDirectories: true,
+	})
+
+	rootLoc := storage.RootLocation()
+	if _, err := env.directories.ListDirectory(context.Background(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := env.single.Execute(ctx, "stable", SingleExecuteRequest{
+			OperationID:  "72ec54b8-8818-42ec-9ca1-7ae217976c53",
+			Revision:     1,
+			FileID:       "1",
+			OriginalName: "alpha.txt",
+			TargetName:   "alpha-bg.txt",
+			Location:     rootLoc,
+		})
+		errCh <- err
+	}()
+
+	<-drv.started
+	cancel()
+	if err := <-errCh; !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+
+	close(drv.release)
+	if err := env.single.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	callsBefore := drv.listCalls
+	listing, err := env.directories.ListDirectory(context.Background(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached})
+	if err != nil || drv.listCalls != callsBefore {
+		t.Fatalf("expected patched cache hit after cancelled single write: calls=%d->%d err=%v", callsBefore, drv.listCalls, err)
+	}
+	if listing.Items[0].Name != "alpha-bg.txt" {
+		t.Fatalf("expected patched name alpha-bg.txt, got %+v", listing.Items)
 	}
 }
 

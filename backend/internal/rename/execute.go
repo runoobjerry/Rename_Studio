@@ -184,22 +184,35 @@ func (s *ExecuteService) finishProgress(previewID string, phase Phase, errMsg *s
 	s.progress[previewID] = entry
 }
 
-// Execute revalidates the stored preview snapshot against live directory contents,
-// consumes the preview, dispatches renames respecting provider batch and concurrency
-// limits, reconciles unknown writes, coordinates directory cache updates, and returns
-// per-item results in requested order.
+type executeResult struct {
+	resp ExecuteResponse
+	err  error
+}
+
+// Execute starts the batch rename task detached from caller cancellation so closing
+// the frontend page does not interrupt an accepted rename, while returning ctx.Err()
+// promptly if the caller disconnects.
 func (s *ExecuteService) Execute(ctx context.Context, previewID string) (ExecuteResponse, error) {
-	// Serialize batch executions within the process so two batches cannot contend
-	// for target filenames in the same directory.
+	done := make(chan executeResult, 1)
+	s.activeWG.Add(1)
+	go func() {
+		defer s.activeWG.Done()
+		resp, err := s.run(context.WithoutCancel(ctx), previewID)
+		done <- executeResult{resp: resp, err: err}
+	}()
 	select {
-	case s.batchSem <- struct{}{}:
+	case res := <-done:
+		return res.resp, res.err
 	case <-ctx.Done():
 		return ExecuteResponse{}, ctx.Err()
 	}
-	defer func() { <-s.batchSem }()
+}
 
-	s.activeWG.Add(1)
-	defer s.activeWG.Done()
+func (s *ExecuteService) run(ctx context.Context, previewID string) (ExecuteResponse, error) {
+	// Serialize batch executions within the process so two batches cannot contend
+	// for target filenames in the same directory.
+	s.batchSem <- struct{}{}
+	defer func() { <-s.batchSem }()
 
 	snapshot, err := s.previews.Get(previewID)
 	if err != nil {
@@ -241,9 +254,6 @@ func (s *ExecuteService) Execute(ctx context.Context, previewID string) (Execute
 	resp, err := s.executeSnapshot(ctx, snapshot, sources)
 	if err != nil {
 		execErr = err
-		if ctx.Err() != nil {
-			s.log(slog.LevelWarn, "Batch rename was cancelled storage_id=%s operation_id=%s", storageID, previewID)
-		}
 		return ExecuteResponse{}, err
 	}
 
@@ -491,9 +501,7 @@ func (s *ExecuteService) renameInBatches(
 		batchSize = (requestCount + 1) / 2
 	}
 
-	// Committed writes run on a detached, bounded context so caller cancellation
-	// stops dispatching new groups while letting started groups finish safely.
-	writeCtx, cancelWrite := context.WithTimeout(context.WithoutCancel(ctx), s.writeTimeout)
+	writeCtx, cancelWrite := context.WithTimeout(ctx, s.writeTimeout)
 	defer cancelWrite()
 
 	outcomes := make(map[string]batchOutcome, requestCount)
@@ -522,7 +530,7 @@ func (s *ExecuteService) renameInBatches(
 	stopped := false
 
 	startBatches := func() {
-		for !stopped && !hasReconciling() && inFlight < concurrency && offset < requestCount && ctx.Err() == nil {
+		for !stopped && !hasReconciling() && inFlight < concurrency && offset < requestCount && writeCtx.Err() == nil {
 			end := min(offset+batchSize, requestCount)
 			batch := requests[offset:end]
 			groupIndex := offset/batchSize + 1
@@ -566,68 +574,62 @@ func (s *ExecuteService) renameInBatches(
 	}
 
 	startBatches()
-	if inFlight == 0 && offset < requestCount && ctx.Err() != nil {
-		return nil, ctx.Err()
+	if inFlight == 0 && offset < requestCount && writeCtx.Err() != nil {
+		return nil, writeCtx.Err()
 	}
 
 	for inFlight > 0 {
-		select {
-		case first := <-doneCh:
-			completed := []batchResult{first}
-		drainReady:
-			for len(completed) < inFlight {
-				select {
-				case next := <-doneCh:
-					completed = append(completed, next)
-				default:
-					break drainReady
-				}
+		first := <-doneCh
+		completed := []batchResult{first}
+	drainReady:
+		for len(completed) < inFlight {
+			select {
+			case next := <-doneCh:
+				completed = append(completed, next)
+			default:
+				break drainReady
 			}
-			// Collect every group completed in this turn in group-index order before refilling.
-			slices.SortFunc(completed, func(a, b batchResult) int {
-				return cmp.Compare(a.groupIndex, b.groupIndex)
-			})
+		}
+		// Collect every group completed in this turn in group-index order before refilling.
+		slices.SortFunc(completed, func(a, b batchResult) int {
+			return cmp.Compare(a.groupIndex, b.groupIndex)
+		})
 
-			var unexpectedErr error
-			for _, res := range completed {
-				inFlight--
-				clearReconciling(res.groupIndex)
-				if res.unexpectedErr != nil {
-					if unexpectedErr == nil {
-						unexpectedErr = res.unexpectedErr
-					}
-					continue
+		var unexpectedErr error
+		for _, res := range completed {
+			inFlight--
+			clearReconciling(res.groupIndex)
+			if res.unexpectedErr != nil {
+				if unexpectedErr == nil {
+					unexpectedErr = res.unexpectedErr
 				}
-				if unexpectedErr != nil {
-					continue
-				}
-				for fileID, out := range res.outcomes {
-					outcomes[fileID] = out
-					if isUnknownFault(out.err) {
-						stopped = true
-					}
-				}
-				if onProcessed != nil {
-					onProcessed(res.count)
-				}
+				continue
 			}
 			if unexpectedErr != nil {
-				drainRemaining()
-				return nil, unexpectedErr
+				continue
 			}
-			if ctx.Err() != nil {
-				if inFlight > 0 || offset < requestCount {
-					drainRemaining()
-					return nil, ctx.Err()
+			for fileID, out := range res.outcomes {
+				outcomes[fileID] = out
+				if isUnknownFault(out.err) {
+					stopped = true
 				}
-				break
 			}
-			startBatches()
-
-		case <-ctx.Done():
-			drainRemaining()
-			return nil, ctx.Err()
+			if onProcessed != nil {
+				onProcessed(res.count)
+			}
 		}
+		if unexpectedErr != nil {
+			drainRemaining()
+			return nil, unexpectedErr
+		}
+		if writeCtx.Err() != nil {
+			if inFlight > 0 || offset < requestCount {
+				drainRemaining()
+				return nil, writeCtx.Err()
+			}
+			break
+		}
+		startBatches()
 	}
 
 	for _, req := range requests[offset:] {

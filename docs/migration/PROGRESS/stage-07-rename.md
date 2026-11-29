@@ -23,3 +23,11 @@
 HTTP 请求与规则配置通过 [`internal/jsonvalue`](../../../backend/internal/jsonvalue/scalar.go) 共用字符串、布尔值、`null` 和严格整数的解析逻辑。各入口继续处理字段是否提交、数值范围和错误诊断。已静态核对调用点及整数溢出分支，补充单项 `revision` 和序列化规则的回归用例。Go 测试和 `go vet` 待用户在 [Go 后端验收](../../DEVELOPMENT.md#go-后端) 中执行。
 
 HTTP 校验文案使用 JSON 对象、位置字段 `kind` 和 UUID 字符串来描述输入要求。静态核对确认校验分支、HTTP 状态、错误类型和字段位置沿用现有契约。已补充错误响应测试用例，待运行验证。
+
+## M1 后续调整
+
+简化重命名服务模块执行流程，使关闭前端页面后后端改名任务继续正常进行（暂不实现提醒机制）：
+
+- [`ExecuteService`](../../../backend/internal/rename/execute.go) 与 [`SingleRenameService`](../../../backend/internal/rename/single.go) 在 `Execute` 入口通过 `activeWG` 与 `context.WithoutCancel` 将任务生命周期与调用方断开信号分离：调用方断开时立即返回 `ctx.Err()`，后台继续完成排队等待、复核、全部分组或单项写入、未知核对及目录缓存修补，并移除 `renameInBatches` 与 `SingleRenameService` 中围绕客户端中断的冗余取消分支。
+- [`httpapi.Server`](../../../backend/internal/httpapi/server.go) 在客户端断开导致 `context.Canceled` 时返回状态 `499` 并跳过内部错误 500 编码与 `ERROR [API]` 日志。
+- 更新 [`internal/rename/execute_test.go`](../../../backend/internal/rename/execute_test.go)、[`internal/rename/single_test.go`](../../../backend/internal/rename/single_test.go) 与 [`internal/httpapi/rename_test.go`](../../../backend/internal/httpapi/rename_test.go)，覆盖调用方取消/HTTP 断连后后台继续完成批量与单项重命名、维持 `STORAGE_BUSY` 互斥、完成进度推进及修补目录缓存。用户已于 2026 年 11 月 29 日确认测试通过并批准提交。

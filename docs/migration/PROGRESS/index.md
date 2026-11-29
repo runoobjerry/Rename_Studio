@@ -28,6 +28,6 @@
 
 阶段 07 已通过用户验收，达成里程碑 M1（Go 版本实现本地文件完整重命名业务闭环，并通过与现有 React 前端的首次完整集成测试）。下一阶段可基于现有存储管理、目录缓存与重命名业务服务推进 OneDrive 与 Google Drive Provider 及 OAuth 迁移。
 
-[本地 Provider 的 M1 后续调整](stage-05-local-provider.md#m1-后续调整)包括共享接口精简及标准库目录枚举，已完成静态核对，运行验收待用户执行。
+[本地 Provider 的 M1 后续调整](stage-05-local-provider.md#m1-后续调整)包括共享接口精简及标准库目录枚举，与[重命名服务的 M1 后续调整](stage-07-rename.md#m1-后续调整)（简化执行流程并支持关闭前端页面后后台继续改名）均已通过用户运行测试并验收完毕。
 
 用户在 `backend/` 执行 `go test ./...`、`go test -race ./...`、`go vet ./...`，再按[开发环境](../../DEVELOPMENT.md)验证 Vite 代理。新增阶段时在本目录下建立独立的 `stage-XX-<topic>.md` 记录交付与验收证据，并在本页[阶段总览](#阶段总览)登记。

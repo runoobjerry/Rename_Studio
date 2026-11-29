@@ -76,17 +76,39 @@ type singleOutcome struct {
 	unexpectedErr error
 }
 
-// Execute validates connection revision and exclusive occupancy, renames the
-// item directly through the storage driver, verifies uncertain outcomes by ID
-// without replay, updates or invalidates directory cache, and returns the result.
+type singleResult struct {
+	resp SingleExecuteResponse
+	err  error
+}
+
+// Execute starts a direct single-item rename detached from caller cancellation so
+// closing the frontend page does not prevent completion or cache reconciliation,
+// while returning ctx.Err() promptly if the caller disconnects.
 func (s *SingleRenameService) Execute(
 	ctx context.Context,
 	storageID string,
 	req SingleExecuteRequest,
 ) (SingleExecuteResponse, error) {
+	done := make(chan singleResult, 1)
 	s.activeWG.Add(1)
-	defer s.activeWG.Done()
+	go func() {
+		defer s.activeWG.Done()
+		resp, err := s.run(context.WithoutCancel(ctx), storageID, req)
+		done <- singleResult{resp: resp, err: err}
+	}()
+	select {
+	case res := <-done:
+		return res.resp, res.err
+	case <-ctx.Done():
+		return SingleExecuteResponse{}, ctx.Err()
+	}
+}
 
+func (s *SingleRenameService) run(
+	ctx context.Context,
+	storageID string,
+	req SingleExecuteRequest,
+) (SingleExecuteResponse, error) {
 	// StorageManager guards both batch execution and connection mutations.
 	guard, err := s.manager.AcquireExecution(storageID, req.Revision)
 	if err != nil {
@@ -134,29 +156,17 @@ func (s *SingleRenameService) Execute(
 
 	var outcome singleOutcome
 	writeErr := s.directories.WithWrite(storageID, req.Revision, scope, func() error {
-		writeCtx, cancelWrite := context.WithTimeout(context.WithoutCancel(ctx), s.writeTimeout)
+		writeCtx, cancelWrite := context.WithTimeout(ctx, s.writeTimeout)
 		defer cancelWrite()
 
-		resCh := make(chan singleOutcome, 1)
-		go func() {
-			resCh <- s.runSingleWrite(writeCtx, driver, storage.RenameRequest{
-				FileID:  req.FileID,
-				NewName: req.TargetName,
-			}, observe)
-		}()
-
-		select {
-		case outcome = <-resCh:
-			if outcome.unexpectedErr != nil {
-				return outcome.unexpectedErr
-			}
-			return nil
-		case <-ctx.Done():
-			// Keep the write scope and execution guard held until the started
-			// provider write and any metadata verification complete.
-			<-resCh
-			return ctx.Err()
+		outcome = s.runSingleWrite(writeCtx, driver, storage.RenameRequest{
+			FileID:  req.FileID,
+			NewName: req.TargetName,
+		}, observe)
+		if outcome.unexpectedErr != nil {
+			return outcome.unexpectedErr
 		}
+		return nil
 	})
 	if writeErr != nil {
 		return SingleExecuteResponse{}, writeErr

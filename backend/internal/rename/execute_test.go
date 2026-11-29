@@ -955,7 +955,7 @@ func TestUnknownReconciledWithDifferentActualNameReportsFailed(t *testing.T) {
 	}
 }
 
-func TestSerialCancellationDrainsStartedBatchWithoutStartingNext(t *testing.T) {
+func TestCallerCancellationContinuesSerialBatchExecution(t *testing.T) {
 	drv := newControlledBatchDriver(41)
 	drv.concurrency = 1
 
@@ -967,61 +967,144 @@ func TestSerialCancellationDrainsStartedBatchWithoutStartingNext(t *testing.T) {
 		t.Fatalf("expected group 0, got %d", g)
 	}
 	cancel()
-	time.Sleep(20 * time.Millisecond)
 
-	if !env.manager.IsBusy("stable") {
-		t.Fatal("connection must stay busy while started batch drains")
-	}
-	if drv.groupCount() != 1 {
-		t.Fatalf("next batch must not start after cancel, got %d groups", drv.groupCount())
-	}
 	select {
 	case out := <-resCh:
-		t.Fatalf("execution returned before started batch drained: %+v %v", out.resp, out.err)
-	default:
+		if !errors.Is(out.err, context.Canceled) {
+			t.Fatalf("expected context.Canceled on caller disconnect, got %+v %v", out.resp, out.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("caller did not return promptly after cancellation")
+	}
+
+	if !env.manager.IsBusy("stable") {
+		t.Fatal("connection must stay busy while background batch continues")
 	}
 
 	drv.releaseGroup(0)
-	out := <-resCh
-	if !errors.Is(out.err, context.Canceled) {
-		t.Fatalf("expected context.Canceled, got %v", out.err)
+	if g := waitNextInt(t, drv.startedCh); g != 1 {
+		t.Fatalf("expected group 1 to continue after caller cancel, got %d", g)
+	}
+	drv.releaseGroup(1)
+	if g := waitNextInt(t, drv.startedCh); g != 2 {
+		t.Fatalf("expected group 2 to continue after caller cancel, got %d", g)
+	}
+	drv.releaseGroup(2)
+
+	if err := env.execute.Wait(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 	if env.manager.IsBusy("stable") {
-		t.Fatal("connection should be released after drain")
+		t.Fatal("connection should be released after background execution completes")
 	}
-	if drv.groupCount() != 1 || drv.itemName("0") != "new-0" || drv.itemName("20") != "old-20" {
-		t.Fatalf("unexpected post-cancel state: groups=%d 0=%s 20=%s", drv.groupCount(), drv.itemName("0"), drv.itemName("20"))
+	if drv.groupCount() != 3 || drv.itemName("0") != "new-0" || drv.itemName("20") != "new-20" || drv.itemName("40") != "new-40" {
+		t.Fatalf("unexpected post-cancel state: groups=%d 0=%s 20=%s 40=%s", drv.groupCount(), drv.itemName("0"), drv.itemName("20"), drv.itemName("40"))
 	}
 	prog, err := env.execute.Progress(previewID)
-	if err != nil || prog.Phase != PhaseFailed {
-		t.Fatalf("expected failed progress after cancel: %+v %v", prog, err)
+	if err != nil || prog.Phase != PhaseFinished || prog.Processed != 41 || prog.Total != 41 {
+		t.Fatalf("expected finished progress after background completion: %+v %v", prog, err)
 	}
 }
 
-func TestConcurrentInterruptionDrainsInFlightWrites(t *testing.T) {
-	for _, mode := range []string{"cancel", "crash", "panic"} {
+func TestCallerCancellationContinuesConcurrentBatchAndPatchesCache(t *testing.T) {
+	drv := newControlledBatchDriver(60)
+	names := make(map[string]string, 60)
+	for _, id := range drv.orderedIDs {
+		names[fmt.Sprintf("old-%s", id)] = fmt.Sprintf("new-%s", id)
+	}
+	env := newTestEnv(t, drv, testEnvOptions{
+		storageID:        "stable",
+		canRename:        true,
+		cacheDirectories: true,
+		engine:           mappingEngine(names),
+	})
+	defer drv.releaseEverything()
+
+	rootLoc := storage.RootLocation()
+	if _, err := env.directories.ListDirectory(context.Background(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached}); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := env.preview.Preview(context.Background(), PreviewRequest{
+		StorageID: "stable",
+		Location:  &rootLoc,
+		FileIDs:   drv.orderedIDs,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		_, execErr := env.execute.Execute(ctx, preview.PreviewID)
+		errCh <- execErr
+	}()
+
+	_ = waitNextInt(t, drv.startedCh)
+	_ = waitNextInt(t, drv.startedCh)
+	cancel()
+
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("caller did not return promptly after cancellation")
+	}
+
+	drv.releaseGroup(0)
+	drv.releaseGroup(1)
+	if g := waitNextInt(t, drv.startedCh); g != 2 {
+		t.Fatalf("expected group 2 to start after caller cancel, got %d", g)
+	}
+	drv.releaseGroup(2)
+
+	if err := env.execute.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if env.manager.IsBusy("stable") {
+		t.Fatal("connection should be released after completion")
+	}
+	if drv.groupCount() != 3 || drv.itemName("40") != "new-40" {
+		t.Fatalf("expected all 3 groups to finish, groups=%d 40=%s", drv.groupCount(), drv.itemName("40"))
+	}
+	prog, err := env.execute.Progress(preview.PreviewID)
+	if err != nil || prog.Phase != PhaseFinished || prog.Processed != 60 {
+		t.Fatalf("expected PhaseFinished, got %+v %v", prog, err)
+	}
+
+	callsBefore := drv.listCalls
+	listing, err := env.directories.ListDirectory(context.Background(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if drv.listCalls != callsBefore {
+		t.Fatalf("expected patched cache hit after background completion, got %d -> %d list calls", callsBefore, drv.listCalls)
+	}
+	if listing.Items[59].Name != "new-59" {
+		t.Fatalf("expected patched listing name new-59, got %s", listing.Items[59].Name)
+	}
+}
+
+func TestConcurrentFailureDrainsInFlightWrites(t *testing.T) {
+	for _, mode := range []string{"crash", "panic"} {
 		t.Run(mode, func(t *testing.T) {
 			drv := newControlledBatchDriver(60)
 			if mode == "crash" {
 				drv.crashGroup = 0
-			} else if mode == "panic" {
+			} else {
 				drv.panicGroup = 0
 			}
 
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			env, previewID, resCh := startControlled(t, ctx, drv)
+			env, previewID, resCh := startControlled(t, context.Background(), drv)
 			defer drv.releaseEverything()
 
 			_ = waitNextInt(t, drv.startedCh)
 			_ = waitNextInt(t, drv.startedCh)
 
-			if mode == "cancel" {
-				cancel()
-			} else {
-				drv.releaseGroup(0)
-				_ = waitNextInt(t, drv.finishedCh)
-			}
+			drv.releaseGroup(0)
+			_ = waitNextInt(t, drv.finishedCh)
 			time.Sleep(20 * time.Millisecond)
 
 			if !env.manager.IsBusy("stable") {
@@ -1031,16 +1114,10 @@ func TestConcurrentInterruptionDrainsInFlightWrites(t *testing.T) {
 				t.Fatalf("group 2 must not start after interruption: %d", drv.groupCount())
 			}
 
-			if mode == "cancel" {
-				drv.releaseGroup(0)
-			}
 			drv.releaseGroup(1)
 			out := <-resCh
 			if out.err == nil {
 				t.Fatalf("expected error on %s", mode)
-			}
-			if mode == "cancel" && !errors.Is(out.err, context.Canceled) {
-				t.Fatalf("expected context.Canceled, got %v", out.err)
 			}
 			if env.manager.IsBusy("stable") {
 				t.Fatal("connection must be released after draining")

@@ -46,8 +46,8 @@
 [重命名业务包](../backend/internal/rename/)协调只读预览、快照存储、写前复核、批量并发调度、单项直接执行、不确定写入核对与目录缓存更新，通过窄接口复用 `storage.Manager`、`directory.Service` 与 `rules.Registry`。参见[预览契约](api/previews/index.md)、[执行契约](api/executions/index.md)和[重命名验收](DEVELOPMENT.md#重命名业务服务与前后端集成验收)。
 
 - **预览与快照隔离**。[预览存储](../backend/internal/rename/store.go)按 10 分钟 TTL 保存深拷贝快照，惰性清理过期条目，并维护 `epoch` 重置代数，与工厂重置回调 `PreviewStore.Clear` 配合阻断重置前的并发预览发布。[预览服务](../backend/internal/rename/preview.go)按请求顺序评估规则或 `target_name`，已知父目录时通过单次缓存目录读取同时获取源项与全部兄弟项，按 Provider 规范化与权限校验检测重复目标和目录占用，仅在新快照保存成功后释放 `previous_preview_id`。
-- **批量复核、并发调度与收尾**。[批量执行服务](../backend/internal/rename/execute.go)通过进程级串行信号量与单连接 `AcquireExecution` 保护入场，在写前使用 `ModeVerify` 实时读取目录复核源项和逐项预览（失败返回 `execution_started: false` 并失效父目录缓存），通过后消费快照并按 `B` / `C` 规则切分派发（`B < N ≤ 2B` 且 `C ≥ 2` 时均分两批）。[写后核对](../backend/internal/rename/outcome.go)在遇到 `RENAME_OUTCOME_UNKNOWN` 时先通知调度器暂停补组，再按资源 ID 读取元数据核对真实名称，绝不重放写入；仍无法确认时停止派发后续组，将未提交项标记为 `skipped`（`RENAME_NOT_ATTEMPTED`）。已启动的写入使用独立有界上下文，调用方取消或组异常时等待全部在途写入及缓存收尾完成后才释放连接占用，终态进度保留 10 分钟。
-- **单项直接执行**。[单项执行服务](../backend/internal/rename/single.go)共享同一连接的执行占用，不读取目录列表也不消费既有预览，按 `file_id` 直接调用 `Driver.RenameSingle`，强制确认返回名称并在取消时收尾已启动写入与目录缓存后释放占用。
+- **批量复核、并发调度与收尾**。[批量执行服务](../backend/internal/rename/execute.go)通过进程级串行信号量与单连接 `AcquireExecution` 保护入场，在写前使用 `ModeVerify` 实时读取目录复核源项和逐项预览（失败返回 `execution_started: false` 并失效父目录缓存），通过后消费快照并按 `B` / `C` 规则切分派发（`B < N ≤ 2B` 且 `C ≥ 2` 时均分两批）。[写后核对](../backend/internal/rename/outcome.go)在遇到 `RENAME_OUTCOME_UNKNOWN` 时先通知调度器暂停补组，再按资源 ID 读取元数据核对真实名称，绝不重放写入；仍无法确认时停止派发后续组，将未提交项标记为 `skipped`（`RENAME_NOT_ATTEMPTED`）。执行过程与 HTTP 客户端断开解耦：关闭前端页面时请求上下文提前返回（HTTP 层记录状态 `499`），后端任务继续使用有界写入上下文完成后续分组与目录缓存修补，再更新终态进度（保留 10 分钟）并释放连接占用；仅在组异常、panic 或写入超时时排空在途分组并保守失效缓存。
+- **单项直接执行**。[单项执行服务](../backend/internal/rename/single.go)共享同一连接的执行占用，不读取目录列表也不消费既有预览，按 `file_id` 直接调用 `Driver.RenameSingle`，强制确认返回名称；与批量执行一致，关闭前端页面后后端仍继续完成写入、结果核对与目录缓存更新，完成后再释放占用。
 
 ## 核心流程
 
