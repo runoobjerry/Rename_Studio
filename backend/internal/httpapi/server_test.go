@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/config"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/directory"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/folderpicker"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
@@ -40,8 +42,10 @@ func newTestServerWithPicker(t *testing.T, log io.Writer, debug bool, choose fol
 	localRoot := filepath.Join(tmp, "files")
 	stateFile := filepath.Join(tmp, "settings.json")
 	logger := logging.New(log, debug)
+	dirCache := directory.NewCache(config.CacheSettings{}, directory.CacheOptions{Logger: logger})
 	mgr, err := storage.Bootstrap(catalog, statefile.New(stateFile, logger), localRoot, storage.ManagerOptions{
-		Logger: logger,
+		CacheInvalidator: dirCache,
+		Logger:           logger,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -51,8 +55,9 @@ func newTestServerWithPicker(t *testing.T, log io.Writer, debug bool, choose fol
 			return "", false, nil
 		}
 	}
+	directories := directory.NewService(mgr, dirCache, directory.ServiceOptions{Logger: logger})
 	picker := folderpicker.NewService(mgr, localRoot, choose)
-	return New(origin, mgr, ruleRegistry, picker, logger), mgr, stateFile, localRoot
+	return New(origin, mgr, directories, ruleRegistry, picker, logger), mgr, stateFile, localRoot
 }
 
 func newTestServer(t *testing.T, log io.Writer, debug bool) (*Server, *storage.Manager, string) {

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/directory"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/folderpicker"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
@@ -31,6 +32,10 @@ type storageService interface {
 	AppSettings() storage.AppSettings
 	UpdateAppSettings(patch storage.AppSettingsPatch) (storage.AppSettings, error)
 	Reset() (storage.AppSettings, error)
+}
+
+type directoryService interface {
+	ListDirectory(ctx context.Context, storageID string, loc storage.Location, opts directory.ListOptions) (storage.DirectoryListing, error)
 }
 
 type folderPickerService interface {
@@ -55,15 +60,17 @@ type Server struct {
 	mux          *http.ServeMux
 	origin       string
 	storages     storageService
+	directories  directoryService
 	folderPicker folderPickerService
 	logger       *logging.Logger
 }
 
-func New(origin string, storages storageService, ruleRegistry *rules.Registry, folderPicker folderPickerService, logger *logging.Logger) *Server {
+func New(origin string, storages storageService, directories directoryService, ruleRegistry *rules.Registry, folderPicker folderPickerService, logger *logging.Logger) *Server {
 	s := &Server{
 		mux:          http.NewServeMux(),
 		origin:       origin,
 		storages:     storages,
+		directories:  directories,
 		folderPicker: folderPicker,
 		logger:       logger,
 	}
@@ -84,6 +91,9 @@ func New(origin string, storages storageService, ruleRegistry *rules.Registry, f
 		"GET":    s.getStorage,
 		"PUT":    s.updateStorage,
 		"DELETE": s.deleteStorage,
+	})
+	s.route("/storages/{storage_id}/files/list", methods{
+		"POST": s.listFiles,
 	})
 	s.route("/storages/{storage_id}/local/pick", methods{
 		"POST": s.pickStorageFolder,

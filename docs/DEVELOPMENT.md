@@ -136,6 +136,41 @@ curl.exe -i -X POST http://127.0.0.1:8000/api/storages/default-local/local/pick
 
 预期结果：弹出系统原生目录选择框；取消时返回 HTTP 200 与 `"selected":false` 且保留原路径与原 `revision`；确认选择时 `/api/local/folder-picker` 仅返回所选绝对路径而不改写 `settings.json`，`/api/storages/default-local/local/pick` 更新 `default-local` 的 `root_path` 并递增 `revision`。
 
+### 目录服务与缓存验收
+
+在 Go 仓库的 `backend/` 运行目录缓存、目录服务并发竞态与 HTTP 接口测试：
+
+```powershell
+go test -v ./internal/directory ./internal/httpapi
+go test ./...
+go test -race ./...
+go vet ./...
+```
+
+测试重点覆盖：
+
+- 空目录与非空目录的独立 TTL、`max_entries` 容量上限、过期条目先于 LRU 淘汰以及同步清理祖先反向索引。
+- 根 ID 别名命中、连接与 `revision` 隔离、返回副本防外部修改、路径别名重新解析仅缓存规范位置。
+- 同代次并发未命中合并为单次驱动读取、部分等待者取消不影响同批读取、全部等待者退出后废弃读取不发布也不误删缓存、旧任务完成不移除替换 flight。
+- `refresh`、`navigate`、`verify` 与 `cached` 四种模式语义，刷新结构变化推进代数围栏、父提示与祖先复用继承截止时间及冲突后无提示重试。
+- `WithWrite` / `RenameCacheScope` 写后父目录修补（保留原截止时间与 `can_list_children`）、目录改名子树失效、未知结果整连接失效及异常/panic 保守清理。
+- `POST /storages/{storage_id}/files/list` 与 `/api/storages/{storage_id}/files/list` 的请求校验、`refresh` + `reuse_ancestors` 模式路由、空目录 `"items":[]` 与忙碌状态 `409 STORAGE_BUSY`。
+
+使用隔离的状态文件与临时目录启动服务后，可在另一个 PowerShell 终端验证本地目录列表接口：
+
+```powershell
+$env:STORAGE_STATE_FILE = "$env:TEMP\rename-studio-test-settings.json"
+$env:LOCAL_STORAGE_ROOT = "$env:TEMP\rename-studio-test-root"
+go run ./cmd/rename-studio
+```
+
+```powershell
+curl.exe -i -X POST http://127.0.0.1:8000/api/storages/default-local/files/list -H "Content-Type: application/json" -d '{}'
+curl.exe -i -X POST http://127.0.0.1:8000/api/storages/default-local/files/list -H "Content-Type: application/json" -d '{"location":{"kind":"path","value":"../outside"}}'
+```
+
+预期结果：根目录请求返回 HTTP 200 及完整 `DirectoryListing`（`provider: "local"`、`revision: 1`、`location: {"kind":"root"}`、`breadcrumbs: null`）；越界路径返回 HTTP 422 `VALIDATION_ERROR`。依赖真实云盘 ID 与分页的回归场景将在 OneDrive 和 Google Drive Provider 接入后补验。
+
 ### React 前端
 
 从仓库根目录打开另一个终端。安装依赖后可执行前端静态检查、测试、构建和 Vite 开发预览。

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/config"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/directory"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/folderpicker"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/httpapi"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
@@ -48,9 +49,13 @@ func Run(ctx context.Context, backendDir, logLevel string) (err error) {
 	}
 	defer func() { err = errors.Join(err, session.Close()) }()
 
+	dirCache := directory.NewCache(settings.DirectoryListings, directory.CacheOptions{
+		Logger: session.Logger,
+	})
 	repo := statefile.New(settings.StorageStateFile, session.Logger)
 	storages, err := storage.Bootstrap(registry, repo, settings.LocalStorageRoot, storage.ManagerOptions{
-		Logger: session.Logger,
+		CacheInvalidator: dirCache,
+		Logger:           session.Logger,
 	})
 	if err != nil {
 		return err
@@ -61,6 +66,9 @@ func Run(ctx context.Context, backendDir, logLevel string) (err error) {
 		err = errors.Join(err, storages.Close(closeCtx))
 	}()
 
+	directories := directory.NewService(storages, dirCache, directory.ServiceOptions{
+		Logger: session.Logger,
+	})
 	picker := folderpicker.NewService(storages, settings.LocalStorageRoot, nil)
 	listener, err := net.Listen("tcp4", Address)
 	if err != nil {
@@ -69,7 +77,7 @@ func Run(ctx context.Context, backendDir, logLevel string) (err error) {
 	session.Logger.Printf(slog.LevelInfo, "App", "Development server process started version=1.0.0-alpha4")
 	defer session.Logger.Printf(slog.LevelInfo, "App", "Development server process stopped")
 	server := &http.Server{
-		Handler:           httpapi.New(settings.FrontendOrigin, storages, ruleRegistry, picker, session.Logger),
+		Handler:           httpapi.New(settings.FrontendOrigin, storages, directories, ruleRegistry, picker, session.Logger),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		// net/http diagnostics can include request bytes or exception text.

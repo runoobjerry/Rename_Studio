@@ -2,8 +2,27 @@ package storage
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"time"
+
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 )
+
+// ErrDirectoryMetadataConflict marks a Provider fault caused by stale or
+// conflicting cached directory metadata or ancestry.
+var ErrDirectoryMetadataConflict = errors.New("directory metadata conflict")
+
+// NewDirectoryMetadataConflict creates a PROVIDER_ERROR fault tagged with
+// ErrDirectoryMetadataConflict so DirectoryService can invalidate stale cached
+// ancestry and retry live.
+func NewDirectoryMetadataConflict(message string) error {
+	return &fault.Error{
+		Code:    fault.Provider,
+		Message: message,
+		Cause:   ErrDirectoryMetadataConflict,
+	}
+}
 
 // RenameFile is confirmed item metadata returned by single-item rename endpoints.
 // Display paths may be nil when a cloud provider does not return them on direct rename.
@@ -47,12 +66,12 @@ func (f FileItem) ToRenameFile() RenameFile {
 		Path:           &p,
 		ParentPath:     &pp,
 		IsDirectory:    f.IsDirectory,
-		Size:           cloneInt64Ptr(f.Size),
-		ModifiedAt:     cloneTimePtr(f.ModifiedAt),
-		Location:       cloneLocationPtr(f.Location),
-		ParentLocation: cloneLocationPtr(f.ParentLocation),
-		CanRename:      cloneBoolPtr(f.CanRename),
-		MimeType:       cloneStringPtr(f.MimeType),
+		Size:           ClonePtr(f.Size),
+		ModifiedAt:     ClonePtr(f.ModifiedAt),
+		Location:       ClonePtr(f.Location),
+		ParentLocation: ClonePtr(f.ParentLocation),
+		CanRename:      ClonePtr(f.CanRename),
+		MimeType:       ClonePtr(f.MimeType),
 	}
 }
 
@@ -131,6 +150,100 @@ type DirectoryHint struct {
 	RootID            *string
 }
 
+// Breadcrumbs appends the target folder breadcrumb to the parent breadcrumbs.
+func (h DirectoryHint) Breadcrumbs(name string) []DirectoryBreadcrumb {
+	out := make([]DirectoryBreadcrumb, len(h.ParentBreadcrumbs)+1)
+	copy(out, h.ParentBreadcrumbs)
+	out[len(h.ParentBreadcrumbs)] = DirectoryBreadcrumb{
+		Name:     name,
+		Location: IDLocation(h.Folder.ID),
+	}
+	return out
+}
+
+// DirectoryMetadata holds minimal provider directory identity for ancestry resolution.
+type DirectoryMetadata struct {
+	ID         string
+	Name       string
+	ParentID   *string
+	ParentPath string
+	DriveID    *string
+}
+
+// ResolveAncestry joins live parent IDs to a complete cached prefix when available.
+// Metadata stays local to the current read and raises ErrDirectoryMetadataConflict on
+// invalid, cross-drive, or cyclic ancestry.
+func ResolveAncestry(
+	ctx context.Context,
+	directory DirectoryMetadata,
+	root DirectoryMetadata,
+	load func(ctx context.Context, id string) (DirectoryMetadata, error),
+	lookup AncestorLookup,
+) (DirectoryAncestry, error) {
+	var suffix []DirectoryAncestryNode
+	seen := make(map[string]struct{})
+	current := directory
+	for current.ID != root.ID {
+		if current.ParentID == nil || *current.ParentID == "" {
+			return DirectoryAncestry{}, NewDirectoryMetadataConflict("Provider returned invalid directory ancestry")
+		}
+		if current.DriveID != nil && !EqualPtr(current.DriveID, root.DriveID) {
+			return DirectoryAncestry{}, NewDirectoryMetadataConflict("Provider returned ancestry from a different drive")
+		}
+		seen[current.ID] = struct{}{}
+		suffix = append(suffix, DirectoryAncestryNode{ID: current.ID, Name: current.Name})
+		parentID := *current.ParentID
+		if _, dup := seen[parentID]; dup {
+			return DirectoryAncestry{}, NewDirectoryMetadataConflict("Provider returned a cycle in directory ancestry")
+		}
+		if lookup != nil {
+			prefix := lookup(parentID, false)
+			if prefix != nil && len(prefix.Chain) > 0 &&
+				prefix.Chain[0].ID == root.ID &&
+				prefix.Chain[len(prefix.Chain)-1].ID == parentID &&
+				EqualPtr(prefix.DriveID, root.DriveID) &&
+				!ancestryOverlaps(prefix.Chain, seen) {
+				chain := make([]DirectoryAncestryNode, 0, len(prefix.Chain)+len(suffix))
+				chain = append(chain, prefix.Chain...)
+				for i := len(suffix) - 1; i >= 0; i-- {
+					chain = append(chain, suffix[i])
+				}
+				return DirectoryAncestry{
+					Chain:   chain,
+					DriveID: ClonePtr(root.DriveID),
+				}, nil
+			}
+		}
+		if parentID == root.ID {
+			current = root
+		} else {
+			loaded, err := load(ctx, parentID)
+			if err != nil {
+				return DirectoryAncestry{}, err
+			}
+			current = loaded
+		}
+	}
+	chain := make([]DirectoryAncestryNode, 0, 1+len(suffix))
+	chain = append(chain, DirectoryAncestryNode{ID: root.ID, Name: root.Name})
+	for i := len(suffix) - 1; i >= 0; i-- {
+		chain = append(chain, suffix[i])
+	}
+	return DirectoryAncestry{
+		Chain:   chain,
+		DriveID: ClonePtr(root.DriveID),
+	}, nil
+}
+
+func ancestryOverlaps(chain []DirectoryAncestryNode, seen map[string]struct{}) bool {
+	for _, node := range chain {
+		if _, ok := seen[node.ID]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 // DirectoryReadOptions configures how Driver.ReadDirectory uses hints and verification.
 type DirectoryReadOptions struct {
 	Hint           *DirectoryHint
@@ -175,7 +288,66 @@ type Driver interface {
 	Close() error
 }
 
-func cloneInt64Ptr(v *int64) *int64 {
+// CloneRenameFile returns an independent deep copy of a RenameFile.
+func CloneRenameFile(src RenameFile) RenameFile {
+	return RenameFile{
+		ID:             src.ID,
+		Name:           src.Name,
+		Path:           ClonePtr(src.Path),
+		ParentPath:     ClonePtr(src.ParentPath),
+		IsDirectory:    src.IsDirectory,
+		Size:           ClonePtr(src.Size),
+		ModifiedAt:     ClonePtr(src.ModifiedAt),
+		Location:       ClonePtr(src.Location),
+		ParentLocation: ClonePtr(src.ParentLocation),
+		CanRename:      ClonePtr(src.CanRename),
+		MimeType:       ClonePtr(src.MimeType),
+	}
+}
+
+// CloneFileItem returns an independent deep copy of a FileItem.
+func CloneFileItem(src FileItem) FileItem {
+	return FileItem{
+		ID:              src.ID,
+		Name:            src.Name,
+		Path:            src.Path,
+		ParentPath:      src.ParentPath,
+		IsDirectory:     src.IsDirectory,
+		Size:            ClonePtr(src.Size),
+		ModifiedAt:      ClonePtr(src.ModifiedAt),
+		Location:        ClonePtr(src.Location),
+		ParentLocation:  ClonePtr(src.ParentLocation),
+		CanRename:       ClonePtr(src.CanRename),
+		CanListChildren: ClonePtr(src.CanListChildren),
+		MimeType:        ClonePtr(src.MimeType),
+	}
+}
+
+// CloneDirectoryListing returns an independent deep copy of a DirectoryListing.
+// Empty Items slices are normalized to non-nil so JSON always serializes [].
+func CloneDirectoryListing(src DirectoryListing) DirectoryListing {
+	items := make([]FileItem, len(src.Items))
+	for i, item := range src.Items {
+		items[i] = CloneFileItem(item)
+	}
+	return DirectoryListing{
+		RootID:         src.RootID,
+		Provider:       src.Provider,
+		Path:           src.Path,
+		ParentPath:     ClonePtr(src.ParentPath),
+		Items:          items,
+		StorageID:      ClonePtr(src.StorageID),
+		Revision:       ClonePtr(src.Revision),
+		Location:       ClonePtr(src.Location),
+		ParentLocation: ClonePtr(src.ParentLocation),
+		Breadcrumbs:    slices.Clone(src.Breadcrumbs),
+		DirectoryID:    ClonePtr(src.DirectoryID),
+		DriveID:        ClonePtr(src.DriveID),
+	}
+}
+
+// ClonePtr returns a shallow copy of the value pointed to by v, or nil when v is nil.
+func ClonePtr[T any](v *T) *T {
 	if v == nil {
 		return nil
 	}
@@ -183,34 +355,13 @@ func cloneInt64Ptr(v *int64) *int64 {
 	return &c
 }
 
-func cloneTimePtr(v *time.Time) *time.Time {
-	if v == nil {
-		return nil
+// EqualPtr reports whether two optional pointers are both nil or point to equal values.
+func EqualPtr[T comparable](a, b *T) bool {
+	if a == nil && b == nil {
+		return true
 	}
-	c := *v
-	return &c
-}
-
-func cloneLocationPtr(v *Location) *Location {
-	if v == nil {
-		return nil
+	if a == nil || b == nil {
+		return false
 	}
-	c := *v
-	return &c
-}
-
-func cloneBoolPtr(v *bool) *bool {
-	if v == nil {
-		return nil
-	}
-	c := *v
-	return &c
-}
-
-func cloneStringPtr(v *string) *string {
-	if v == nil {
-		return nil
-	}
-	c := *v
-	return &c
+	return *a == *b
 }

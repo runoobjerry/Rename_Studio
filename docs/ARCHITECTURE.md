@@ -2,11 +2,11 @@
 
 [文档索引](README.md) · [前端架构](frontend/ARCHITECTURE.md) · [扩展架构](browser-extensions/ARCHITECTURE.md) · [Go 后端架构](migration/ARCHITECTURE.md)
 
-[React 工作台](../frontend/src/WorkspaceApp.tsx)管理文件浏览、规则编辑和重命名交互，经[前端客户端](../frontend/src/api/client.ts)调用后端。浏览器扩展通过[浏览器消息](browser-extensions/ARCHITECTURE.md#消息与生命周期)请求工作台导航。Go 后端当前提供[健康检查](api/health/index.md)、[Provider 定义](api/providers/index.md)、[规则定义](api/rules/list.md)、[存储连接](api/storages/index.md)、[应用设置](api/settings/index.md)和[本地目录选择](api/folder-pickers/index.md)。下列业务流程按[迁移进度](migration/PROGRESS/index.md)分阶段接入。
+[React 工作台](../frontend/src/WorkspaceApp.tsx)管理文件浏览、规则编辑和重命名交互，经[前端客户端](../frontend/src/api/client.ts)调用后端。浏览器扩展通过[浏览器消息](browser-extensions/ARCHITECTURE.md#消息与生命周期)请求工作台导航。Go 后端当前提供[健康检查](api/health/index.md)、[Provider 定义](api/providers/index.md)、[规则定义](api/rules/list.md)、[存储连接](api/storages/index.md)、[应用设置](api/settings/index.md)、[本地目录选择](api/folder-pickers/index.md)和[目录读取](api/directories/index.md)。下列业务流程按[迁移进度](migration/PROGRESS/index.md)分阶段接入。
 
 ## 后端基础设施
 
-[进程入口](../backend/cmd/rename-studio/main.go)接收日志参数和系统信号。[应用装配](../backend/internal/app/app.go)读取配置，注册 Provider，引导状态文件并装配 `storage.Manager`，在 `127.0.0.1:8000` 接收请求。根路径和 `/api` 共用同一组服务实例。收到关闭信号后，服务停止接收新请求，给在途 HTTP 请求留出 10 秒，随后等待在用驱动租约关闭、关闭日志文件并标记会话结束。
+[进程入口](../backend/cmd/rename-studio/main.go)接收日志参数和系统信号。[应用装配](../backend/internal/app/app.go)读取配置，注册 Provider，初始化 `directory.Cache` 并注入 `storage.Manager`，随后装配 `directory.Service` 与目录选择服务，在 `127.0.0.1:8000` 接收请求。根路径和 `/api` 共用同一组服务实例。收到关闭信号后，服务停止接收新请求，给在途 HTTP 请求留出 10 秒，随后等待在用驱动租约关闭、关闭日志文件并标记会话结束。
 
 [HTTP 层](../backend/internal/httpapi/)负责请求 ID、CORS、JSON 编解码和状态映射。[业务错误](../backend/internal/fault/error.go)区分公开诊断与内部原因。意外错误返回 HTTP 500，响应携带可关联日志的请求 ID。请求日志只记录已注册的路由模板、受限的方法名、状态和耗时。Debug 模式附加请求 ID，发生 panic 时记录应用函数及行号。
 
@@ -25,6 +25,14 @@
 - **访问边界与链接策略**。项目定位为轻量、单机本地、用户自身权限运行，所有路径在配置根目录内逐分量检查，拒绝 `..`、驱动器或 UNC 前缀、NUL 字符、符号链接及 Windows 目录联接（不做逐级句柄/fd 遍历防对抗性祖先替换）。Windows 通过 `GetFileAttributesEx` 与重解析标签（`IO_REPARSE_TAG_SYMLINK`、`IO_REPARSE_TAG_MOUNT_POINT`）识别受限链接，不误伤 OneDrive 云占位文件；目录枚举在目标目录上使用 `NtQueryDirectoryFile`（64 KB 池化缓冲与 `FileFullDirectoryInformation`）批量读取。Unix/macOS 通过 `Lstat` 逐分量拒绝符号链接；目录枚举在 macOS 使用 `getattrlistbulk`，在 Linux 使用 `getdents` + `fstatat`。目录列表保留链接项作为占位（`is_directory: false`、`can_rename: false`），禁止直接读取、进入或改名，并在排序前预计算 Unicode 大小写折叠键。
 - **无覆盖改名与大小写修改**。改名前校验目标名与冲突状态，区分同目录独立硬链接和同条目仅大小写（以及 macOS APFS/HFS+ 规范化）修改。Windows 使用 `MoveFileExW(..., 0)`（不带 `MOVEFILE_REPLACE_EXISTING`）；macOS 常规改名使用 `renamex_np(..., RENAME_EXCL)`，已核验的同条目仅大小写改名使用 `rename`；Linux 使用 `renameat2(..., RENAME_NOREPLACE)`。写入成功但写后元数据核对失败时返回 `RENAME_OUTCOME_UNKNOWN`。
 - **原生目录选择**。[目录选择服务](../backend/internal/folderpicker/service.go)为 `POST /local/folder-picker`（草稿选择，不写状态）和 `POST /storages/{storage_id}/local/pick`（绑定连接更新）提供系统对话框边界，底层通过纯 Go 库 `github.com/ncruces/zenity` 调用各平台原生目录选择面板（Windows 原生接口、macOS `osascript`、Linux `zenity`/`matedialog`/`qarma`），统一映射取消（`zenity.ErrCanceled`）与不可用/失败错误；Windows 启动及弹窗阶段开启进程与线程级 Per-Monitor V2 HiDPI 感知，并在独立 STA COM 线程调用系统对话框以避免 Host STA 位图缩放。绑定连接选择在对话框打开前后检查占用状态，并在提交时按预期 `revision` 原子校验连接变更。参见[本地目录选择契约](api/folder-pickers/index.md)。
+
+## 目录服务与缓存
+
+[目录服务与缓存](../backend/internal/directory/)协调目录读取、缓存淘汰、祖先复用、并发合并及写后缓存修补，通过 `POST /storages/{storage_id}/files/list` 对外提供目录列表，并向 `storage.Manager` 实现 `CacheInvalidator` 失效端口。参见[目录读取契约](api/directories/list.md)和[目录服务与缓存验收](DEVELOPMENT.md#目录服务与缓存验收)。
+
+- **TLRU 缓存与祖先索引**。[目录缓存](../backend/internal/directory/cache.go)按 `(storage_id, revision, canonical_location)` 隔离条目，支持根 ID 到 `RootLocation` 的别名解析；非空与空目录分别应用 `cache.toml` 中的 `ttl` 与 `empty_ttl`，并受借用父提示或祖先截止时间约束。[内部 TLRU 存储](../backend/internal/directory/tlru.go)基于标准库最小过期堆与双向链表实现，在写入和查询时先清理已过期条目再按 LRU 淘汰，并通过同步移除回调即时清理祖先反向索引，不引入后台清理协程。
+- **四种读取模式与并发控制**。[目录服务](../backend/internal/directory/service.go)支持 `cached`、`refresh`、`navigate` 和 `verify` 四种模式。在途读取占位、等待者计数、写入标记、连接代数（generation）与发布检查共享 `Cache.mu` 同一同步边界，所有驱动 I/O 在锁外执行。普通浏览合并同代次的并发未命中请求，单个等待者取消不影响其他等待者，最后一个等待者退出后将读取标记为废弃并取消底层上下文，防止迟到响应回填或误删已刷新缓存。
+- **刷新对齐与写后修补**。`refresh` 读取成功后核对完整祖先链与子目录变化，检测到结构变动或缺少完整链时推进代数并按范围失效。重命名通过 `WithWrite` 推进代数并在写入期间对普通浏览隐藏旧缓存，结束后按[变更范围](../backend/internal/directory/scope.go)修补未受影响的父目录列表（保留原始截止时间与 `can_list_children`）或按子树、父级、整连接范围失效。
 
 ## 规则引擎
 
