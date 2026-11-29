@@ -12,10 +12,6 @@ import (
 )
 
 func classifyPlatformOSError(err error) (code fault.Code, msg string, posixNum *int, winNum *int) {
-	var nt windows.NTStatus
-	if errors.As(err, &nt) {
-		err = nt.Errno()
-	}
 	var errno syscall.Errno
 	if !errors.As(err, &errno) {
 		return "", "", nil, nil

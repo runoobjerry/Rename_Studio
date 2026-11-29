@@ -21,4 +21,6 @@
 
 本地配置校验和驱动构造移至 [本地 Provider 定义](../../../backend/internal/provider/local/definition.go)。共享 `storage.Driver` 移除 `ListDirectory`、`Rename` 和 `ValidateName`。目录读取、单项与批量改名及元数据核对接口继续供后续云盘迁移使用。
 
-静态核对了共享接口的调用点、本地配置校验与工厂迁移前后的行为，以及现有集成测试对 `RenameSingle` 返回 ID 的断言。运行验收待用户执行。
+静态核对了共享接口的调用点、本地配置校验与工厂迁移前后的行为，以及现有集成测试对 `RenameSingle` 返回 ID 的断言。
+
+本地目录枚举随后改用 Go 标准库。静态核对了 Go 1.26 的目录读取实现、Windows 重解析标签分类及 Unix 相对目录文件描述符的元数据读取。现有大目录测试改为逐项检查返回值与顺序。以上调整的运行验收待用户执行。

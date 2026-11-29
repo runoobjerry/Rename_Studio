@@ -661,7 +661,7 @@ func TestContextCancellationBeforeStart(t *testing.T) {
 	}
 }
 
-func TestListFilesMultiPageBufferAndPrecomputedSortOrder(t *testing.T) {
+func TestListFilesReturnsCompleteSortedLargeDirectory(t *testing.T) {
 	root := t.TempDir()
 	const fileCount = 700
 	pad := strings.Repeat("a", 80)
@@ -671,17 +671,19 @@ func TestListFilesMultiPageBufferAndPrecomputedSortOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	wantNames := make([]string, fileCount)
 	for i := range fileCount {
 		prefix := "item"
 		if i%2 == 0 {
 			prefix = "ITEM"
 		}
-		name := fmt.Sprintf("%s-%04d-%s.txt", prefix, fileCount-1-i, pad)
+		index := fileCount - 1 - i
+		name := fmt.Sprintf("%s-%04d-%s.txt", prefix, index, pad)
+		wantNames[index] = name
 		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// Verify Unicode case-folding order in the same listing.
 	if err := os.WriteFile(filepath.Join(root, "Straße.txt"), []byte("de"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -693,13 +695,15 @@ func TestListFilesMultiPageBufferAndPrecomputedSortOrder(t *testing.T) {
 	}
 	wantTotal := 2 + fileCount + 1
 	if len(items) != wantTotal {
-		t.Fatalf("expected %d items across multi-page dir listing, got %d", wantTotal, len(items))
+		t.Fatalf("expected %d items in directory listing, got %d", wantTotal, len(items))
 	}
 	if !items[0].IsDirectory || items[0].Name != "Alpha-Dir" || !items[1].IsDirectory || items[1].Name != "zeta-dir" {
 		t.Fatalf("expected directories sorted first, got %+v %+v", items[0], items[1])
 	}
-	if items[2].IsDirectory || !strings.HasSuffix(items[2].Name, "-0000-"+pad+".txt") {
-		t.Fatalf("unexpected first sorted file: %+v", items[2])
+	for i, wantName := range wantNames {
+		if item := items[i+2]; item.IsDirectory || item.Name != wantName {
+			t.Fatalf("expected file %q at sorted index %d, got %+v", wantName, i+2, item)
+		}
 	}
 	last := items[len(items)-1]
 	if last.Name != "Straße.txt" || last.Size == nil || *last.Size != 2 || last.ModifiedAt == nil {

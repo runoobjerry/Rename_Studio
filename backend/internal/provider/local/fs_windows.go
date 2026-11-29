@@ -6,9 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"sync"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -19,43 +18,7 @@ import (
 
 type osFSOps struct{}
 
-// ntFileFullDirInfo matches Windows NT FILE_FULL_DIR_INFORMATION.
-// On reparse points, EaSize carries the reparse tag.
-type ntFileFullDirInfo struct {
-	NextEntryOffset uint32
-	FileIndex       uint32
-	CreationTime    windows.Filetime
-	LastAccessTime  windows.Filetime
-	LastWriteTime   windows.Filetime
-	ChangeTime      windows.Filetime
-	EndOfFile       uint64
-	AllocationSize  uint64
-	FileAttributes  uint32
-	FileNameLength  uint32
-	EaSize          uint32
-	FileName        [1]uint16
-}
-
-const (
-	winShareAll = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
-
-	ntFileFullDirectoryInformation = 2
-	ntStatusPending                = windows.NTStatus(0x00000103)
-
-	winDirBufSize = 64 * 1024
-)
-
-var (
-	ntdll                    = windows.NewLazySystemDLL("ntdll.dll")
-	procNtQueryDirectoryFile = ntdll.NewProc("NtQueryDirectoryFile")
-
-	winDirBufPool = sync.Pool{
-		New: func() any {
-			buf := make([]byte, winDirBufSize)
-			return &buf
-		},
-	}
-)
+const winShareAll = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
 
 func (osFSOps) listDir(rootPath string, relParts []string) ([]entryStat, error) {
 	dirPath, st, err := resolveWindowsPath(rootPath, relParts)
@@ -66,12 +29,12 @@ func (osFSOps) listDir(rootPath string, relParts []string) ([]entryStat, error) 
 		return nil, windows.ERROR_DIRECTORY
 	}
 
-	p, err := windows.UTF16PtrFromString(toExtendedLengthPath(dirPath))
+	path, err := windows.UTF16PtrFromString(toExtendedLengthPath(dirPath))
 	if err != nil {
 		return nil, err
 	}
-	dirHandle, err := windows.CreateFile(
-		p,
+	handle, err := windows.CreateFile(
+		path,
 		windows.FILE_LIST_DIRECTORY|windows.SYNCHRONIZE,
 		winShareAll,
 		nil,
@@ -82,9 +45,40 @@ func (osFSOps) listDir(rootPath string, relParts []string) ([]entryStat, error) 
 	if err != nil {
 		return nil, err
 	}
-	defer windows.CloseHandle(dirHandle)
+	dir := os.NewFile(uintptr(handle), dirPath)
+	defer dir.Close()
 
-	return enumWindowsDirHandle(dirHandle)
+	infos, err := dir.Readdir(-1)
+	if err != nil {
+		return nil, err
+	}
+
+	entries := make([]entryStat, 0, len(infos))
+	for _, info := range infos {
+		attrs := info.Sys().(*syscall.Win32FileAttributeData).FileAttributes
+		isLink := false
+		if attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+			itemPath, err := windows.UTF16PtrFromString(toExtendedLengthPath(filepath.Join(dirPath, info.Name())))
+			if err != nil {
+				return nil, err
+			}
+			isLink, err = isWindowsReparseLink(itemPath)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		entries = append(entries, entryStat{
+			Name:    info.Name(),
+			IsDir:   !isLink && attrs&windows.FILE_ATTRIBUTE_DIRECTORY != 0,
+			IsLink:  isLink,
+			Size:    info.Size(),
+			ModTime: info.ModTime().UTC(),
+		})
+	}
+	return entries, nil
 }
 
 func (osFSOps) statEntry(rootPath string, relParts []string) (entryStat, error) {
@@ -199,13 +193,10 @@ func lstatWindowsPath(fullPath string, checkLink bool) (entryStat, error) {
 
 	isLink := false
 	if checkLink && fad.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		var data windows.Win32finddata
-		findHandle, err := windows.FindFirstFile(p, &data)
+		isLink, err = isWindowsReparseLink(p)
 		if err != nil {
 			return entryStat{}, err
 		}
-		_ = windows.FindClose(findHandle)
-		isLink = isLinkReparseTag(data.Reserved0)
 	}
 
 	isDir := !isLink && fad.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
@@ -220,8 +211,15 @@ func lstatWindowsPath(fullPath string, checkLink bool) (entryStat, error) {
 	}, nil
 }
 
-func isLinkReparseTag(tag uint32) bool {
-	return tag == windows.IO_REPARSE_TAG_SYMLINK || tag == windows.IO_REPARSE_TAG_MOUNT_POINT
+// isWindowsReparseLink distinguishes symlinks and junctions from other reparse points.
+func isWindowsReparseLink(path *uint16) (bool, error) {
+	var data windows.Win32finddata
+	handle, err := windows.FindFirstFile(path, &data)
+	if err != nil {
+		return false, err
+	}
+	_ = windows.FindClose(handle)
+	return data.Reserved0 == windows.IO_REPARSE_TAG_SYMLINK || data.Reserved0 == windows.IO_REPARSE_TAG_MOUNT_POINT, nil
 }
 
 func winFileIdentity(fullPath string) (windows.ByHandleFileInformation, error) {
@@ -293,100 +291,6 @@ func sameWindowsFile(a, b windows.ByHandleFileInformation) bool {
 	return a.VolumeSerialNumber == b.VolumeSerialNumber &&
 		a.FileIndexHigh == b.FileIndexHigh &&
 		a.FileIndexLow == b.FileIndexLow
-}
-
-func enumWindowsDirHandle(dirHandle windows.Handle) ([]entryStat, error) {
-	bufPtr := winDirBufPool.Get().(*[]byte)
-	defer winDirBufPool.Put(bufPtr)
-	buf := *bufPtr
-
-	restartScan := uint32(1)
-	entries := make([]entryStat, 0)
-
-	for {
-		var iosb windows.IO_STATUS_BLOCK
-		r1, _, _ := procNtQueryDirectoryFile.Call(
-			uintptr(dirHandle),
-			0,
-			0,
-			0,
-			uintptr(unsafe.Pointer(&iosb)),
-			uintptr(unsafe.Pointer(&buf[0])),
-			uintptr(len(buf)),
-			uintptr(ntFileFullDirectoryInformation),
-			0, // ReturnSingleEntry = FALSE
-			0, // FileName = NULL
-			uintptr(restartScan),
-		)
-		status := windows.NTStatus(r1)
-		if status == ntStatusPending {
-			if _, waitErr := windows.WaitForSingleObject(dirHandle, windows.INFINITE); waitErr != nil {
-				return nil, waitErr
-			}
-			status = iosb.Status
-		}
-		if status == windows.STATUS_NO_MORE_FILES {
-			break
-		}
-		if restartScan == 1 && status == windows.STATUS_NO_SUCH_FILE {
-			break
-		}
-		if status != 0 && !(status == windows.STATUS_BUFFER_OVERFLOW && iosb.Information > 0) {
-			return nil, status.Errno()
-		}
-
-		written := min(int(iosb.Information), len(buf))
-		if written == 0 {
-			break
-		}
-		restartScan = 0
-
-		entries = appendNTDirBatch(entries, buf[:written])
-	}
-	return entries, nil
-}
-
-func appendNTDirBatch(dst []entryStat, buf []byte) []entryStat {
-	nameOffset := int(unsafe.Offsetof(ntFileFullDirInfo{}.FileName))
-
-	for offset := 0; offset < len(buf); {
-		if offset+nameOffset > len(buf) {
-			break
-		}
-		info := (*ntFileFullDirInfo)(unsafe.Pointer(&buf[offset]))
-		nextOffset := info.NextEntryOffset
-		nameBytes := info.FileNameLength
-		nameStart := offset + nameOffset
-
-		if nameBytes > 0 && nameStart+int(nameBytes) <= len(buf) {
-			nameUnits := unsafe.Slice(&info.FileName[0], int(nameBytes)/2)
-			if !isDotNameUTF16(nameUnits) {
-				isLink := info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 && isLinkReparseTag(info.EaSize)
-				isDir := !isLink && info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
-				dst = append(dst, entryStat{
-					Name:    windows.UTF16ToString(nameUnits),
-					IsDir:   isDir,
-					IsLink:  isLink,
-					Size:    int64(info.EndOfFile),
-					ModTime: time.Unix(0, info.LastWriteTime.Nanoseconds()).UTC(),
-				})
-			}
-		}
-
-		if nextOffset == 0 {
-			break
-		}
-		offset += int(nextOffset)
-	}
-	runtime.KeepAlive(buf)
-	return dst
-}
-
-func isDotNameUTF16(u []uint16) bool {
-	if len(u) == 1 && u[0] == '.' {
-		return true
-	}
-	return len(u) == 2 && u[0] == '.' && u[1] == '.'
 }
 
 func toExtendedLengthPath(p string) string {

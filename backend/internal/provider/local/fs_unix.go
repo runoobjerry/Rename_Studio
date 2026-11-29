@@ -28,17 +28,15 @@ func (osFSOps) listDir(rootPath string, relParts []string) ([]entryStat, error) 
 	if err != nil {
 		return nil, err
 	}
-	defer unix.Close(dirFD)
+	dir := os.NewFile(uintptr(dirFD), dirPath)
+	defer dir.Close()
 
-	return listDirFromFD(dirFD)
-}
-
-func listDirViaReadDir(dirFD int) ([]entryStat, error) {
-	names, err := readDirNamesFromFD(dirFD)
+	names, err := dir.Readdirnames(-1)
 	if err != nil {
 		return nil, err
 	}
 
+	// Keep metadata lookups relative to the open directory even if its path changes.
 	entries := make([]entryStat, 0, len(names))
 	for _, name := range names {
 		var st unix.Stat_t
@@ -138,27 +136,6 @@ func resolveUnixPath(rootPath string, relParts []string) (string, unix.Stat_t, e
 		}
 	}
 	return cur, st, nil
-}
-
-func readDirNamesFromFD(dirFD int) ([]string, error) {
-	dupFD, err := unix.FcntlInt(uintptr(dirFD), unix.F_DUPFD_CLOEXEC, 0)
-	if err != nil {
-		return nil, err
-	}
-	f := os.NewFile(uintptr(dupFD), ".")
-	defer f.Close()
-	if _, err := unix.Seek(dupFD, 0, 0); err != nil && !errors.Is(err, unix.ESPIPE) {
-		return nil, err
-	}
-	entries, err := f.ReadDir(-1)
-	if err != nil {
-		return nil, err
-	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		names = append(names, entry.Name())
-	}
-	return names, nil
 }
 
 func isCaseOnlyRenameUnix(parentDir, oldName, newName string, srcStat, dstStat unix.Stat_t) (bool, error) {
