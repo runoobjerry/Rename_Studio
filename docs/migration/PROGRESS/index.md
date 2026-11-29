@@ -23,10 +23,11 @@
 | 阶段 05：本地文件 Provider | 已通过用户验收并提交 | — | [阶段 05 交付与验收](stage-05-local-provider.md) |
 | 阶段 06：目录服务与缓存 | 已通过用户验收并提交 | — | [阶段 06 交付与验收](stage-06-directory.md) |
 | 阶段 07：重命名业务服务 | 已通过用户验收并提交 | — | [阶段 07 交付与验收](stage-07-rename.md) |
+| 阶段 08：OneDrive Provider 支持 | 已通过用户验收并提交 | — | [阶段 08 交付与验收](stage-08-onedrive-provider.md) |
 
 ## 下一项可独立开展的任务
 
-阶段 07 已通过用户验收，达成里程碑 M1（Go 版本实现本地文件完整重命名业务闭环，并通过与现有 React 前端的首次完整集成测试）。下一阶段可基于现有存储管理、目录缓存与重命名业务服务推进 OneDrive 与 Google Drive Provider 及 OAuth 迁移。
+阶段 08 已通过用户验收并提交。授权提交、批次调度和 Graph 账号解析的调整见[阶段 08 交付记录](stage-08-onedrive-provider.md#审查后调整)。下一阶段可基于已建立的 `internal/provider/cloud/` 共用请求基础能力与 `internal/httpapi/auth_handlers.go` 授权路由推进阶段 09（Google Drive Provider 支持）。
 
 [本地 Provider 的 M1 后续调整](stage-05-local-provider.md#m1-后续调整)包括共享接口精简及标准库目录枚举，与[重命名服务的 M1 后续调整](stage-07-rename.md#m1-后续调整)（简化执行流程并支持关闭前端页面后后台继续改名）均已通过用户运行测试并验收完毕。
 

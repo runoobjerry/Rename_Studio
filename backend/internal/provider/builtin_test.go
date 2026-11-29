@@ -31,7 +31,8 @@ func TestBuiltinRegistryCapabilities(t *testing.T) {
 		t.Fatalf("unexpected local definition: %+v %v", localDef, err)
 	}
 	oneDriveDef, err := reg.Definition("onedrive")
-	if err != nil || !oneDriveDef.CacheDirectories || oneDriveDef.AcceptsClientSecret || !oneDriveDef.Info.BrowserAuth {
+	if err != nil || !oneDriveDef.CacheDirectories || oneDriveDef.AcceptsClientSecret || !oneDriveDef.Info.BrowserAuth ||
+		oneDriveDef.AuthFactory == nil || oneDriveDef.DriverFactory == nil {
 		t.Fatalf("unexpected onedrive definition: %+v %v", oneDriveDef, err)
 	}
 	googleDef, err := reg.Definition("google_drive")

@@ -5,14 +5,16 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"sync"
 	"time"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 )
 
 type authEntry struct {
-	id  uint64
-	svc AuthService
+	id      uint64
+	svc     AuthService
+	startMu sync.Mutex // Keeps provider state creation and manager session registration in order.
 }
 
 type authSession struct {
@@ -24,46 +26,46 @@ type authSession struct {
 
 // Auth returns the active AuthService for a connection, creating it lazily if needed.
 func (m *Manager) Auth(storageID string, required bool) (AuthService, error) {
-	entry, _, err := m.authEntry(storageID, required, false)
+	entry, err := m.authEntry(storageID, required, false)
 	if err != nil || entry == nil {
 		return nil, err
 	}
 	return entry.svc, nil
 }
 
-func (m *Manager) authEntry(storageID string, required, requireMutable bool) (*authEntry, int, error) {
+func (m *Manager) authEntry(storageID string, required, requireMutable bool) (*authEntry, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	rec, ok := m.state.Connections[storageID]
 	if !ok {
-		return nil, 0, notFoundError()
+		return nil, notFoundError()
 	}
 	if requireMutable && m.busy[storageID] {
-		return nil, 0, storageBusyError()
+		return nil, storageBusyError()
 	}
 	def, err := m.registry.Definition(rec.ProviderType)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	if def.AuthFactory == nil {
 		if required {
 			if !def.Info.BrowserAuth {
-				return nil, 0, &fault.Error{
+				return nil, &fault.Error{
 					Code:    fault.Validation,
 					Message: "This storage does not use browser authentication",
 				}
 			}
-			return nil, 0, &fault.Error{
+			return nil, &fault.Error{
 				Code:    fault.Provider,
 				Message: fmt.Sprintf("Storage authentication is not available for provider %q", rec.ProviderType),
 				Details: map[string]any{"provider_type": rec.ProviderType},
 			}
 		}
-		return nil, rec.Revision, nil
+		return nil, nil
 	}
 	if existing, exists := m.auths[storageID]; exists {
-		return existing, rec.Revision, nil
+		return existing, nil
 	}
 
 	m.authSeq++
@@ -76,11 +78,11 @@ func (m *Manager) authEntry(storageID string, required, requireMutable bool) (*a
 	}
 	svc, err := def.AuthFactory(CloneRecord(rec), persist, guard)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	entry := &authEntry{id: authID, svc: svc}
 	m.auths[storageID] = entry
-	return entry, rec.Revision, nil
+	return entry, nil
 }
 
 func (m *Manager) checkAuthGuard(storageID string, authID uint64) error {
@@ -215,10 +217,13 @@ func (m *Manager) persistAuthInternal(
 
 // StartAuthorization begins a one-time OAuth session bound to the current connection revision.
 func (m *Manager) StartAuthorization(storageID, redirectURI string) (AuthorizationStart, error) {
-	entry, rev, err := m.authEntry(storageID, true, true)
+	entry, err := m.authEntry(storageID, true, true)
 	if err != nil {
 		return AuthorizationStart{}, err
 	}
+	entry.startMu.Lock()
+	defer entry.startMu.Unlock()
+
 	result, err := entry.svc.StartAuthorization(redirectURI)
 	if err != nil {
 		return AuthorizationStart{}, err
@@ -228,7 +233,7 @@ func (m *Manager) StartAuthorization(storageID, redirectURI string) (Authorizati
 	m.mu.Lock()
 	curRec, ok := m.state.Connections[storageID]
 	curAuth := m.auths[storageID]
-	if !ok || curRec.Revision != rev || curAuth == nil || curAuth.id != entry.id {
+	if !ok || curAuth != entry {
 		m.mu.Unlock()
 		return AuthorizationStart{}, &fault.Error{
 			Code:    fault.StorageChanged,
@@ -246,7 +251,7 @@ func (m *Manager) StartAuthorization(storageID, redirectURI string) (Authorizati
 	}
 	m.authSessions[result.State] = authSession{
 		storageID: storageID,
-		revision:  rev,
+		revision:  curRec.Revision,
 		authID:    entry.id,
 		expiresAt: now.Add(10 * time.Minute),
 	}

@@ -34,14 +34,6 @@ func Run(ctx context.Context, backendDir, logLevel string) (err error) {
 	if err != nil {
 		return err
 	}
-	registry, err := provider.Registry()
-	if err != nil {
-		return err
-	}
-	ruleRegistry, err := rules.NewRegistry()
-	if err != nil {
-		return err
-	}
 	session, logErr := logging.Open(filepath.Join(filepath.Dir(backendDir), ".runtime"), logLevel)
 	if logErr != nil {
 		fmt.Fprintln(os.Stderr, "Development log directory is unavailable.")
@@ -49,6 +41,18 @@ func Run(ctx context.Context, backendDir, logLevel string) (err error) {
 		fmt.Fprintln(os.Stdout, "Development log:", session.Path)
 	}
 	defer func() { err = errors.Join(err, session.Close()) }()
+
+	registry, err := provider.Registry(
+		provider.WithRedirectURI(settings.StorageRedirectURI),
+		provider.WithLogger(session.Logger),
+	)
+	if err != nil {
+		return err
+	}
+	ruleRegistry, err := rules.NewRegistry()
+	if err != nil {
+		return err
+	}
 
 	dirCache := directory.NewCache(settings.DirectoryListings, directory.CacheOptions{
 		Logger: session.Logger,
@@ -104,6 +108,7 @@ func Run(ctx context.Context, backendDir, logLevel string) (err error) {
 				Single:  singleSvc,
 			},
 			session.Logger,
+			httpapi.WithRedirectURI(settings.StorageRedirectURI),
 		),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,

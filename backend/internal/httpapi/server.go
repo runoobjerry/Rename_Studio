@@ -34,6 +34,9 @@ type storageService interface {
 	AppSettings() storage.AppSettings
 	UpdateAppSettings(patch storage.AppSettingsPatch) (storage.AppSettings, error)
 	Reset() (storage.AppSettings, error)
+	Auth(storageID string, required bool) (storage.AuthService, error)
+	StartAuthorization(storageID, redirectURI string) (storage.AuthorizationStart, error)
+	FinishAuthorization(ctx context.Context, code, state, oauthError string) (string, error)
 }
 
 type directoryService interface {
@@ -74,18 +77,39 @@ type healthResponse struct {
 	Status string `json:"status"`
 }
 
+const defaultRedirectURI = "http://localhost:8000/auth/storage/callback"
+
 type response struct {
 	status int
 	body   any
+}
+
+type htmlResponse struct {
+	status int
+	body   []byte
+	code   fault.Code
 }
 
 type endpoint func(*http.Request) (any, error)
 
 type methods map[string]endpoint
 
+// Option configures optional Server settings.
+type Option func(*Server)
+
+// WithRedirectURI sets the OAuth redirect URI returned by /storages/{storage_id}/auth/start.
+func WithRedirectURI(uri string) Option {
+	return func(s *Server) {
+		if uri != "" {
+			s.redirectURI = uri
+		}
+	}
+}
+
 type Server struct {
 	mux          *http.ServeMux
 	origin       string
+	redirectURI  string
 	storages     storageService
 	directories  directoryService
 	folderPicker folderPickerService
@@ -93,15 +117,21 @@ type Server struct {
 	logger       *logging.Logger
 }
 
-func New(origin string, storages storageService, directories directoryService, ruleRegistry *rules.Registry, folderPicker folderPickerService, renameServices RenameServices, logger *logging.Logger) *Server {
+func New(origin string, storages storageService, directories directoryService, ruleRegistry *rules.Registry, folderPicker folderPickerService, renameServices RenameServices, logger *logging.Logger, opts ...Option) *Server {
 	s := &Server{
 		mux:          http.NewServeMux(),
 		origin:       origin,
+		redirectURI:  defaultRedirectURI,
 		storages:     storages,
 		directories:  directories,
 		folderPicker: folderPicker,
 		rename:       renameServices,
 		logger:       logger,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
 	}
 	s.route("/health", methods{"GET": func(*http.Request) (any, error) {
 		return healthResponse{Status: "ok"}, nil
@@ -120,6 +150,18 @@ func New(origin string, storages storageService, directories directoryService, r
 		"GET":    s.getStorage,
 		"PUT":    s.updateStorage,
 		"DELETE": s.deleteStorage,
+	})
+	s.route("/storages/{storage_id}/auth/status", methods{
+		"GET": s.getAuthStatus,
+	})
+	s.route("/storages/{storage_id}/auth/start", methods{
+		"POST": s.startAuth,
+	})
+	s.route("/storages/{storage_id}/auth/session", methods{
+		"DELETE": s.disconnectAuth,
+	})
+	s.route("/auth/storage/callback", methods{
+		"GET": s.authCallback,
 	})
 	s.route("/storages/{storage_id}/files/list", methods{
 		"POST": s.listFiles,
@@ -183,6 +225,14 @@ func (s *Server) route(path string, handlers methods) {
 				return
 			}
 			s.writeError(w, event, err)
+			return
+		}
+		if htmlResp, ok := result.(htmlResponse); ok {
+			event.status = htmlResp.status
+			event.code = htmlResp.code
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(htmlResp.status)
+			_, _ = w.Write(htmlResp.body)
 			return
 		}
 		status := http.StatusOK

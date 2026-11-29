@@ -15,7 +15,7 @@ Go 模块设在 `backend/`，与前端及扩展各自的开发工具链并列。
 | HTTP 服务与 JSON | 使用 `net/http`、`http.ServeMux`、`encoding/json` 和 `html/template`。按请求类型处理字段存在性、`null`、整数精度、校验错误和额外字段。用 DTO 控制 JSON 形状，以实际调用方使用的 Schema 为兼容目标。 |
 | 错误与日志 | 使用 `errors` 和 `log/slog`。业务错误携带稳定代码、可公开的诊断与内部错误链。日志保留操作关联、实例、阶段和错误码，维护基线的脱敏边界与必要的终端状态反馈。 |
 | 进程与并发 | 单进程、显式装配。使用 `context`、`sync`、`time` 和标准库 HTTP 生命周期。读操作可随请求取消。已提交写入有单独的有界上下文与关闭收尾。快照、进度和缓存放在内存。 |
-| 云盘与 OAuth | 使用 `net/http`、`net/url`、`mime/multipart` 等按 Provider 实现现有请求和批处理协议。Provider 自有预算、冷却及授权刷新。OAuth 的 `state`、PKCE、账号核验和凭据发布由业务及 Provider 边界控制。`golang.org/x/oauth2` 只在专项验证确认交换、刷新及请求次数语义后采用。 |
+| 云盘与 OAuth | 使用 `net/http`、`net/url`、`mime/multipart` 等按 Provider 实现现有请求和批处理协议；OAuth 2.0 授权 URL、PKCE（S256）、授权码交换与刷新采用 `golang.org/x/oauth2`，强制 `AuthStyleInParams` 并注入禁用重定向的 `oauth2.HTTPClient`，确保单次请求无隐式探测重试且不转发凭据。`state`、并发单飞刷新、账号核验、错误脱敏与凭据发布仍由业务及 Provider 边界控制。 |
 | 配置与存储 | `settings.json` 继续使用 JSON 状态文件。选择 `github.com/pelletier/go-toml/v2` 解析 `cache.toml`，并在配置包校验字段和值。保持现有 `.env` 读取语义，解析方式由配置验证结果确定。 |
 | 文本与系统接口 | 名称处理优先以 `unicode`、`strings` 和码点索引实现。`golang.org/x/text` 用于专项样本证实需要的完整大小写映射或 Unicode 归一化。可用的系统文件原语在本地 Provider 封装，`golang.org/x/sys` 按已确认的 Windows/macOS 能力引入。原生目录选择采用纯 Go 跨平台库 `github.com/ncruces/zenity`（无 CGO）。 |
 | 测试与交付 | 使用 `testing`、`net/http/httptest`、`t.TempDir` 与可控时间和同步点。发布方向为各平台 Go 可执行文件、现有构建后的 WebUI 静态资源及启动入口；沿用随包的 `frontend/dist` 布局。归档保留许可和校验和。 |

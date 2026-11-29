@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	github.com/ncruces/zenity v0.10.15
 	github.com/pelletier/go-toml/v2 v2.2.4
+	golang.org/x/oauth2 v0.30.0
 	golang.org/x/sys v0.47.0
 )
 

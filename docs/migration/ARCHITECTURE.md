@@ -85,7 +85,7 @@ flowchart TB
 | `internal/httpapi/` | 路由、HTTP DTO、按对象解码校验、错误响应、CORS 与 OAuth 回调 HTML。通过实际用例接口调用业务层。 |
 | `internal/config/`、`internal/statefile/` | 分别读取配置及实现 `storage` 所需的状态加载和替换接口。持久化结构和公开 DTO 独立编码。 |
 | `internal/storage/` | 连接及偏好状态、Provider 定义与共享存储业务类型，拥有 revision、账号会话、驱动引用与执行占用。接受 Repository 与缓存失效边界，由装配层注入实现。 |
-| `internal/provider/{local,onedrive,googledrive}/` | 各 Provider 实现，使用 `storage` 的业务类型。名称规则、文件系统操作、OAuth 与远端协议留在对应包。云端公共请求机制在两个实现确有共享需求时放入 `internal/provider/`。公开标识继续使用 `google_drive`。 |
+| `internal/provider/{cloud,local,onedrive,googledrive}/` | 各 Provider 实现，使用 `storage` 的业务类型。云端共用 HTTP 客户端、重试预算、限流冷却、OAuth 辅助与脱敏日志放在 `internal/provider/cloud/`；名称规则、文件系统操作、具体 OAuth 与远端协议留在对应包。公开标识继续使用 `google_drive`。 |
 | `internal/directory/` | 目录模式、缓存、在途读取、祖先索引与写入协调。通过窄接口获取连接快照和 Provider 能力。 |
 | `internal/rules/` | 规则定义、解析和有序变换，接收名称及规则上下文。可独立单测。 |
 | `internal/rename/` | 预览、快照、进度、批量调度、单项及未知核对。依赖存储能力、目录和规则，通过结果观察协调缓存。 |

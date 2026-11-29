@@ -227,6 +227,43 @@ npm run dev
 
 验收完成后按 Ctrl+C 停止前后端服务，删除 `$env:TEMP\rename-studio-e2e-files` 与 `$env:TEMP\rename-studio-e2e-settings.json`。
 
+### OneDrive Provider 与 OAuth 验收
+
+在 Go 仓库的 `backend/` 运行云盘基础能力、OneDrive 认证与驱动、内置注册表及 HTTP 授权接口测试：
+
+```powershell
+go test -v ./internal/provider/cloud ./internal/provider/onedrive ./internal/provider ./internal/httpapi
+go test ./...
+go test -race ./...
+go vet ./...
+```
+
+自动化测试重点覆盖：
+
+- **共用云盘能力**：`Retry-After`（数值、HTTP 日期、零值、非法值与 `NaN`/`Inf`）、指数退避、连接级 `ConnectionCooldown` 延长与等待者取消、禁用 HTTP 重定向不转发 `Authorization`、读写差异化重试与写不确定映射、401 强制刷新与日志脱敏。
+- **Microsoft OAuth**：`consumers` 租户授权地址与 S256 PKCE 参数、仅 `Disconnect` 清除凭据、`StartAuthorization` 保留既有连接、账号 ID 强校验与各类故障回滚、多协程并发令牌刷新合并单次请求、刷新吊销清理与临时失败保留，以及旧配置/写盘失败/忙碌回调保护。
+- **Graph API 与 `$batch`**：OneDrive 专属名称校验、Graph 嵌套错误码（`nameAlreadyExists`、`resourceModified`、`accessDenied`）映射且不泄露上游消息、写 `$batch` 单批 20 与写并发 2、并发直接读元数据（读并发 3）、外层与子项 429 延长共享冷却、含不确定子项时禁止重发、分页同源与重复 ID 校验，以及结合 `directory.Service` 与 `rename.ExecuteService` 的目录提示、祖先复用、写前实时复核与 revision 失效。
+- **授权 HTTP 契约**：`GET /storages/{storage_id}/auth/status`、`POST /storages/{storage_id}/auth/start`、`DELETE /storages/{storage_id}/auth/session`、`GET /auth/storage/callback` 在根路径与 `/api` 的状态码、回调 HTML `postMessage` 载荷、`<script>` 转义、一次性 `state` 消费与 `STORAGE_BUSY` 保护。
+- **并发回归**。换号后旧账号的迟到刷新无法覆盖已保存凭据，Graph 缺少可用 `mail` 时使用 `userPrincipalName`，取消并发元数据读取后停止派发余下请求。
+
+#### 使用测试账号进行真实 OneDrive 联调
+
+在隔离的临时状态文件下启动 Go 后端与 React 前端（需提前在 Microsoft Entra 个人账号应用中配置回调地址 `http://localhost:8000/auth/storage/callback`）：
+
+```powershell
+$env:STORAGE_STATE_FILE = Join-Path $env:TEMP "rename-studio-onedrive-settings.json"
+cd Rename_Studio_GO\backend
+go run ./cmd/rename-studio --debug
+```
+
+在浏览器打开 `http://localhost:5173`，依次验证：
+
+1. 新建 OneDrive 连接并填入测试 App ID，点击连接账号完成弹窗授权，确认回调页关闭后工作台显示账号名称与邮箱且 `settings.json` 不含 `access_token`。
+2. 浏览根目录与多层子目录，测试面包屑跳转（缓存命中）与手动刷新，重启后端后确认首次请求自动用 `refresh_token` 刷新访问令牌并保持连接 `revision` 不变。
+3. 在专用测试目录中执行规则预览、批量重命名（含超 20 项分批）与单项重命名，核对 OneDrive 名称校验提示、远端实际文件名以及断开账号后清除默认目录记录。
+
+验收完成后断开测试账号并删除临时状态文件 `$env:TEMP\rename-studio-onedrive-settings.json`。
+
 ### React 前端
 
 从仓库根目录打开另一个终端。安装依赖后可执行前端静态检查、测试、构建和 Vite 开发预览。

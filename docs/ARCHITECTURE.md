@@ -2,7 +2,7 @@
 
 [文档索引](README.md) · [前端架构](frontend/ARCHITECTURE.md) · [扩展架构](browser-extensions/ARCHITECTURE.md) · [Go 后端架构](migration/ARCHITECTURE.md)
 
-[React 工作台](../frontend/src/WorkspaceApp.tsx)管理文件浏览、规则编辑和重命名交互，经[前端客户端](../frontend/src/api/client.ts)调用后端。浏览器扩展通过[浏览器消息](browser-extensions/ARCHITECTURE.md#消息与生命周期)请求工作台导航。Go 后端当前提供[健康检查](api/health/index.md)、[Provider 定义](api/providers/index.md)、[规则定义](api/rules/list.md)、[存储连接](api/storages/index.md)、[应用设置](api/settings/index.md)、[本地目录选择](api/folder-pickers/index.md)、[目录读取](api/directories/index.md)、[重命名预览](api/previews/index.md)和[重命名执行](api/executions/index.md)。云盘授权与驱动按[迁移进度](migration/PROGRESS/index.md)继续接入。
+[React 工作台](../frontend/src/WorkspaceApp.tsx)管理文件浏览、规则编辑和重命名交互，经[前端客户端](../frontend/src/api/client.ts)调用后端。浏览器扩展通过[浏览器消息](browser-extensions/ARCHITECTURE.md#消息与生命周期)请求工作台导航。Go 后端当前提供[健康检查](api/health/index.md)、[Provider 定义](api/providers/index.md)、[规则定义](api/rules/list.md)、[存储连接](api/storages/index.md)、[应用设置](api/settings/index.md)、[本地目录选择](api/folder-pickers/index.md)、[目录读取](api/directories/index.md)、[授权](api/authorization/index.md)、[重命名预览](api/previews/index.md)和[重命名执行](api/executions/index.md)，已支持本地文件与 OneDrive 个人账号，Google Drive 按[迁移进度](migration/PROGRESS/index.md)继续接入。
 
 ## 后端基础设施
 
@@ -10,7 +10,7 @@
 
 [HTTP 层](../backend/internal/httpapi/)负责请求 ID、CORS、JSON 编解码和状态映射。[业务错误](../backend/internal/fault/error.go)区分公开诊断与内部原因。意外错误返回 HTTP 500，响应携带可关联日志的请求 ID。请求日志只记录已注册的路由模板、受限的方法名、状态和耗时。Debug 模式附加请求 ID，发生 panic 时记录应用函数及行号。
 
-[内置 Provider 元数据](../backend/internal/provider/builtin.json)同时供 Go 注册表和前端翻译检查使用。[内置装配](../backend/internal/provider/builtin.go)按 Provider 标识显式注册。[本地 Provider 定义](../backend/internal/provider/local/definition.go)负责本地配置校验和驱动构造。云盘配置、驱动和 OAuth 协议随对应用例接入。
+[内置 Provider 元数据](../backend/internal/provider/builtin.json)同时供 Go 注册表和前端翻译检查使用。[内置装配](../backend/internal/provider/builtin.go)按 Provider 标识显式注册，通过可选参数注入 `STORAGE_REDIRECT_URI` 与脱敏日志器。[本地 Provider 定义](../backend/internal/provider/local/definition.go)与[OneDrive Provider 定义](../backend/internal/provider/onedrive/definition.go)分别负责各自配置校验、认证服务与驱动构造。Google Drive 驱动与 OAuth 随下一阶段接入。
 
 ## 存储管理与持久化
 
@@ -26,6 +26,19 @@
 - **本地目录枚举**。Windows 通过 Go 标准库的 `File.Readdir` 获取目录项及元数据，仅对重解析点查询标签。macOS 和 Linux 通过 `File.Readdirnames` 枚举，再以已打开目录的文件描述符为基准查询子项元数据，全程不跟随子项符号链接。列表先排目录，再按 Unicode 大小写折叠键排序。
 - **无覆盖改名与大小写修改**。改名前校验目标名与冲突状态，区分同目录独立硬链接和同条目仅大小写（以及 macOS APFS/HFS+ 规范化）修改。Windows 使用 `MoveFileExW(..., 0)`（不带 `MOVEFILE_REPLACE_EXISTING`）；macOS 常规改名使用 `renamex_np(..., RENAME_EXCL)`，已核验的同条目仅大小写改名使用 `rename`；Linux 使用 `renameat2(..., RENAME_NOREPLACE)`。写入成功但写后元数据核对失败时返回 `RENAME_OUTCOME_UNKNOWN`。
 - **原生目录选择**。[目录选择服务](../backend/internal/folderpicker/service.go)为 `POST /local/folder-picker`（草稿选择，不写状态）和 `POST /storages/{storage_id}/local/pick`（绑定连接更新）提供系统对话框边界，底层通过纯 Go 库 `github.com/ncruces/zenity` 调用各平台原生目录选择面板（Windows 原生接口、macOS `osascript`、Linux `zenity`/`matedialog`/`qarma`），统一映射取消（`zenity.ErrCanceled`）与不可用/失败错误；Windows 启动及弹窗阶段开启进程与线程级 Per-Monitor V2 HiDPI 感知，在独立 STA COM 线程创建临时隐藏宿主窗口定位活动显示器并挂载线程钩子，在对话框首次显示时执行一次临时置顶回退与前景激活，避免 Host STA 位图缩放及对话框被浏览器遮挡。绑定连接选择在对话框打开前后检查占用状态，并在提交时按预期 `revision` 原子校验连接变更。参见[本地目录选择契约](api/folder-pickers/index.md)。
+
+## 云盘请求基础能力与 OneDrive Provider
+
+[云盘共享请求包](../backend/internal/provider/cloud/)为云端 Provider 提供统一的网络传输与策略基础，避免与具体云盘实现产生循环依赖：
+
+- **HTTP 客户端与安全边界**。[cloud/oauth.go](../backend/internal/provider/cloud/oauth.go) 与 [cloud/client.go](../backend/internal/provider/cloud/client.go) 默认使用 HTTP/1.1（通过 `http.Transport.Protocols` 仅启用 HTTP/1），禁用自动重定向（`http.ErrUseLastResponse`）并限制响应体读取上限，防止凭据跨源转发、HTTP/2 单连接阻塞或异常响应耗尽内存。OAuth Token 交换、刷新与账号信息读取单次执行不自动重试；业务请求按读写区分故障边界，写操作遇到传输错误、超时（408）或 5xx 立即返回 `RENAME_OUTCOME_UNKNOWN` 交由上层按 ID 核对，读操作在预算内按指数退避重试。
+- **重试预算、限流冷却与脱敏日志**。[cloud/policy.go](../backend/internal/provider/cloud/policy.go) 提供每组最多 1 次初次尝试加 3 次重试的 `RetryBudget`、连接级只延不缩的 `ConnectionCooldown` 以及 `Retry-After`（数值秒与 HTTP 日期）解析。请求与限流日志仅记录方法、读写标记、尝试序号、状态码、错误码与耗时，不记录令牌、请求头、查询串或上游原始报错文本。
+
+[OneDrive Provider](../backend/internal/provider/onedrive/)与[授权 HTTP 处理层](../backend/internal/httpapi/auth_handlers.go)实现个人 Microsoft 账号的 OAuth 2.0 PKCE 授权与 Microsoft Graph v1.0 目录和重命名协议：
+
+- **Microsoft OAuth 与令牌刷新**。[onedrive/auth.go](../backend/internal/provider/onedrive/auth.go) 使用 `consumers` 租户与 S256 PKCE，强制显示账号选择器（`prompt=select_account`），通过 Graph `/v1.0/me` 的响应结构校验稳定用户 ID。授权服务串行处理会话代次检查、凭据保存和内存状态发布。网络读取在提交锁外执行，`access_token` 只保存在内存中。并发请求共用一次刷新，同账号轮换 `refresh_token` 时保留连接 `revision`。刷新遭明确拒绝时清除失效会话，临时限流或网络异常时保留既有授权。
+- **Graph 目录、批次读写与名称校验**。[onedrive/driver.go](../backend/internal/provider/onedrive/driver.go) 采用写单批上限 20、写并发 2 的 Graph `$batch` 与读并发 3 的直接元数据读取策略，严格校验 `@odata.nextLink` 同源路径与循环/重复 ID，支持 `verify`、父提示、缓存目标与实时祖先解析四种目录读取路径；`$batch` 写子响应仅对明确拒绝的 429/401 项选择性重试，批次内一旦出现不确定子项立即停止补发交由核对流程。名称校验在通用规则基础上叠加 OneDrive 保留名、前缀、根级 `forms` 与 400 字符解码路径限制。参见[授权契约](api/authorization/index.md)与[OneDrive 验收](DEVELOPMENT.md#onedrive-provider-与-oauth-验收)。
+- **批次调度**。空闲 worker 领取下一组请求。上下文取消后停止领取，已经分派的批次完成后汇总结果。
 
 ## 目录服务与缓存
 
