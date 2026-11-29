@@ -171,6 +171,62 @@ curl.exe -i -X POST http://127.0.0.1:8000/api/storages/default-local/files/list 
 
 预期结果：根目录请求返回 HTTP 200 及完整 `DirectoryListing`（`provider: "local"`、`revision: 1`、`location: {"kind":"root"}`、`breadcrumbs: null`）；越界路径返回 HTTP 422 `VALIDATION_ERROR`。依赖真实云盘 ID 与分页的回归场景将在 OneDrive 和 Google Drive Provider 接入后补验。
 
+### 重命名业务服务与前后端集成验收
+
+在 Go 仓库的 `backend/` 运行重命名业务层、目录缓存协同与 HTTP 契约测试：
+
+```powershell
+go test -v ./internal/rename ./internal/httpapi ./internal/directory
+go test ./...
+go test -race ./...
+go vet ./...
+```
+
+测试重点覆盖：
+
+- 预览只读语义、已知目录单次读取复用、请求顺序决定规则上下文、重复 ID 与缺失项校验、多所有权冲突与大小写折叠、权限拒绝、`target_name` 分流、快照深拷贝与 TTL 过期、替换失败保留旧预览、跨连接释放保护与工厂重置并发围栏。
+- 批量执行写前 `ModeVerify` 实时复核、`execution_started: false`、快照单次消费、进度阶段与 10 分钟保留、`B` / `C` 批次切分边界（7、21、40、41、61、1001）、乱序完成保序返回、不确定写入按 ID 核对无重放、核对期间暂停补组、未解未知停发并标记 `RENAME_NOT_ATTEMPTED`、取消与异常收尾期间保持 `STORAGE_BUSY`。
+- 单项直接执行独立契约、`RenameFile` 允许空显示路径、不消费预览、与批量共享单连接互斥、取消时收尾已提交写入，以及写后父目录缓存修补、子树失效与未知结果整连接失效。
+
+#### 使用现有 React 前端进行首次完整集成测试
+
+在隔离的临时测试目录与临时状态文件下启动 Go 后端（避免修改真实用户目录和正式配置）：
+
+```powershell
+$testRoot = Join-Path $env:TEMP "rename-studio-e2e-files"
+New-Item -ItemType Directory -Force -Path $testRoot | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $testRoot "folder-one") | Out-Null
+"a" | Set-Content -NoNewline (Join-Path $testRoot "IMG_1.jpg")
+"b" | Set-Content -NoNewline (Join-Path $testRoot "IMG_2.jpg")
+"c" | Set-Content -NoNewline (Join-Path $testRoot "album_ipad.TxT")
+"d" | Set-Content -NoNewline (Join-Path $testRoot "folder-one\child.txt")
+
+$env:STORAGE_STATE_FILE = Join-Path $env:TEMP "rename-studio-e2e-settings.json"
+$env:LOCAL_STORAGE_ROOT = $testRoot
+cd Rename_Studio_GO\backend
+go run ./cmd/rename-studio --debug
+```
+
+打开第二个 PowerShell 终端，运行前端检查并启动 Vite 开发服务器（自动将 `/api/*` 代理到 `http://127.0.0.1:8000`）：
+
+```powershell
+cd Rename_Studio_GO\frontend
+npm ci
+npm run check
+npm run dev
+```
+
+在浏览器打开 `http://localhost:5173`，依次验证以下端到端流程：
+
+1. **初始化与浏览**：工作台加载 `default-local` 连接与 8 条规则定义，正确展示测试目录中的文件夹与文件，可进入 `folder-one` 并返回上级。
+2. **规则预览与替换**：勾选多个文件，依次添加补零、替换、大小写、序列编号或用户输入规则，确认实时预览结果随顺序变化且磁盘文件未被修改；制造重名冲突时界面标红并阻止执行。
+3. **批量执行与进度**：修正规则后点击执行，核对进度条状态与最终逐项结果、磁盘实际文件名及文件内容未损坏；再测试仅大小写修改（如 `album_ipad.TxT` → `Album_iPad.txt`）与文件夹改名（子文件保持原样）。
+4. **复核失效保护**：生成预览后，在外部资源管理器或终端手动改名/新建冲突文件，再点击执行，确认后端返回 `PREVIEW_EXPIRED` 且提示尚未开始写入并要求重新预览。
+5. **单项快速改名**：对单个文件或文件夹触发行内直接改名，分别验证成功改名、同名提交、非法名称/重名冲突在界面内返回错误而不修改磁盘。
+6. **目录选择与重置**：测试本地连接目录切换（确认与取消）、偏好设置修改与工厂重置，验证重置后旧预览与自定义偏好被清理。
+
+验收完成后按 Ctrl+C 停止前后端服务，删除 `$env:TEMP\rename-studio-e2e-files` 与 `$env:TEMP\rename-studio-e2e-settings.json`。
+
 ### React 前端
 
 从仓库根目录打开另一个终端。安装依赖后可执行前端静态检查、测试、构建和 Vite 开发预览。

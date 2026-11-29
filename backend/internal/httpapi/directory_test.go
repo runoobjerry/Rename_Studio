@@ -170,7 +170,7 @@ func TestListFilesModeAndParentLocationRouting(t *testing.T) {
 	}
 	rec := &recordingDirectoryService{}
 	picker := folderpicker.NewService(mgr, filepath.Join(tmp, "files"), nil)
-	srv := New(origin, mgr, rec, ruleRegistry, picker, logger)
+	srv := New(origin, mgr, rec, ruleRegistry, picker, RenameServices{}, logger)
 
 	cases := []struct {
 		name       string

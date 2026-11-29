@@ -2,11 +2,11 @@
 
 [文档索引](README.md) · [前端架构](frontend/ARCHITECTURE.md) · [扩展架构](browser-extensions/ARCHITECTURE.md) · [Go 后端架构](migration/ARCHITECTURE.md)
 
-[React 工作台](../frontend/src/WorkspaceApp.tsx)管理文件浏览、规则编辑和重命名交互，经[前端客户端](../frontend/src/api/client.ts)调用后端。浏览器扩展通过[浏览器消息](browser-extensions/ARCHITECTURE.md#消息与生命周期)请求工作台导航。Go 后端当前提供[健康检查](api/health/index.md)、[Provider 定义](api/providers/index.md)、[规则定义](api/rules/list.md)、[存储连接](api/storages/index.md)、[应用设置](api/settings/index.md)、[本地目录选择](api/folder-pickers/index.md)和[目录读取](api/directories/index.md)。下列业务流程按[迁移进度](migration/PROGRESS/index.md)分阶段接入。
+[React 工作台](../frontend/src/WorkspaceApp.tsx)管理文件浏览、规则编辑和重命名交互，经[前端客户端](../frontend/src/api/client.ts)调用后端。浏览器扩展通过[浏览器消息](browser-extensions/ARCHITECTURE.md#消息与生命周期)请求工作台导航。Go 后端当前提供[健康检查](api/health/index.md)、[Provider 定义](api/providers/index.md)、[规则定义](api/rules/list.md)、[存储连接](api/storages/index.md)、[应用设置](api/settings/index.md)、[本地目录选择](api/folder-pickers/index.md)、[目录读取](api/directories/index.md)、[重命名预览](api/previews/index.md)和[重命名执行](api/executions/index.md)。云盘授权与驱动按[迁移进度](migration/PROGRESS/index.md)继续接入。
 
 ## 后端基础设施
 
-[进程入口](../backend/cmd/rename-studio/main.go)接收日志参数和系统信号。[应用装配](../backend/internal/app/app.go)读取配置，注册 Provider，初始化 `directory.Cache` 并注入 `storage.Manager`，随后装配 `directory.Service` 与目录选择服务，在 `127.0.0.1:8000` 接收请求。根路径和 `/api` 共用同一组服务实例。收到关闭信号后，服务停止接收新请求，给在途 HTTP 请求留出 10 秒，随后等待在用驱动租约关闭、关闭日志文件并标记会话结束。
+[进程入口](../backend/cmd/rename-studio/main.go)接收日志参数和系统信号。[应用装配](../backend/internal/app/app.go)读取配置，注册 Provider，初始化 `directory.Cache` 与 `rename.PreviewStore` 并注入 `storage.Manager`（含缓存失效与工厂重置清理回调），随后装配目录服务、重命名服务与目录选择服务，在 `127.0.0.1:8000` 接收请求。根路径和 `/api` 共用同一组服务实例。收到关闭信号后，服务停止接收新请求，给在途 HTTP 请求留出 10 秒，随后等待已提交重命名操作收尾、等待在用驱动租约关闭、关闭日志文件并标记会话结束。
 
 [HTTP 层](../backend/internal/httpapi/)负责请求 ID、CORS、JSON 编解码和状态映射。[业务错误](../backend/internal/fault/error.go)区分公开诊断与内部原因。意外错误返回 HTTP 500，响应携带可关联日志的请求 ID。请求日志只记录已注册的路由模板、受限的方法名、状态和耗时。Debug 模式附加请求 ID，发生 panic 时记录应用函数及行号。
 
@@ -24,7 +24,7 @@
 
 - **访问边界与链接策略**。项目定位为轻量、单机本地、用户自身权限运行，所有路径在配置根目录内逐分量检查，拒绝 `..`、驱动器或 UNC 前缀、NUL 字符、符号链接及 Windows 目录联接（不做逐级句柄/fd 遍历防对抗性祖先替换）。Windows 通过 `GetFileAttributesEx` 与重解析标签（`IO_REPARSE_TAG_SYMLINK`、`IO_REPARSE_TAG_MOUNT_POINT`）识别受限链接，不误伤 OneDrive 云占位文件；目录枚举在目标目录上使用 `NtQueryDirectoryFile`（64 KB 池化缓冲与 `FileFullDirectoryInformation`）批量读取。Unix/macOS 通过 `Lstat` 逐分量拒绝符号链接；目录枚举在 macOS 使用 `getattrlistbulk`，在 Linux 使用 `getdents` + `fstatat`。目录列表保留链接项作为占位（`is_directory: false`、`can_rename: false`），禁止直接读取、进入或改名，并在排序前预计算 Unicode 大小写折叠键。
 - **无覆盖改名与大小写修改**。改名前校验目标名与冲突状态，区分同目录独立硬链接和同条目仅大小写（以及 macOS APFS/HFS+ 规范化）修改。Windows 使用 `MoveFileExW(..., 0)`（不带 `MOVEFILE_REPLACE_EXISTING`）；macOS 常规改名使用 `renamex_np(..., RENAME_EXCL)`，已核验的同条目仅大小写改名使用 `rename`；Linux 使用 `renameat2(..., RENAME_NOREPLACE)`。写入成功但写后元数据核对失败时返回 `RENAME_OUTCOME_UNKNOWN`。
-- **原生目录选择**。[目录选择服务](../backend/internal/folderpicker/service.go)为 `POST /local/folder-picker`（草稿选择，不写状态）和 `POST /storages/{storage_id}/local/pick`（绑定连接更新）提供系统对话框边界，底层通过纯 Go 库 `github.com/ncruces/zenity` 调用各平台原生目录选择面板（Windows 原生接口、macOS `osascript`、Linux `zenity`/`matedialog`/`qarma`），统一映射取消（`zenity.ErrCanceled`）与不可用/失败错误；Windows 启动及弹窗阶段开启进程与线程级 Per-Monitor V2 HiDPI 感知，并在独立 STA COM 线程调用系统对话框以避免 Host STA 位图缩放。绑定连接选择在对话框打开前后检查占用状态，并在提交时按预期 `revision` 原子校验连接变更。参见[本地目录选择契约](api/folder-pickers/index.md)。
+- **原生目录选择**。[目录选择服务](../backend/internal/folderpicker/service.go)为 `POST /local/folder-picker`（草稿选择，不写状态）和 `POST /storages/{storage_id}/local/pick`（绑定连接更新）提供系统对话框边界，底层通过纯 Go 库 `github.com/ncruces/zenity` 调用各平台原生目录选择面板（Windows 原生接口、macOS `osascript`、Linux `zenity`/`matedialog`/`qarma`），统一映射取消（`zenity.ErrCanceled`）与不可用/失败错误；Windows 启动及弹窗阶段开启进程与线程级 Per-Monitor V2 HiDPI 感知，在独立 STA COM 线程创建临时隐藏宿主窗口定位活动显示器并挂载线程钩子，在对话框首次显示时执行一次临时置顶回退与前景激活，避免 Host STA 位图缩放及对话框被浏览器遮挡。绑定连接选择在对话框打开前后检查占用状态，并在提交时按预期 `revision` 原子校验连接变更。参见[本地目录选择契约](api/folder-pickers/index.md)。
 
 ## 目录服务与缓存
 
@@ -38,7 +38,15 @@
 
 [规则注册表](../backend/internal/rules/registry.go)按[内置规则定义](../backend/internal/rules/builtin.json)的顺序注册规则，以内置定义响应 `GET /rules`；各规则使用强类型 Go 配置结构体执行严格 JSON 解码与校验，并通过单元测试保证与内置 Schema 一致。前端的翻译检查从该定义读取规则类型。
 
-`DecodeSpecs` 校验规则列表及单条规则的外层字段。`Registry.Prepare` 按请求顺序解析启用规则，应用默认值并校验配置。`Chain.Apply` 接收有序的名称和目录标志，使用同一个选中项位置执行该项的全部规则。序列编号和自定义规则按这个位置取值。发生规则错误时整批返回错误。预览服务接入后负责提供名称和选中顺序，并检查候选名称和冲突。参见[规则契约](api/rules/index.md)和[规则验收](DEVELOPMENT.md#规则引擎验收)。
+`DecodeSpecs` 校验规则列表及单条规则的外层字段。`Registry.Prepare` 按请求顺序解析启用规则，应用默认值并校验配置。`Chain.Apply` 接收有序的名称和目录标志，使用同一个选中项位置执行该项的全部规则。序列编号和自定义规则按这个位置取值。发生规则错误时整批返回错误。参见[规则契约](api/rules/index.md)和[规则验收](DEVELOPMENT.md#规则引擎验收)。
+
+## 重命名业务服务
+
+[重命名业务包](../backend/internal/rename/)协调只读预览、快照存储、写前复核、批量并发调度、单项直接执行、不确定写入核对与目录缓存更新，通过窄接口复用 `storage.Manager`、`directory.Service` 与 `rules.Registry`。参见[预览契约](api/previews/index.md)、[执行契约](api/executions/index.md)和[重命名验收](DEVELOPMENT.md#重命名业务服务与前后端集成验收)。
+
+- **预览与快照隔离**。[预览存储](../backend/internal/rename/store.go)按 10 分钟 TTL 保存深拷贝快照，惰性清理过期条目，并维护 `epoch` 重置代数，与工厂重置回调 `PreviewStore.Clear` 配合阻断重置前的并发预览发布。[预览服务](../backend/internal/rename/preview.go)按请求顺序评估规则或 `target_name`，已知父目录时通过单次缓存目录读取同时获取源项与全部兄弟项，按 Provider 规范化与权限校验检测重复目标和目录占用，仅在新快照保存成功后释放 `previous_preview_id`。
+- **批量复核、并发调度与收尾**。[批量执行服务](../backend/internal/rename/execute.go)通过进程级串行信号量与单连接 `AcquireExecution` 保护入场，在写前使用 `ModeVerify` 实时读取目录复核源项和逐项预览（失败返回 `execution_started: false` 并失效父目录缓存），通过后消费快照并按 `B` / `C` 规则切分派发（`B < N ≤ 2B` 且 `C ≥ 2` 时均分两批）。[写后核对](../backend/internal/rename/outcome.go)在遇到 `RENAME_OUTCOME_UNKNOWN` 时先通知调度器暂停补组，再按资源 ID 读取元数据核对真实名称，绝不重放写入；仍无法确认时停止派发后续组，将未提交项标记为 `skipped`（`RENAME_NOT_ATTEMPTED`）。已启动的写入使用独立有界上下文，调用方取消或组异常时等待全部在途写入及缓存收尾完成后才释放连接占用，终态进度保留 10 分钟。
+- **单项直接执行**。[单项执行服务](../backend/internal/rename/single.go)共享同一连接的执行占用，不读取目录列表也不消费既有预览，按 `file_id` 直接调用 `Driver.RenameSingle`，强制确认返回名称并在取消时收尾已启动写入与目录缓存后释放占用。
 
 ## 核心流程
 

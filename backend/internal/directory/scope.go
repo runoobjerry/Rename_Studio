@@ -46,6 +46,18 @@ func NewRenameCacheScope(folderIDs ...string) *RenameCacheScope {
 	return s
 }
 
+// MarkStaleParent records a parent directory location whose cached listing
+// should be invalidated without patching (for example after revalidation detects
+// external changes).
+func (s *RenameCacheScope) MarkStaleParent(parent storage.Location) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.staleParents == nil {
+		s.staleParents = make(map[storage.Location]struct{})
+	}
+	s.staleParents[parent] = struct{}{}
+}
+
 // ObserveFile records a confirmed or unconfirmed item metadata outcome for fileID.
 func (s *RenameCacheScope) ObserveFile(
 	fileID string,

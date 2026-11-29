@@ -18,6 +18,7 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/folderpicker"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
@@ -43,6 +44,31 @@ type folderPickerService interface {
 	PickConnection(ctx context.Context, storageID string) (folderpicker.PickResponse, error)
 }
 
+type previewStore interface {
+	Release(previewID, storageID string)
+}
+
+type previewService interface {
+	Preview(ctx context.Context, req rename.PreviewRequest) (rename.PreviewResponse, error)
+}
+
+type executeService interface {
+	Execute(ctx context.Context, previewID string) (rename.ExecuteResponse, error)
+	Progress(previewID string) (rename.Progress, error)
+}
+
+type singleRenameService interface {
+	Execute(ctx context.Context, storageID string, req rename.SingleExecuteRequest) (rename.SingleExecuteResponse, error)
+}
+
+// RenameServices groups the rename business ports wired into the HTTP server.
+type RenameServices struct {
+	Store   previewStore
+	Preview previewService
+	Execute executeService
+	Single  singleRenameService
+}
+
 type healthResponse struct {
 	Status string `json:"status"`
 }
@@ -62,16 +88,18 @@ type Server struct {
 	storages     storageService
 	directories  directoryService
 	folderPicker folderPickerService
+	rename       RenameServices
 	logger       *logging.Logger
 }
 
-func New(origin string, storages storageService, directories directoryService, ruleRegistry *rules.Registry, folderPicker folderPickerService, logger *logging.Logger) *Server {
+func New(origin string, storages storageService, directories directoryService, ruleRegistry *rules.Registry, folderPicker folderPickerService, renameServices RenameServices, logger *logging.Logger) *Server {
 	s := &Server{
 		mux:          http.NewServeMux(),
 		origin:       origin,
 		storages:     storages,
 		directories:  directories,
 		folderPicker: folderPicker,
+		rename:       renameServices,
 		logger:       logger,
 	}
 	s.route("/health", methods{"GET": func(*http.Request) (any, error) {
@@ -94,6 +122,21 @@ func New(origin string, storages storageService, directories directoryService, r
 	})
 	s.route("/storages/{storage_id}/files/list", methods{
 		"POST": s.listFiles,
+	})
+	s.route("/storages/{storage_id}/rename/preview", methods{
+		"POST": s.createPreview,
+	})
+	s.route("/storages/{storage_id}/rename/previews/{preview_id}", methods{
+		"DELETE": s.releasePreview,
+	})
+	s.route("/storages/{storage_id}/rename/single/execute", methods{
+		"POST": s.executeSingleRename,
+	})
+	s.route("/rename/execute", methods{
+		"POST": s.executeRename,
+	})
+	s.route("/rename/progress/{preview_id}", methods{
+		"GET": s.getRenameProgress,
 	})
 	s.route("/storages/{storage_id}/local/pick", methods{
 		"POST": s.pickStorageFolder,

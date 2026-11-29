@@ -2,11 +2,13 @@ package httpapi
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -391,8 +393,143 @@ func isJSONNull(raw json.RawMessage) bool {
 	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 }
 
-// The execution contract ignores extra properties and requires a nonempty
-// string. Its handler will be registered when batch execution is available.
+func (d *objectDecoder) requiredStringSlice(name string, minItems int) ([]string, bool) {
+	raw, ok := d.lookup(name)
+	if !ok {
+		d.addIssue("missing", "Field required", name)
+		return nil, false
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		d.addIssue("list_type", "Input should be a valid list", name)
+		return nil, false
+	}
+	var entries []json.RawMessage
+	if err := json.Unmarshal(trimmed, &entries); err != nil || entries == nil {
+		d.addIssue("list_type", "Input should be a valid list", name)
+		return nil, false
+	}
+	if len(entries) < minItems {
+		d.addIssue("too_short", fmt.Sprintf("List should have at least %d %s after validation, not %d", minItems, itemUnit(minItems), len(entries)), name)
+		return nil, false
+	}
+	out := make([]string, len(entries))
+	valid := true
+	for i, entry := range entries {
+		s, isStr := decodeString(entry)
+		if !isStr {
+			d.addIssue("string_type", "Input should be a valid string", name, i)
+			valid = false
+			continue
+		}
+		out[i] = s
+	}
+	if !valid {
+		return nil, false
+	}
+	return out, true
+}
+
+func itemUnit(n int) string {
+	if n == 1 {
+		return "item"
+	}
+	return "items"
+}
+
+func (d *objectDecoder) requiredInt(name string, minVal int) (int, bool) {
+	raw, ok := d.lookup(name)
+	if !ok {
+		d.addIssue("missing", "Field required", name)
+		return 0, false
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if !isStrictJSONInt(trimmed) {
+		d.addIssue("int_type", "Input should be a valid integer", name)
+		return 0, false
+	}
+	n, err := strconv.ParseInt(string(trimmed), 10, 0)
+	if err != nil {
+		if errors.Is(err, strconv.ErrRange) && trimmed[0] == '-' {
+			d.addIssue("greater_than_equal", fmt.Sprintf("Input should be greater than or equal to %d", minVal), name)
+			return 0, false
+		}
+		d.addIssue("int_type", "Input should be a valid integer", name)
+		return 0, false
+	}
+	if n < int64(minVal) {
+		d.addIssue("greater_than_equal", fmt.Sprintf("Input should be greater than or equal to %d", minVal), name)
+		return 0, false
+	}
+	return int(n), true
+}
+
+func isStrictJSONInt(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	if raw[0] == '-' {
+		raw = raw[1:]
+		if len(raw) == 0 {
+			return false
+		}
+	}
+	for _, b := range raw {
+		if b < '0' || b > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *objectDecoder) requiredUUID(name string) (string, bool) {
+	raw, ok := d.lookup(name)
+	if !ok {
+		d.addIssue("missing", "Field required", name)
+		return "", false
+	}
+	s, isStr := decodeString(raw)
+	if !isStr {
+		d.addIssue("uuid_type", "UUID input should be a string, bytes or UUID object", name)
+		return "", false
+	}
+	canonical, valid := parseUUID(s)
+	if !valid {
+		d.addIssue("uuid_parsing", "Input should be a valid UUID", name)
+		return "", false
+	}
+	return canonical, true
+}
+
+func parseUUID(raw string) (string, bool) {
+	s := raw
+	if strings.HasPrefix(strings.ToLower(s), "urn:uuid:") {
+		s = s[len("urn:uuid:"):]
+	}
+	if len(s) >= 2 && s[0] == '{' && s[len(s)-1] == '}' {
+		s = s[1 : len(s)-1]
+	}
+	var hexStr string
+	switch len(s) {
+	case 36:
+		if s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' {
+			return "", false
+		}
+		hexStr = s[:8] + s[9:13] + s[14:18] + s[19:23] + s[24:]
+	case 32:
+		hexStr = s
+	default:
+		return "", false
+	}
+	b, err := hex.DecodeString(hexStr)
+	if err != nil || len(b) != 16 {
+		return "", false
+	}
+	out := hex.EncodeToString(b)
+	return out[:8] + "-" + out[8:12] + "-" + out[12:16] + "-" + out[16:20] + "-" + out[20:], true
+}
+
+// The execution contract ignores extra properties and requires a nonempty string.
 type executeRequest struct {
 	PreviewID string
 }

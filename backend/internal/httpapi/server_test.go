@@ -20,6 +20,7 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/folderpicker"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/statefile"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
@@ -43,8 +44,10 @@ func newTestServerWithPicker(t *testing.T, log io.Writer, debug bool, choose fol
 	stateFile := filepath.Join(tmp, "settings.json")
 	logger := logging.New(log, debug)
 	dirCache := directory.NewCache(config.CacheSettings{}, directory.CacheOptions{Logger: logger})
+	previews := rename.NewPreviewStore(rename.StoreOptions{})
 	mgr, err := storage.Bootstrap(catalog, statefile.New(stateFile, logger), localRoot, storage.ManagerOptions{
 		CacheInvalidator: dirCache,
+		OnReset:          previews.Clear,
 		Logger:           logger,
 	})
 	if err != nil {
@@ -56,8 +59,17 @@ func newTestServerWithPicker(t *testing.T, log io.Writer, debug bool, choose fol
 		}
 	}
 	directories := directory.NewService(mgr, dirCache, directory.ServiceOptions{Logger: logger})
+	previewSvc := rename.NewPreviewService(mgr, directories, rename.RegistryEngine{Registry: ruleRegistry}, previews, rename.ServiceOptions{Logger: logger})
+	executeSvc := rename.NewExecuteService(mgr, directories, previews, previewSvc, rename.ExecuteOptions{Logger: logger})
+	singleSvc := rename.NewSingleRenameService(mgr, directories, rename.SingleOptions{Logger: logger})
 	picker := folderpicker.NewService(mgr, localRoot, choose)
-	return New(origin, mgr, directories, ruleRegistry, picker, logger), mgr, stateFile, localRoot
+	renameDeps := RenameServices{
+		Store:   previews,
+		Preview: previewSvc,
+		Execute: executeSvc,
+		Single:  singleSvc,
+	}
+	return New(origin, mgr, directories, ruleRegistry, picker, renameDeps, logger), mgr, stateFile, localRoot
 }
 
 func newTestServer(t *testing.T, log io.Writer, debug bool) (*Server, *storage.Manager, string) {
