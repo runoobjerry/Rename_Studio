@@ -3,6 +3,7 @@ package cloud
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net/http"
@@ -422,28 +423,41 @@ func TestOAuthExchangeAndRefreshSingleRequestAndRedaction(t *testing.T) {
 	}
 }
 
-func TestNewHTTPClientDefaultsToHTTP1(t *testing.T) {
-	protoCh := make(chan string, 1)
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		protoCh <- r.Proto
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	defer server.Close()
+func TestNewHTTPClientNegotiatesProtocol(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		enableHTTP2 bool
+		nextProtos  []string
+		wantProto   string
+	}{
+		{name: "HTTP2", enableHTTP2: true, nextProtos: []string{"h2", "http/1.1"}, wantProto: "HTTP/2.0"},
+		{name: "HTTP1Fallback", nextProtos: []string{"http/1.1"}, wantProto: "HTTP/1.1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			protoCh := make(chan string, 1)
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				protoCh <- r.Proto
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			server.EnableHTTP2 = tc.enableHTTP2
+			server.TLS = &tls.Config{NextProtos: tc.nextProtos}
+			server.StartTLS()
+			defer server.Close()
 
-	client := NewHTTPClient(5 * time.Second)
-	client.Transport.(*http.Transport).TLSClientConfig = server.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
-	defer client.CloseIdleConnections()
+			client := NewHTTPClient(5 * time.Second)
+			client.Transport.(*http.Transport).TLSClientConfig = server.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+			defer client.CloseIdleConnections()
 
-	resp, err := client.Get(server.URL)
-	if err != nil {
-		t.Fatalf("GET failed: %v", err)
-	}
-	_ = resp.Body.Close()
+			resp, err := client.Get(server.URL)
+			if err != nil {
+				t.Fatalf("GET failed: %v", err)
+			}
+			_ = resp.Body.Close()
 
-	if got := <-protoCh; got != "HTTP/1.1" || resp.ProtoMajor != 1 || resp.ProtoMinor != 1 {
-		t.Fatalf("expected HTTP/1.1, got server=%q client=%q", got, resp.Proto)
+			if got := <-protoCh; got != tc.wantProto || resp.Proto != tc.wantProto {
+				t.Fatalf("expected %s, got server=%q client=%q", tc.wantProto, got, resp.Proto)
+			}
+		})
 	}
 }
 

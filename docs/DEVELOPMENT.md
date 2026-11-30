@@ -256,7 +256,7 @@ go vet ./...
 
 自动化测试重点覆盖：
 
-- **共用云盘能力**：`Retry-After`（数值、HTTP 日期、零值、非法值与 `NaN`/`Inf`）、指数退避、连接级 `ConnectionCooldown` 延长与等待者取消、禁用 HTTP 重定向不转发 `Authorization`、读写差异化重试与写不确定映射、401 强制刷新与日志脱敏。
+- **共用云盘能力**。验证 TLS 协商 HTTP/2 和回退至 HTTP/1.1、`Retry-After` 解析（数值、HTTP 日期、零值、非法值与 `NaN`/`Inf`）、指数退避、连接级 `ConnectionCooldown` 延长与等待者取消、重定向拦截、读写重试与写入结果未知的处理、401 强制刷新和日志脱敏。
 - **Microsoft OAuth**：`consumers` 租户授权地址与 S256 PKCE 参数、仅 `Disconnect` 清除凭据、`StartAuthorization` 保留既有连接、账号 ID 强校验与各类故障回滚、多协程并发令牌刷新合并单次请求、刷新吊销清理与临时失败保留，以及旧配置/写盘失败/忙碌回调保护。
 - **Graph API**。覆盖单文件 `PATCH`、嵌套错误码映射、429 冷却、分页同源与重复 ID 校验，以及目录复核和缓存路径。
 

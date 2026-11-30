@@ -36,4 +36,6 @@
 
 [Windows 目录选择器简化](stage-05-local-provider.md#windows-目录选择器简化)已完成静态核对，待用户运行 Go 测试并复验桌面弹窗。
 
+[云盘 HTTP 协议协商](stage-08-onedrive-provider.md#云盘-http-协议协商)已完成静态核对，待用户运行 Go 检查并复测 OneDrive 和 Google Drive。
+
 用户在 `backend/` 执行 `go test ./...`、`go test -race ./...`、`go vet ./...`，再按[开发环境](../../DEVELOPMENT.md)验证 Vite 代理。新增阶段时在本目录下建立独立的 `stage-XX-<topic>.md` 记录交付与验收证据，并在本页[阶段总览](#阶段总览)登记。

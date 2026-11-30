@@ -23,4 +23,10 @@
 - OneDrive 串行处理授权代次变更、凭据提交与状态发布。文件源管理器按新流程登记时的连接版本绑定会话。换号提交后，旧账号的迟到刷新无法更新凭据。
 - 批处理使用固定数量的 worker，取消后停止分派，等待已分派批次结束。Graph 账号响应按字段解码，继续校验必填账号 ID，并对可选邮箱保留回退行为。
 - 补充换号与迟到刷新、账号邮箱回退、取消批量元数据读取的回归用例。静态核对锁顺序、批次结果归属与授权调用方，Go 验收和真实 OneDrive 联调待执行。
-- 真实 OneDrive 批量写入曾在收到 HTTP 200 响应头后读取响应体超时，用户排查定位到 HTTP/2。共用云盘 HTTP 客户端默认仅启用 HTTP/1.1，与 Python 基线的 `httpx` 配置一致。保留默认协议的回归测试，已移除临时传输日志和排查用例。Go 验收和真实 OneDrive 复测待执行。
+- 真实 OneDrive 的旧 `$batch` 写入曾在 HTTP/2 下收到 HTTP 200 响应头后读取响应体超时。当时将共享客户端调整为仅启用 HTTP/1.1，并移除临时传输日志和排查用例。
+
+## 云盘 HTTP 协议协商
+
+共享客户端启用 HTTP/2 和 HTTP/1.1，适用于 OneDrive、Google Drive 及其 OAuth 请求。静态核对两家 Provider 的共享客户端装配、TLS 协议配置，以及响应体读取失败进入写入结果核对的路径。现有回归用例覆盖 HTTP/2 协商与 HTTP/1.1 回退。
+
+Go 检查和真实云盘复测待执行。使用测试账号复验当前逐文件 `PATCH` 的多文件重命名，检查是否出现响应体超时，并核对远端实际名称。验收步骤见 [OneDrive Provider 与 OAuth 验收](../../DEVELOPMENT.md#onedrive-provider-与-oauth-验收)和 [Google Drive Provider 与 OAuth 验收](../../DEVELOPMENT.md#google-drive-provider-与-oauth-验收)。

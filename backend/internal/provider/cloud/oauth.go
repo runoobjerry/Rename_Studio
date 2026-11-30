@@ -193,11 +193,12 @@ func tokenTTL(tok *oauth2.Token) time.Duration {
 	return time.Duration(defaultTokenTTLSeconds) * time.Second
 }
 
-// NewHTTPClient creates an HTTP/1.1 client with explicit timeouts and redirects disabled
-// so Authorization headers and OAuth credentials are never forwarded across redirects.
+// NewHTTPClient negotiates HTTP/2 or HTTP/1.1, sets explicit timeouts, and
+// disables redirects to keep Authorization headers and OAuth credentials on the original request.
 func NewHTTPClient(timeout time.Duration) *http.Client {
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
+	protocols.SetHTTP2(true)
 	transport := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		DialContext: (&net.Dialer{
