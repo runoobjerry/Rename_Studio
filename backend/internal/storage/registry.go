@@ -96,6 +96,15 @@ func (r *Registry) Register(def ProviderDefinition) error {
 	if _, exists := r.definitions[def.Info.ProviderType]; exists {
 		return fmt.Errorf("duplicate provider type %q", def.Info.ProviderType)
 	}
+	if def.Info.BrowserAuth && def.AuthFactory == nil {
+		return fmt.Errorf("provider %q enables browser_auth without AuthFactory", def.Info.ProviderType)
+	}
+	if !def.Info.BrowserAuth && def.AuthFactory != nil {
+		return fmt.Errorf("provider %q sets AuthFactory without browser_auth", def.Info.ProviderType)
+	}
+	if def.AcceptsClientSecret && !def.Info.BrowserAuth {
+		return fmt.Errorf("provider %q accepts client_secret without browser_auth", def.Info.ProviderType)
+	}
 	if def.Info.ConfigFields == nil {
 		def.Info.ConfigFields = []ConfigField{}
 	} else {

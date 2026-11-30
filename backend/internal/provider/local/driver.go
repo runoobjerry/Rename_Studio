@@ -2,13 +2,11 @@
 package local
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -173,39 +171,15 @@ func (d *Driver) ListFiles(ctx context.Context, relPath string) ([]storage.FileI
 	}
 
 	parentRel := strings.Join(parts, "/")
-	type sortableItem struct {
-		item   storage.FileItem
-		folded string
-	}
-	sortable := make([]sortableItem, len(entries))
+	items := make([]storage.FileItem, len(entries))
 	for i, entry := range entries {
 		childRel := entry.Name
 		if parentRel != "" {
 			childRel = parentRel + "/" + entry.Name
 		}
-		sortable[i] = sortableItem{
-			item:   toFileItem(childRel, parentRel, entry, false),
-			folded: d.NormalizeName(entry.Name),
-		}
+		items[i] = toFileItem(childRel, parentRel, entry, false)
 	}
-
-	slices.SortFunc(sortable, func(a, b sortableItem) int {
-		if a.item.IsDirectory != b.item.IsDirectory {
-			if a.item.IsDirectory {
-				return -1
-			}
-			return 1
-		}
-		if c := cmp.Compare(a.folded, b.folded); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.item.Name, b.item.Name)
-	})
-
-	items := make([]storage.FileItem, len(sortable))
-	for i, s := range sortable {
-		items[i] = s.item
-	}
+	storage.SortFileItems(items)
 	return items, nil
 }
 

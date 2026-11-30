@@ -28,7 +28,7 @@ type CacheSettings struct {
 	MaxEntries    int
 }
 
-func Load(backendDir string) (Settings, error) {
+func Load(backendDir string, writeDefaults map[string]scheduler.Limits) (Settings, error) {
 	root, err := filepath.Abs(backendDir)
 	if err != nil {
 		return Settings{}, err
@@ -79,7 +79,7 @@ func Load(backendDir string) (Settings, error) {
 	if err != nil {
 		return Settings{}, fmt.Errorf("invalid cache.toml: %w", err)
 	}
-	writes, err := readRenameWrites(filepath.Join(root, "providers"))
+	writes, err := readRenameWrites(filepath.Join(root, "providers"), writeDefaults)
 	if err != nil {
 		return Settings{}, err
 	}
@@ -94,21 +94,17 @@ func Load(backendDir string) (Settings, error) {
 	}, nil
 }
 
-func readRenameWrites(dir string) (map[string]scheduler.Limits, error) {
-	defaults := map[string]scheduler.Limits{
-		"local":        {MaxConcurrency: 10},
-		"onedrive":     {MaxConcurrency: 2, MinInterval: 200 * time.Millisecond},
-		"google_drive": {MaxConcurrency: 4, MinInterval: 100 * time.Millisecond},
-	}
-	for _, provider := range []string{"local", "onedrive", "google_drive"} {
+func readRenameWrites(dir string, writeDefaults map[string]scheduler.Limits) (map[string]scheduler.Limits, error) {
+	policies := make(map[string]scheduler.Limits, len(writeDefaults))
+	for provider, fallback := range writeDefaults {
 		path := filepath.Join(dir, provider+".toml")
-		policy, err := readRenameWritePolicy(path, defaults[provider])
+		policy, err := readRenameWritePolicy(path, fallback)
 		if err != nil {
 			return nil, fmt.Errorf("invalid %s: %w", path, err)
 		}
-		defaults[provider] = policy
+		policies[provider] = policy
 	}
-	return defaults, nil
+	return policies, nil
 }
 
 func readRenameWritePolicy(path string, policy scheduler.Limits) (scheduler.Limits, error) {

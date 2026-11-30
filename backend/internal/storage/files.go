@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -337,6 +338,43 @@ func CloneDirectoryListing(src DirectoryListing) DirectoryListing {
 		Breadcrumbs:    slices.Clone(src.Breadcrumbs),
 		DirectoryID:    ClonePtr(src.DirectoryID),
 		DriveID:        ClonePtr(src.DriveID),
+	}
+}
+
+// SortFileItems orders directories before files, then sorts by Unicode case-folded name,
+// raw name, and opaque ID.
+func SortFileItems(items []FileItem) {
+	if len(items) < 2 {
+		return
+	}
+	type sortEntry struct {
+		item   FileItem
+		folded string
+	}
+	entries := make([]sortEntry, len(items))
+	for i, item := range items {
+		entries[i] = sortEntry{
+			item:   item,
+			folded: CaseFold(item.Name),
+		}
+	}
+	slices.SortStableFunc(entries, func(a, b sortEntry) int {
+		if a.item.IsDirectory != b.item.IsDirectory {
+			if a.item.IsDirectory {
+				return -1
+			}
+			return 1
+		}
+		if c := cmp.Compare(a.folded, b.folded); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.item.Name, b.item.Name); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.item.ID, b.item.ID)
+	})
+	for i, entry := range entries {
+		items[i] = entry.item
 	}
 }
 

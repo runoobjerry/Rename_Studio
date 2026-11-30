@@ -1,8 +1,6 @@
 package googledrive
 
 import (
-	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,10 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
@@ -25,15 +20,11 @@ import (
 const (
 	// DriveRoot is the default Google Drive v3 API base URL.
 	DriveRoot = "https://www.googleapis.com/drive/v3"
-	// FolderMIME identifies regular Google Drive folders.
-	FolderMIME = "application/vnd.google-apps.folder"
-	// ShortcutMIME identifies Google Drive shortcuts, which are not renamed by this app.
-	ShortcutMIME = "application/vnd.google-apps.shortcut"
 	// FileFields selects the exact Drive v3 file metadata fields required by Rename Studio.
 	FileFields = "id,name,mimeType,parents,trashed,driveId,size,modifiedTime,capabilities(canRename,canListChildren)"
 
 	// ReadConcurrency limits concurrent direct metadata reads in loadFiles.
-	ReadConcurrency = 3
+	ReadConcurrency = cloud.DefaultReadConcurrency
 )
 
 // ErrMissingAuth indicates a driver was constructed without an AuthService.
@@ -82,40 +73,6 @@ func (d *Driver) NormalizeName(name string) string {
 	return name
 }
 
-// ValidateName enforces Rename Studio's application policy for Google Drive titles.
-func ValidateName(name string) *storage.NameValidationIssue {
-	if strings.TrimSpace(name) == "" {
-		return &storage.NameValidationIssue{
-			Reason:  "NAME_EMPTY",
-			Message: "Google Drive name cannot be empty",
-		}
-	}
-	if strings.ContainsRune(name, '\x00') {
-		return &storage.NameValidationIssue{
-			Reason:  "NAME_NULL_CHARACTER",
-			Message: "Google Drive name cannot contain a null character",
-		}
-	}
-	return nil
-}
-
-// ValidateTargetName enforces My Drive root, shortcut, and title rules for a rename target.
-func ValidateTargetName(item storage.FileItem, name string) *storage.NameValidationIssue {
-	if item.Location != nil && item.Location.Kind == storage.LocationRoot {
-		return &storage.NameValidationIssue{
-			Reason:  "ROOT_RENAME_UNSUPPORTED",
-			Message: "The My Drive root cannot be renamed",
-		}
-	}
-	if item.MimeType != nil && *item.MimeType == ShortcutMIME {
-		return &storage.NameValidationIssue{
-			Reason:  "GOOGLE_DRIVE_SHORTCUT_RENAME_UNSUPPORTED",
-			Message: "Google Drive shortcuts cannot be renamed by this application",
-		}
-	}
-	return ValidateName(name)
-}
-
 func (d *Driver) ValidateTargetName(item storage.FileItem, name string) *storage.NameValidationIssue {
 	return ValidateTargetName(item, name)
 }
@@ -131,28 +88,16 @@ func (d *Driver) ReadDirectory(
 	loc storage.Location,
 	opts storage.DirectoryReadOptions,
 ) (storage.DirectoryListing, error) {
-	if loc.Kind == storage.LocationPath {
-		return storage.DirectoryListing{}, &fault.Error{
-			Code:    fault.Validation,
-			Message: "Google Drive directories must be addressed by ID",
-		}
-	}
-	if opts.Verify {
-		return d.readDirectoryVerify(ctx, loc)
-	}
-	if opts.Hint != nil {
-		return d.readDirectoryFromHint(ctx, opts.Hint)
-	}
-	if opts.ReuseTarget && opts.AncestorLookup != nil {
-		lookupID := ""
-		if loc.Kind == storage.LocationID {
-			lookupID = loc.Value
-		}
-		if target := opts.AncestorLookup(lookupID, loc.Kind != storage.LocationID); target != nil && len(target.Chain) > 0 {
+	return cloud.DispatchDirectoryRead(ctx, "Google Drive directories must be addressed by ID", loc, opts, cloud.DirectoryReadHandlers{
+		Verify: d.readDirectoryVerify,
+		Hint: func(ctx context.Context, _ storage.Location, hint *storage.DirectoryHint) (storage.DirectoryListing, error) {
+			return d.readDirectoryFromHint(ctx, hint)
+		},
+		Target: func(ctx context.Context, target *storage.DirectoryAncestry) (storage.DirectoryListing, error) {
 			return d.readDirectoryAncestry(ctx, *target, true)
-		}
-	}
-	return d.readDirectoryLive(ctx, loc, opts.AncestorLookup)
+		},
+		Live: d.readDirectoryLive,
+	})
 }
 
 func (d *Driver) readDirectoryVerify(ctx context.Context, loc storage.Location) (storage.DirectoryListing, error) {
@@ -311,18 +256,9 @@ func (d *Driver) readDirectoryLive(
 	loc storage.Location,
 	lookup storage.AncestorLookup,
 ) (storage.DirectoryListing, error) {
-	var knownRoot *storage.DirectoryAncestry
-	if lookup != nil {
-		knownRoot = lookup("", true)
-	}
-
-	var root storage.DirectoryMetadata
+	root, hasKnownRoot := cloud.KnownRoot(lookup)
 	var cache map[string]driveFile
-	if knownRoot != nil && len(knownRoot.Chain) > 0 {
-		root = storage.DirectoryMetadata{
-			ID:   knownRoot.Chain[0].ID,
-			Name: knownRoot.Chain[0].Name,
-		}
+	if hasKnownRoot {
 		cache = make(map[string]driveFile)
 	} else {
 		rootFile, loadedCache, err := d.rootContext(ctx)
@@ -363,7 +299,7 @@ func (d *Driver) readDirectoryLive(
 		dirID = loc.Value
 	}
 	dir := root
-	if dirID != root.ID || knownRoot == nil {
+	if dirID != root.ID || !hasKnownRoot {
 		if err := d.loadFiles(ctx, []string{dirID}, cache); err != nil {
 			return storage.DirectoryListing{}, err
 		}
@@ -489,21 +425,7 @@ func (d *Driver) listChildren(
 		params.Set("pageToken", token)
 	}
 
-	slices.SortStableFunc(items, func(a, b storage.FileItem) int {
-		if a.IsDirectory != b.IsDirectory {
-			if a.IsDirectory {
-				return -1
-			}
-			return 1
-		}
-		if c := cmp.Compare(storage.CaseFold(a.Name), storage.CaseFold(b.Name)); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.Name, b.Name); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.ID, b.ID)
-	})
+	storage.SortFileItems(items)
 	return items, nil
 }
 
@@ -545,10 +467,6 @@ func (d *Driver) GetSingleMetadata(ctx context.Context, fileID string) (storage.
 		return storage.RenameFile{}, err
 	}
 	return toRenameFile(file), nil
-}
-
-type renamePayload struct {
-	Name string `json:"name"`
 }
 
 // RenameSingle renames a Drive item by ID without fetching ancestry.
@@ -671,29 +589,9 @@ func (d *Driver) getFile(ctx context.Context, fileID string) (driveFile, error) 
 
 func (d *Driver) loadFiles(ctx context.Context, fileIDs []string, cache map[string]driveFile) error {
 	missing := uniqueMissingIDs(fileIDs, cache)
-	loaded := make([]driveFile, len(missing))
-	errs := make([]error, len(missing))
-	var next atomic.Int64
-	var wg sync.WaitGroup
-	for range min(len(missing), ReadConcurrency) {
-		wg.Go(func() {
-			for ctx.Err() == nil {
-				index := int(next.Add(1)) - 1
-				if index >= len(missing) {
-					return
-				}
-				loaded[index], errs[index] = d.getFile(ctx, missing[index])
-			}
-		})
-	}
-	wg.Wait()
-	if int(next.Load()) < len(missing) {
-		return ctx.Err()
-	}
-	for _, err := range errs {
-		if err != nil {
-			return err
-		}
+	loaded, err := cloud.MapBounded(ctx, missing, ReadConcurrency, d.getFile)
+	if err != nil {
+		return err
 	}
 	for i, id := range missing {
 		cache[id] = loaded[i]
@@ -757,274 +655,6 @@ func fileQueryString() string {
 	}.Encode()
 }
 
-type driveCapabilities struct {
-	CanRename       *bool `json:"canRename"`
-	CanListChildren *bool `json:"canListChildren"`
-}
-
-type driveSize struct {
-	Value *int64
-}
-
-func (s *driveSize) UnmarshalJSON(data []byte) error {
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		s.Value = nil
-		return nil
-	}
-	var raw string
-	if trimmed[0] == '"' {
-		if err := json.Unmarshal(trimmed, &raw); err != nil {
-			return err
-		}
-	} else {
-		raw = string(trimmed)
-	}
-	n, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || n < 0 {
-		return fmt.Errorf("invalid non-negative size %q", raw)
-	}
-	s.Value = &n
-	return nil
-}
-
-type driveFile struct {
-	ID           string             `json:"id"`
-	Name         *string            `json:"name"`
-	MIMEType     string             `json:"mimeType"`
-	Parents      []string           `json:"parents"`
-	Trashed      *bool              `json:"trashed"`
-	DriveID      *string            `json:"driveId"`
-	Size         driveSize          `json:"size"`
-	ModifiedTime *time.Time         `json:"modifiedTime"`
-	Capabilities *driveCapabilities `json:"capabilities"`
-}
-
-func (f driveFile) validate() error {
-	if f.ID == "" || f.Name == nil || f.MIMEType == "" || f.Trashed == nil {
-		return errors.New("missing required drive file fields")
-	}
-	return nil
-}
-
-func (f driveFile) canListChildren() *bool {
-	if f.Capabilities == nil {
-		return nil
-	}
-	return storage.ClonePtr(f.Capabilities.CanListChildren)
-}
-
-func (f driveFile) normalizeUTC() driveFile {
-	if f.ModifiedTime != nil {
-		utc := f.ModifiedTime.UTC()
-		f.ModifiedTime = &utc
-	}
-	return f
-}
-
-type driveFilePage struct {
-	Kind             string       `json:"kind"`
-	Files            []*driveFile `json:"files"`
-	NextPageToken    *string      `json:"nextPageToken"`
-	IncompleteSearch bool         `json:"incompleteSearch"`
-}
-
-func parseFile(body []byte, expectedID string) (driveFile, error) {
-	var item driveFile
-	if err := cloud.DecodeJSONObject(body, &item); err != nil || item.validate() != nil {
-		return driveFile{}, storage.NewDirectoryMetadataConflict("Google Drive returned invalid file metadata")
-	}
-	if expectedID != "root" && item.ID != expectedID {
-		return driveFile{}, storage.NewDirectoryMetadataConflict("Google Drive returned metadata for a different file")
-	}
-	return item.normalizeUTC(), nil
-}
-
-func parseFilePage(body []byte) (driveFilePage, error) {
-	invalid := func() (driveFilePage, error) {
-		return driveFilePage{}, storage.NewDirectoryMetadataConflict("Google Drive returned an invalid directory listing")
-	}
-	var page driveFilePage
-	if err := cloud.DecodeJSONObject(body, &page); err != nil {
-		return invalid()
-	}
-	if page.Kind != "drive#fileList" || (page.NextPageToken != nil && *page.NextPageToken == "") {
-		return invalid()
-	}
-	for i, item := range page.Files {
-		if item == nil || item.validate() != nil {
-			return invalid()
-		}
-		normalized := item.normalizeUTC()
-		page.Files[i] = &normalized
-	}
-	return page, nil
-}
-
-func buildChain(item driveFile, root driveFile, cache map[string]driveFile) ([]driveFile, error) {
-	chain := []driveFile{item}
-	seen := map[string]struct{}{item.ID: {}}
-	for chain[len(chain)-1].ID != root.ID {
-		pid, err := singleParentID(chain[len(chain)-1])
-		if err != nil {
-			return nil, err
-		}
-		parent, ok := cache[pid]
-		if !ok {
-			return nil, storage.NewDirectoryMetadataConflict("Google Drive folder ancestry changed; refresh before continuing")
-		}
-		if _, dup := seen[parent.ID]; dup {
-			return nil, storage.NewDirectoryMetadataConflict("Google Drive folder ancestry changed; refresh before continuing")
-		}
-		seen[parent.ID] = struct{}{}
-		chain = append(chain, parent)
-	}
-	slices.Reverse(chain)
-	return chain, nil
-}
-
-func fileItemFromChain(chain []driveFile) storage.FileItem {
-	rootID := chain[0].ID
-	loc := func(id string) storage.Location {
-		if id == rootID {
-			return storage.RootLocation()
-		}
-		return storage.IDLocation(id)
-	}
-	item := chain[len(chain)-1]
-	var parentLoc *storage.Location
-	if len(chain) > 1 {
-		p := loc(chain[len(chain)-2].ID)
-		parentLoc = &p
-	}
-	parts := make([]string, max(0, len(chain)-2))
-	for i := 1; i < len(chain)-1; i++ {
-		parts[i-1] = *chain[i].Name
-	}
-	return toFileItem(item, loc(item.ID), parentLoc, strings.Join(parts, "/"))
-}
-
-func (f driveFile) baseAttrs() (isDir bool, size *int64, modifiedAt *time.Time, mimeType string, canRename *bool) {
-	isDir = f.MIMEType == FolderMIME
-	if !isDir {
-		size = storage.ClonePtr(f.Size.Value)
-	}
-	if f.Capabilities != nil {
-		canRename = storage.ClonePtr(f.Capabilities.CanRename)
-	}
-	return isDir, size, storage.ClonePtr(f.ModifiedTime), f.MIMEType, canRename
-}
-
-func toFileItem(
-	item driveFile,
-	loc storage.Location,
-	parent *storage.Location,
-	parentPath string,
-) storage.FileItem {
-	isDir, size, modifiedAt, mimeType, canRename := item.baseAttrs()
-	var path string
-	if parent != nil {
-		path = joinDisplayPath(parentPath, *item.Name)
-	}
-	if parent == nil || item.MIMEType == ShortcutMIME {
-		f := false
-		canRename = &f
-	}
-	var canList *bool
-	if isDir {
-		canList = item.canListChildren()
-	}
-	locCopy := loc
-	var renameParent storage.RenameResource
-	if len(item.Parents) == 1 {
-		renameParent.ID = item.Parents[0]
-	}
-	return storage.FileItem{
-		RenameResource:  storage.RenameResource{ID: item.ID},
-		RenameParent:    renameParent,
-		ID:              item.ID,
-		Name:            *item.Name,
-		Path:            path,
-		ParentPath:      parentPath,
-		IsDirectory:     isDir,
-		Size:            size,
-		ModifiedAt:      modifiedAt,
-		Location:        &locCopy,
-		ParentLocation:  storage.ClonePtr(parent),
-		CanRename:       canRename,
-		CanListChildren: canList,
-		MimeType:        &mimeType,
-	}
-}
-
-func toRenameFile(item driveFile) storage.RenameFile {
-	// Identity and confirmed metadata do not require resolving ancestor display paths.
-	isDir, size, modifiedAt, mimeType, canRename := item.baseAttrs()
-	loc := storage.IDLocation(item.ID)
-	var parentLoc *storage.Location
-	if len(item.Parents) > 0 && item.Parents[0] != "" {
-		p := storage.IDLocation(item.Parents[0])
-		parentLoc = &p
-	}
-	return storage.RenameFile{
-		ID:             item.ID,
-		Name:           *item.Name,
-		IsDirectory:    isDir,
-		Size:           size,
-		ModifiedAt:     modifiedAt,
-		Location:       &loc,
-		ParentLocation: parentLoc,
-		CanRename:      canRename,
-		MimeType:       &mimeType,
-	}
-}
-
-func requireAvailable(item driveFile) error {
-	if item.Trashed != nil && *item.Trashed {
-		return &fault.Error{
-			Code:    fault.NotFound,
-			Message: "The Google Drive item is in the trash",
-		}
-	}
-	if item.DriveID != nil {
-		return &fault.Error{
-			Code:    fault.Validation,
-			Message: "Only My Drive items are supported",
-		}
-	}
-	return nil
-}
-
-func requireFolder(item driveFile) error {
-	if item.MIMEType != FolderMIME {
-		return &fault.Error{
-			Code:    fault.Validation,
-			Message: "The Google Drive location is not a regular folder",
-		}
-	}
-	return nil
-}
-
-func requireListingPermission(canList *bool) error {
-	if canList != nil && !*canList {
-		return &fault.Error{
-			Code:    fault.PermissionDenied,
-			Message: "Google Drive does not permit listing this folder",
-		}
-	}
-	return nil
-}
-
-func singleParentID(item driveFile) (string, error) {
-	if len(item.Parents) != 1 || item.Parents[0] == "" {
-		return "", &fault.Error{
-			Code:    fault.Validation,
-			Message: "The item is outside My Drive",
-		}
-	}
-	return item.Parents[0], nil
-}
-
 func uniqueMissingIDs(fileIDs []string, cache map[string]driveFile) []string {
 	var missing []string
 	seen := make(map[string]struct{}, len(fileIDs))
@@ -1044,13 +674,6 @@ func uniqueMissingIDs(fileIDs []string, cache map[string]driveFile) []string {
 func escapeDriveQueryString(value string) string {
 	value = strings.ReplaceAll(value, `\`, `\\`)
 	return strings.ReplaceAll(value, `'`, `\'`)
-}
-
-func joinDisplayPath(parentPath, name string) string {
-	if parentPath == "" || name == "" {
-		return parentPath + name
-	}
-	return parentPath + "/" + name
 }
 
 // compile-time interface assertion.

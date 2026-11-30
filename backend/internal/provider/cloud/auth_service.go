@@ -141,30 +141,21 @@ func InitialAuthState(record storage.Record) map[string]string {
 }
 
 func (a *OAuthService) loadInitialState(payload map[string]string) {
-	a.clientID = payload["client_id"]
-	if a.cfg.RequireClientSecret {
-		a.clientSecret = payload["client_secret"]
-	}
-	refreshToken := payload["refresh_token"]
-	if a.hasClientCredentials(a.clientID, a.clientSecret) && refreshToken != "" {
+	st := parsePersistedAuthState(payload, a.cfg.RequireClientSecret)
+	a.clientID = st.clientID
+	a.clientSecret = st.clientSecret
+	if a.hasClientCredentials(st.clientID, st.clientSecret) && st.refreshToken != "" {
 		// Access tokens are never persisted; an expired placeholder triggers refresh on first use.
-		scope := payload["scope"]
 		a.tokens = &TokenSet{
 			AccessToken:  "",
-			RefreshToken: refreshToken,
+			RefreshToken: st.refreshToken,
 			ExpiresAt:    a.clock.Now(),
-			Scope:        scope,
-			ScopePresent: scope != "",
+			Scope:        st.scope,
+			ScopePresent: st.scope != "",
 		}
-		a.accountID = payload["account_id"]
-		if v, ok := payload["account_display_name"]; ok {
-			copyVal := v
-			a.accountDisplayName = &copyVal
-		}
-		if v, ok := payload["account_email"]; ok {
-			copyVal := v
-			a.accountEmail = &copyVal
-		}
+		a.accountID = st.accountID
+		a.accountDisplayName = st.accountDisplayName
+		a.accountEmail = st.accountEmail
 	}
 }
 
@@ -209,14 +200,17 @@ func (a *OAuthService) persistCleared(clientID, clientSecret string, requireMuta
 	if a.cfg.Persist == nil {
 		return nil
 	}
-	opts := storage.AuthPersistOptions{RequireMutable: requireMutable}
-	if a.cfg.RequireClientSecret {
-		return a.cfg.Persist(configMap(clientID), secretOnlyCredentials(clientSecret), opts)
-	}
-	if clientID == "" {
+	if !a.cfg.RequireClientSecret && clientID == "" {
 		return nil
 	}
-	return a.cfg.Persist(map[string]any{"client_id": clientID}, map[string]string{}, opts)
+	st := persistedAuthState{
+		clientID: clientID,
+	}
+	if a.cfg.RequireClientSecret {
+		st.clientSecret = clientSecret
+	}
+	cfgMap, creds := st.encode()
+	return a.cfg.Persist(cfgMap, creds, storage.AuthPersistOptions{RequireMutable: requireMutable})
 }
 
 func (a *OAuthService) clearSessionLocked() {
@@ -416,9 +410,17 @@ func (a *OAuthService) FinishAuthorization(ctx context.Context, code, state stri
 	}
 	displayName := storage.ClonePtr(profile.DisplayName)
 	email := storage.ClonePtr(profile.Email)
-	creds := buildCredentials(clientSecret, tokenSet.RefreshToken, scope, profile.ID, displayName, email)
 	if a.cfg.Persist != nil {
-		if err := a.cfg.Persist(configMap(clientID), creds, storage.AuthPersistOptions{RequireMutable: true}); err != nil {
+		cfgMap, creds := (persistedAuthState{
+			clientID:           clientID,
+			clientSecret:       clientSecret,
+			refreshToken:       tokenSet.RefreshToken,
+			scope:              scope,
+			accountID:          profile.ID,
+			accountDisplayName: displayName,
+			accountEmail:       email,
+		}).encode()
+		if err := a.cfg.Persist(cfgMap, creds, storage.AuthPersistOptions{RequireMutable: true}); err != nil {
 			return err
 		}
 	}
@@ -550,10 +552,18 @@ func (a *OAuthService) refreshAccessToken(
 		tokenSet.Scope = scope
 		tokenSet.ScopePresent = true
 	}
-	creds := buildCredentials(clientSecret, tokenSet.RefreshToken, scope, accountID, displayName, email)
 	if a.cfg.Persist != nil {
+		cfgMap, creds := (persistedAuthState{
+			clientID:           clientID,
+			clientSecret:       clientSecret,
+			refreshToken:       tokenSet.RefreshToken,
+			scope:              scope,
+			accountID:          accountID,
+			accountDisplayName: displayName,
+			accountEmail:       email,
+		}).encode()
 		// Token refresh rotation may happen during an active rename; do not require idle state.
-		if err := a.cfg.Persist(configMap(clientID), creds, storage.AuthPersistOptions{RequireMutable: false}); err != nil {
+		if err := a.cfg.Persist(cfgMap, creds, storage.AuthPersistOptions{RequireMutable: false}); err != nil {
 			return "", err
 		}
 	}
@@ -609,38 +619,63 @@ func hasScope(scope, required string) bool {
 	return slices.Contains(strings.Fields(scope), required)
 }
 
-func configMap(clientID string) map[string]any {
-	if clientID == "" {
-		return map[string]any{"client_id": nil}
-	}
-	return map[string]any{"client_id": clientID}
+type persistedAuthState struct {
+	clientID           string
+	clientSecret       string
+	refreshToken       string
+	scope              string
+	accountID          string
+	accountDisplayName *string
+	accountEmail       *string
 }
 
-func secretOnlyCredentials(clientSecret string) map[string]string {
-	if clientSecret == "" {
-		return map[string]string{}
+func parsePersistedAuthState(payload map[string]string, requireClientSecret bool) persistedAuthState {
+	st := persistedAuthState{
+		clientID:     payload["client_id"],
+		refreshToken: payload["refresh_token"],
+		scope:        payload["scope"],
+		accountID:    payload["account_id"],
 	}
-	return map[string]string{"client_secret": clientSecret}
+	if requireClientSecret {
+		st.clientSecret = payload["client_secret"]
+	}
+	if v, ok := payload["account_display_name"]; ok {
+		copyVal := v
+		st.accountDisplayName = &copyVal
+	}
+	if v, ok := payload["account_email"]; ok {
+		copyVal := v
+		st.accountEmail = &copyVal
+	}
+	return st
 }
 
-func buildCredentials(clientSecret, refreshToken, scope, accountID string, displayName, email *string) map[string]string {
-	creds := secretOnlyCredentials(clientSecret)
-	if refreshToken != "" {
-		creds["refresh_token"] = refreshToken
+func (s persistedAuthState) encode() (map[string]any, map[string]string) {
+	var cfg ClientIDConfig
+	if s.clientID != "" {
+		id := s.clientID
+		cfg.ClientID = &id
 	}
-	if scope != "" {
-		creds["scope"] = scope
+	creds := map[string]string{}
+	if s.clientSecret != "" {
+		creds["client_secret"] = s.clientSecret
 	}
-	if accountID != "" {
-		creds["account_id"] = accountID
+	if s.refreshToken != "" {
+		creds["refresh_token"] = s.refreshToken
 	}
-	if displayName != nil {
-		creds["account_display_name"] = *displayName
+	if s.scope != "" {
+		creds["scope"] = s.scope
 	}
-	if email != nil {
-		creds["account_email"] = *email
+	if s.accountID != "" {
+		creds["account_id"] = s.accountID
 	}
-	return creds
+	if s.accountDisplayName != nil {
+		creds["account_display_name"] = *s.accountDisplayName
+	}
+	if s.accountEmail != nil {
+		creds["account_email"] = *s.accountEmail
+	}
+	return cfg.Map(), creds
 }
 
 // compile-time interface assertion.

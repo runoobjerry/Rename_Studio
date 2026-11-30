@@ -31,7 +31,7 @@ const Address = "127.0.0.1:8000"
 // Run owns the listener, storage manager, HTTP server, and development log session.
 func Run(ctx context.Context, backendDir, logLevel string) (err error) {
 	folderpicker.EnableProcessHiDPI()
-	settings, err := config.Load(backendDir)
+	settings, err := config.Load(backendDir, provider.DefaultWriteLimits())
 	if err != nil {
 		return err
 	}

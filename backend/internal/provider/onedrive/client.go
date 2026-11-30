@@ -30,7 +30,7 @@ type Client struct {
 	*cloud.Client
 }
 
-// NewClient constructs a Graph API client for OneDrive.
+// NewClient constructs a OneDrive Graph API client.
 func NewClient(auth storage.AuthService, opts ClientOptions) *Client {
 	return &Client{
 		Client: cloud.NewClient(cloud.ClientConfig{
@@ -46,18 +46,23 @@ func NewClient(auth storage.AuthService, opts ClientOptions) *Client {
 			MapError: func(status int, _ http.Header, body []byte) *fault.Error {
 				return MapGraphError(status, ExtractGraphCodes(body))
 			},
+			IsRetryableStatus: cloud.DefaultRetryableStatus,
 		}),
 	}
 }
 
 func (c *Client) getJSON(ctx context.Context, endpoint string, out any) error {
-	resp, err := c.Do(ctx, cloud.Request{Method: http.MethodGet, URL: endpoint})
+	resp, err := c.Do(ctx, cloud.Request{
+		Method: http.MethodGet,
+		URL:    endpoint,
+	})
 	if err != nil {
 		return err
 	}
 	if err := cloud.DecodeJSONObject(resp.Body, out); err != nil {
 		return &fault.Error{
-			Code: fault.Provider, Message: "Microsoft Graph returned invalid data",
+			Code:    fault.Provider,
+			Message: "Microsoft Graph returned invalid data",
 			Details: map[string]any{"provider_type": ProviderType},
 			Cause:   fmt.Errorf("%w: %v", errInvalidGraphJSON, err),
 		}
@@ -76,6 +81,7 @@ type graphErrorNode struct {
 }
 
 // ExtractGraphCodes walks a Microsoft Graph error payload and extracts outer and innerError codes.
+// Malformed bodies or non-string code entries are ignored safely.
 func ExtractGraphCodes(body []byte) []string {
 	if len(body) == 0 {
 		return nil
@@ -98,46 +104,36 @@ func ExtractGraphCodes(body []byte) []string {
 	return codes
 }
 
-type graphErrorSpec struct {
-	code    fault.Code
-	message string
-	reason  string
-}
-
-var graphStatusSpecs = map[int]graphErrorSpec{
-	http.StatusUnauthorized:       {fault.Authentication, "OneDrive authorization failed", ""},
-	http.StatusForbidden:          {fault.PermissionDenied, "OneDrive permission denied", ""},
-	http.StatusNotFound:           {fault.NotFound, "OneDrive item was not found", ""},
-	http.StatusPreconditionFailed: {fault.RenameConflict, "OneDrive item changed before the request could be applied", "SOURCE_CHANGED"},
-	http.StatusConflict:           {fault.RenameConflict, "OneDrive rename conflict", ""},
-	http.StatusTooManyRequests:    {fault.RateLimit, "Microsoft Graph rate limit reached", ""},
-	http.StatusBadRequest:         {fault.Validation, "Microsoft Graph rejected the request", ""},
+var graphStatusSpecs = map[int]cloud.ErrorSpec{
+	http.StatusUnauthorized:       {Code: fault.Authentication, Message: "OneDrive authorization failed"},
+	http.StatusForbidden:          {Code: fault.PermissionDenied, Message: "OneDrive permission denied"},
+	http.StatusNotFound:           {Code: fault.NotFound, Message: "OneDrive item was not found"},
+	http.StatusPreconditionFailed: {Code: fault.RenameConflict, Message: "OneDrive item changed before the request could be applied", Reason: "SOURCE_CHANGED"},
+	http.StatusConflict:           {Code: fault.RenameConflict, Message: "OneDrive rename conflict"},
+	http.StatusTooManyRequests:    {Code: fault.RateLimit, Message: "Microsoft Graph rate limit reached"},
+	http.StatusBadRequest:         {Code: fault.Validation, Message: "Microsoft Graph rejected the request"},
 }
 
 // MapGraphError maps Microsoft Graph HTTP statuses and error codes into stable application faults
 // without exposing raw upstream error messages.
 func MapGraphError(status int, codes []string) *fault.Error {
-	details := cloud.HTTPErrorDetails(ProviderType, status, codes)
-	details["graph_status"] = status
-
 	spec, ok := graphStatusSpecs[status]
 	if !ok {
-		spec = graphErrorSpec{fault.Provider, "Microsoft Graph request failed", ""}
+		spec = cloud.ErrorSpec{
+			Code:    fault.Provider,
+			Message: "Microsoft Graph request failed",
+		}
 	}
 	if status == http.StatusBadRequest || status == http.StatusConflict {
 		switch {
 		case slices.Contains(codes, "resourceModified"):
 			spec = graphStatusSpecs[http.StatusPreconditionFailed]
 		case slices.Contains(codes, "nameAlreadyExists"):
-			spec = graphErrorSpec{fault.RenameConflict, "An item with the target name already exists in OneDrive", ""}
+			spec = cloud.ErrorSpec{
+				Code:    fault.RenameConflict,
+				Message: "An item with the target name already exists in OneDrive",
+			}
 		}
 	}
-	if spec.reason != "" {
-		details["reason"] = spec.reason
-	}
-	return &fault.Error{
-		Code:    spec.code,
-		Message: spec.message,
-		Details: details,
-	}
+	return cloud.NewMappedError(ProviderType, "graph_status", status, codes, spec)
 }

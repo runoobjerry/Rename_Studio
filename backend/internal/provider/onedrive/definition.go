@@ -2,14 +2,22 @@ package onedrive
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider/cloud"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
 const ProviderType = "onedrive"
+
+// DefaultWriteLimits defines the default write concurrency and rate limits for OneDrive.
+var DefaultWriteLimits = scheduler.Limits{
+	MaxConcurrency: 2,
+	MinInterval:    200 * time.Millisecond,
+}
 
 // DefinitionOptions configures runtime hooks for the OneDrive ProviderDefinition.
 type DefinitionOptions struct {

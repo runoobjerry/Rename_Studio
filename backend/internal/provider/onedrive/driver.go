@@ -1,8 +1,6 @@
 package onedrive
 
 import (
-	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,11 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"slices"
-	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
@@ -27,7 +21,7 @@ const (
 	// GraphRoot is the default Microsoft Graph v1.0 endpoint.
 	GraphRoot = "https://graph.microsoft.com/v1.0"
 	// ReadConcurrency limits concurrent direct metadata reads in GetMetadataMany.
-	ReadConcurrency = 3
+	ReadConcurrency = cloud.DefaultReadConcurrency
 	// DriveItemSelect requests the exact fields required for OneDrive item mapping.
 	DriveItemSelect = "id,name,parentReference,folder,root,size,lastModifiedDateTime,remoteItem"
 )
@@ -95,30 +89,12 @@ func (d *Driver) ReadDirectory(
 	loc storage.Location,
 	opts storage.DirectoryReadOptions,
 ) (storage.DirectoryListing, error) {
-	if loc.Kind == storage.LocationPath {
-		return storage.DirectoryListing{}, &fault.Error{
-			Code:    fault.Validation,
-			Message: "OneDrive directories must be addressed by ID",
-		}
-	}
-	if opts.Verify {
-		return d.readDirectoryVerify(ctx, loc)
-	}
-	if opts.Hint != nil {
-		return d.readDirectoryFromHint(ctx, loc, opts.Hint)
-	}
-	if opts.ReuseTarget && opts.AncestorLookup != nil {
-		var target *storage.DirectoryAncestry
-		if loc.Kind == storage.LocationID {
-			target = opts.AncestorLookup(loc.Value, false)
-		} else {
-			target = opts.AncestorLookup("", true)
-		}
-		if target != nil && len(target.Chain) > 0 {
-			return d.readDirectoryFromTarget(ctx, target)
-		}
-	}
-	return d.readDirectoryLive(ctx, loc, opts.AncestorLookup)
+	return cloud.DispatchDirectoryRead(ctx, "OneDrive directories must be addressed by ID", loc, opts, cloud.DirectoryReadHandlers{
+		Verify: d.readDirectoryVerify,
+		Hint:   d.readDirectoryFromHint,
+		Target: d.readDirectoryFromTarget,
+		Live:   d.readDirectoryLive,
+	})
 }
 
 func (d *Driver) readDirectoryVerify(ctx context.Context, loc storage.Location) (storage.DirectoryListing, error) {
@@ -239,19 +215,9 @@ func (d *Driver) readDirectoryLive(
 	loc storage.Location,
 	lookup storage.AncestorLookup,
 ) (storage.DirectoryListing, error) {
-	var knownRoot *storage.DirectoryAncestry
-	if lookup != nil {
-		knownRoot = lookup("", true)
-	}
-	var root storage.DirectoryMetadata
+	root, ok := cloud.KnownRoot(lookup)
 	var err error
-	if knownRoot != nil && len(knownRoot.Chain) > 0 {
-		root = storage.DirectoryMetadata{
-			ID:      knownRoot.Chain[0].ID,
-			Name:    knownRoot.Chain[0].Name,
-			DriveID: storage.ClonePtr(knownRoot.DriveID),
-		}
-	} else {
+	if !ok {
 		root, err = d.readRoot(ctx)
 		if err != nil {
 			return storage.DirectoryListing{}, err
@@ -482,28 +448,8 @@ func (d *Driver) listURL(ctx context.Context, baseURL string) ([]storage.FileIte
 		currentURL = nextURL
 	}
 
-	slices.SortStableFunc(items, func(a, b storage.FileItem) int {
-		if a.IsDirectory != b.IsDirectory {
-			if a.IsDirectory {
-				return -1
-			}
-			return 1
-		}
-		return cmp.Compare(storage.CaseFold(a.Name), storage.CaseFold(b.Name))
-	})
+	storage.SortFileItems(items)
 	return items, nil
-}
-
-func parseNextLink(raw json.RawMessage) (string, error) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return "", nil
-	}
-	var next string
-	if err := json.Unmarshal(trimmed, &next); err != nil || next == "" {
-		return "", storage.NewDirectoryMetadataConflict("Microsoft Graph returned an invalid pagination link")
-	}
-	return next, nil
 }
 
 func (d *Driver) isValidPaginationURL(raw string, visited map[string]struct{}) bool {
@@ -541,31 +487,7 @@ func (d *Driver) GetSingleMetadata(ctx context.Context, fileID string) (storage.
 
 // GetMetadataMany fetches metadata for multiple file IDs via concurrent GetMetadata calls.
 func (d *Driver) GetMetadataMany(ctx context.Context, fileIDs []string) ([]storage.FileItem, error) {
-	items := make([]storage.FileItem, len(fileIDs))
-	errs := make([]error, len(fileIDs))
-	var next atomic.Int64
-	var wg sync.WaitGroup
-	for range min(len(fileIDs), ReadConcurrency) {
-		wg.Go(func() {
-			for ctx.Err() == nil {
-				index := int(next.Add(1)) - 1
-				if index >= len(fileIDs) {
-					return
-				}
-				items[index], errs[index] = d.GetMetadata(ctx, fileIDs[index])
-			}
-		})
-	}
-	wg.Wait()
-	if int(next.Load()) < len(fileIDs) {
-		return nil, ctx.Err()
-	}
-	for _, err := range errs {
-		if err != nil {
-			return nil, err
-		}
-	}
-	return items, nil
+	return cloud.MapBounded(ctx, fileIDs, ReadConcurrency, d.GetMetadata)
 }
 
 // Rename renames a single OneDrive item via direct PATCH.
@@ -617,109 +539,6 @@ func (d *Driver) RenameSingle(ctx context.Context, fileID, newName string) (stor
 
 func (d *Driver) RenameItem(ctx context.Context, source storage.FileItem, newName string) (storage.FileItem, error) {
 	return d.Rename(ctx, source.ID, newName)
-}
-
-func isJSONObject(raw []byte) bool {
-	trimmed := bytes.TrimSpace(raw)
-	return len(trimmed) > 0 && trimmed[0] == '{'
-}
-
-type graphParentRef struct {
-	ID      string  `json:"id"`
-	Path    string  `json:"path"`
-	DriveID *string `json:"driveId"`
-}
-
-type optionalInt64 struct {
-	Value *int64
-}
-
-func (o *optionalInt64) UnmarshalJSON(data []byte) error {
-	o.Value = nil
-	if n, err := strconv.ParseInt(string(bytes.TrimSpace(data)), 10, 64); err == nil {
-		o.Value = &n
-	}
-	return nil
-}
-
-type graphItem struct {
-	ID                   string          `json:"id"`
-	Name                 *string         `json:"name"`
-	ParentReference      *graphParentRef `json:"parentReference"`
-	RemoteItem           *graphItem      `json:"remoteItem"`
-	Folder               json.RawMessage `json:"folder"`
-	Root                 json.RawMessage `json:"root"`
-	Size                 optionalInt64   `json:"size"`
-	LastModifiedDateTime *string         `json:"lastModifiedDateTime"`
-}
-
-type graphListPage struct {
-	Value    []*graphItem    `json:"value"`
-	NextLink json.RawMessage `json:"@odata.nextLink"`
-}
-
-func (g graphItem) toFileItem() (storage.FileItem, error) {
-	if g.ID == "" || g.Name == nil {
-		return storage.FileItem{}, storage.NewDirectoryMetadataConflict("Microsoft Graph returned incomplete file metadata")
-	}
-
-	var parent string
-	var parentLoc *storage.Location
-	if g.ParentReference != nil {
-		if _, after, found := strings.Cut(g.ParentReference.Path, "root:"); found {
-			parent = strings.Trim(after, "/")
-		}
-		if g.ParentReference.ID != "" {
-			p := storage.IDLocation(g.ParentReference.ID)
-			parentLoc = &p
-		}
-	}
-
-	var modifiedAt *time.Time
-	if g.LastModifiedDateTime != nil {
-		if parsed, err := time.Parse(time.RFC3339Nano, *g.LastModifiedDateTime); err == nil {
-			t := parsed.UTC()
-			modifiedAt = &t
-		}
-	}
-
-	isFolder := isJSONObject(g.Folder)
-	var sizePtr *int64
-	if !isFolder {
-		sizePtr = g.Size.Value
-	}
-
-	loc := storage.IDLocation(g.ID)
-	var canRename *bool
-	if len(g.Root) > 0 {
-		loc = storage.RootLocation()
-		f := false
-		canRename = &f
-	}
-
-	var resource, resourceParent storage.RenameResource
-	identity := &g
-	if g.RemoteItem != nil {
-		identity = g.RemoteItem
-	}
-	if ref := identity.ParentReference; ref != nil && ref.DriveID != nil && *ref.DriveID != "" && identity.ID != "" {
-		resource = storage.RenameResource{Drive: *ref.DriveID, ID: identity.ID}
-		resourceParent = storage.RenameResource{Drive: *ref.DriveID, ID: ref.ID}
-	}
-	return storage.FileItem{
-		RenameResource: resource,
-		RenameParent:   resourceParent,
-		ID:             g.ID,
-		Name:           *g.Name,
-		Path:           strings.Trim(parent+"/"+*g.Name, "/"),
-		ParentPath:     parent,
-		IsDirectory:    isFolder,
-		Size:           sizePtr,
-		ModifiedAt:     modifiedAt,
-		Location:       &loc,
-		ParentLocation: parentLoc,
-		CanRename:      canRename,
-	}, nil
 }
 
 // compile-time interface assertion.

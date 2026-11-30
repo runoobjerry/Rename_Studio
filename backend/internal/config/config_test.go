@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
 )
 
 func TestSettings(t *testing.T) {
@@ -26,7 +28,12 @@ func TestSettings(t *testing.T) {
 		}
 	}
 	t.Setenv("LOCAL_STORAGE_ROOT", "missing")
-	cfg, err := Load(backend)
+	writeDefaults := map[string]scheduler.Limits{
+		"local":        {MaxConcurrency: 10},
+		"onedrive":     {MaxConcurrency: 2, MinInterval: 200 * time.Millisecond},
+		"google_drive": {MaxConcurrency: 4, MinInterval: 100 * time.Millisecond},
+	}
+	cfg, err := Load(backend, writeDefaults)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +66,7 @@ func TestSettings(t *testing.T) {
 	oneDrive := filepath.Join(providers, "onedrive.toml")
 	write(oneDrive, "[rename]\nmax_concurrency=6\n")
 	t.Setenv("FRONTEND_ORIGIN", "http://env.test")
-	cfg, err = Load(backend)
+	cfg, err = Load(backend, writeDefaults)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +81,7 @@ func TestSettings(t *testing.T) {
 		t.Fatalf("partial provider override: %+v", policy)
 	}
 	write(oneDrive, "[rename]\nmin_interval=\"-1ms\"\n")
-	if _, err := Load(backend); err == nil || !strings.Contains(err.Error(), "onedrive.toml") ||
+	if _, err := Load(backend, writeDefaults); err == nil || !strings.Contains(err.Error(), "onedrive.toml") ||
 		!strings.Contains(err.Error(), "rename.min_interval") {
 		t.Fatalf("expected provider and field in config error, got %v", err)
 	}

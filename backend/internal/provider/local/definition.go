@@ -8,10 +8,44 @@ import (
 	"unicode/utf8"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
 const maxLocalRootPathRunes = 4096
+
+// DefaultWriteLimits defines the default write concurrency limits for the local provider.
+var DefaultWriteLimits = scheduler.Limits{MaxConcurrency: 10}
+
+// Config holds validated configuration for a local storage connection.
+type Config struct {
+	RootPath string
+}
+
+func (c Config) toMap() map[string]any {
+	return map[string]any{"root_path": c.RootPath}
+}
+
+func parseConfig(raw map[string]any) (Config, error) {
+	for k := range raw {
+		if k != "root_path" {
+			return Config{}, fmt.Errorf("unexpected local config field %q", k)
+		}
+	}
+	val, ok := raw["root_path"]
+	if !ok {
+		return Config{}, errors.New("missing root_path")
+	}
+	pathStr, ok := val.(string)
+	if !ok {
+		return Config{}, errors.New("root_path must be a string")
+	}
+	n := utf8.RuneCountInString(pathStr)
+	if n < 1 || n > maxLocalRootPathRunes {
+		return Config{}, errors.New("invalid root_path length")
+	}
+	return Config{RootPath: pathStr}, nil
+}
 
 // Definition binds the local configuration validator and driver factory to its public metadata.
 func Definition(info storage.ProviderInfo) storage.ProviderDefinition {
@@ -20,23 +54,27 @@ func Definition(info storage.ProviderInfo) storage.ProviderDefinition {
 		ValidateConfig: validateConfig,
 		RenameScope:    renameScope,
 		DriverFactory: func(record storage.Record, _ storage.AuthService) (storage.Driver, error) {
-			root, ok := record.Config["root_path"].(string)
-			if !ok || root == "" {
+			cfg, err := parseConfig(record.Config)
+			if err != nil {
 				return nil, &fault.Error{
 					Code:    fault.Validation,
 					Message: "Invalid storage configuration",
 					Details: map[string]any{"provider": ProviderType},
+					Cause:   err,
 				}
 			}
-			return NewDriver(root)
+			return NewDriver(cfg.RootPath)
 		},
 	}
 }
 
 // renameScope compares filesystem identities, including aliases and nested roots.
 func renameScope(record storage.Record, _ string, _ []storage.FileItem) storage.RenameScope {
-	root, _ := record.Config["root_path"].(string)
-	path, err := filepath.EvalSymlinks(root)
+	cfg, err := parseConfig(record.Config)
+	if err != nil {
+		return storage.RenameScope{Exclusive: true}
+	}
+	path, err := filepath.EvalSymlinks(cfg.RootPath)
 	if err != nil {
 		return storage.RenameScope{Exclusive: true}
 	}
@@ -61,24 +99,11 @@ func renameScope(record storage.Record, _ string, _ []storage.FileItem) storage.
 }
 
 func validateConfig(config map[string]any) (map[string]any, error) {
-	for k := range config {
-		if k != "root_path" {
-			return nil, fmt.Errorf("unexpected local config field %q", k)
-		}
+	cfg, err := parseConfig(config)
+	if err != nil {
+		return nil, err
 	}
-	raw, ok := config["root_path"]
-	if !ok {
-		return nil, errors.New("missing root_path")
-	}
-	pathStr, ok := raw.(string)
-	if !ok {
-		return nil, errors.New("root_path must be a string")
-	}
-	n := utf8.RuneCountInString(pathStr)
-	if n < 1 || n > maxLocalRootPathRunes {
-		return nil, errors.New("invalid root_path length")
-	}
-	expanded, err := expandHome(pathStr)
+	expanded, err := expandHome(cfg.RootPath)
 	if err != nil {
 		return nil, err
 	}
@@ -94,5 +119,6 @@ func validateConfig(config map[string]any) (map[string]any, error) {
 	if err != nil || !info.IsDir() {
 		return nil, errors.New("local root must be an existing directory")
 	}
-	return map[string]any{"root_path": resolved}, nil
+	cfg.RootPath = resolved
+	return cfg.toMap(), nil
 }

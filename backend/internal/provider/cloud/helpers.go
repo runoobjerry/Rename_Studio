@@ -14,29 +14,51 @@ import (
 // MaxClientIDRunes is the maximum rune length permitted for an OAuth client_id config field.
 const MaxClientIDRunes = 200
 
-// ValidateClientIDConfig validates and normalizes a cloud connection config containing only an optional client_id.
-func ValidateClientIDConfig(config map[string]any, label string) (map[string]any, error) {
+// ClientIDConfig holds validated optional OAuth client_id configuration.
+type ClientIDConfig struct {
+	ClientID *string
+}
+
+// Map converts ClientIDConfig back into the persisted storage.Record.Config shape.
+func (c ClientIDConfig) Map() map[string]any {
+	if c.ClientID == nil {
+		return map[string]any{"client_id": nil}
+	}
+	return map[string]any{"client_id": *c.ClientID}
+}
+
+// ParseClientIDConfig validates and normalizes a cloud connection config containing only an optional client_id.
+func ParseClientIDConfig(config map[string]any, label string) (ClientIDConfig, error) {
 	for k := range config {
 		if k != "client_id" {
-			return nil, fmt.Errorf("unexpected config field %q", k)
+			return ClientIDConfig{}, fmt.Errorf("unexpected config field %q", k)
 		}
 	}
 	raw, exists := config["client_id"]
 	if !exists || raw == nil {
-		return map[string]any{"client_id": nil}, nil
+		return ClientIDConfig{}, nil
 	}
 	clientID, ok := raw.(string)
 	if !ok {
-		return nil, fmt.Errorf("%s must be a string", label)
+		return ClientIDConfig{}, fmt.Errorf("%s must be a string", label)
 	}
 	if utf8.RuneCountInString(clientID) > MaxClientIDRunes {
-		return nil, fmt.Errorf("%s exceeds maximum length", label)
+		return ClientIDConfig{}, fmt.Errorf("%s exceeds maximum length", label)
 	}
 	trimmed := strings.TrimSpace(clientID)
 	if trimmed == "" {
-		return nil, fmt.Errorf("%s cannot be blank", label)
+		return ClientIDConfig{}, fmt.Errorf("%s cannot be blank", label)
 	}
-	return map[string]any{"client_id": trimmed}, nil
+	return ClientIDConfig{ClientID: &trimmed}, nil
+}
+
+// ValidateClientIDConfig validates and normalizes a cloud connection config containing only an optional client_id.
+func ValidateClientIDConfig(config map[string]any, label string) (map[string]any, error) {
+	cfg, err := ParseClientIDConfig(config, label)
+	if err != nil {
+		return nil, err
+	}
+	return cfg.Map(), nil
 }
 
 // DecodeJSONObject strictly decodes a single JSON object into out, rejecting non-objects and trailing tokens.

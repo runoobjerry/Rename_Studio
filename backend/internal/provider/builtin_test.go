@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/statefile"
@@ -92,6 +93,16 @@ func TestBuiltinRegistryCapabilities(t *testing.T) {
 	if err != nil || !googleDef.CacheDirectories || !googleDef.AcceptsClientSecret || !googleDef.Info.BrowserAuth ||
 		googleDef.AuthFactory == nil || googleDef.DriverFactory == nil {
 		t.Fatalf("unexpected google_drive definition: %+v %v", googleDef, err)
+	}
+
+	limits := DefaultWriteLimits()
+	if len(limits) != len(defs) {
+		t.Fatalf("expected %d default write limits, got %d", len(defs), len(limits))
+	}
+	if limits["local"].MaxConcurrency != 10 || limits["local"].MinInterval != 0 ||
+		limits["onedrive"].MaxConcurrency != 2 || limits["onedrive"].MinInterval != 200*time.Millisecond ||
+		limits["google_drive"].MaxConcurrency != 4 || limits["google_drive"].MinInterval != 100*time.Millisecond {
+		t.Fatalf("unexpected DefaultWriteLimits: %+v", limits)
 	}
 }
 

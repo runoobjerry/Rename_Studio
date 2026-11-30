@@ -94,48 +94,26 @@ func isRateReason(reason string) bool {
 	return reason == "rateLimitExceeded" || reason == "userRateLimitExceeded"
 }
 
+var googleStatusSpecs = map[int]cloud.ErrorSpec{
+	http.StatusUnauthorized:    {Code: fault.Authentication, Message: "Google Drive authorization was rejected; reconnect the account"},
+	http.StatusNotFound:        {Code: fault.NotFound, Message: "Google Drive item is missing or inaccessible"},
+	http.StatusTooManyRequests: {Code: fault.RateLimit, Message: "Google Drive rate limit reached"},
+	http.StatusForbidden:       {Code: fault.PermissionDenied, Message: "Google Drive permission denied"},
+	http.StatusBadRequest:      {Code: fault.Validation, Message: "Google Drive rejected the request; refresh before continuing"},
+}
+
 // MapGoogleError maps Google Drive HTTP statuses and error reasons into stable application faults
 // without exposing raw upstream error messages.
 func MapGoogleError(status int, reasons []string) *fault.Error {
-	details := cloud.HTTPErrorDetails(ProviderType, status, reasons)
-	details["google_status"] = status
-
-	switch {
-	case status == http.StatusUnauthorized:
-		return &fault.Error{
-			Code:    fault.Authentication,
-			Message: "Google Drive authorization was rejected; reconnect the account",
-			Details: details,
-		}
-	case status == http.StatusNotFound:
-		return &fault.Error{
-			Code:    fault.NotFound,
-			Message: "Google Drive item is missing or inaccessible",
-			Details: details,
-		}
-	case status == http.StatusTooManyRequests || (status == http.StatusForbidden && slices.ContainsFunc(reasons, isRateReason)):
-		return &fault.Error{
-			Code:    fault.RateLimit,
-			Message: "Google Drive rate limit reached",
-			Details: details,
-		}
-	case status == http.StatusForbidden:
-		return &fault.Error{
-			Code:    fault.PermissionDenied,
-			Message: "Google Drive permission denied",
-			Details: details,
-		}
-	case status == http.StatusBadRequest:
-		return &fault.Error{
-			Code:    fault.Validation,
-			Message: "Google Drive rejected the request; refresh before continuing",
-			Details: details,
-		}
-	default:
-		return &fault.Error{
+	spec, ok := googleStatusSpecs[status]
+	if !ok {
+		spec = cloud.ErrorSpec{
 			Code:    fault.Provider,
 			Message: "Google Drive request failed",
-			Details: details,
 		}
 	}
+	if status == http.StatusForbidden && slices.ContainsFunc(reasons, isRateReason) {
+		spec = googleStatusSpecs[http.StatusTooManyRequests]
+	}
+	return cloud.NewMappedError(ProviderType, "google_status", status, reasons, spec)
 }

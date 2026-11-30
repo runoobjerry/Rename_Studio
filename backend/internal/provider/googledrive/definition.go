@@ -2,14 +2,22 @@ package googledrive
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider/cloud"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
 const ProviderType = "google_drive"
+
+// DefaultWriteLimits defines the default write concurrency and rate limits for Google Drive.
+var DefaultWriteLimits = scheduler.Limits{
+	MaxConcurrency: 4,
+	MinInterval:    100 * time.Millisecond,
+}
 
 // DefinitionOptions configures runtime hooks for the Google Drive ProviderDefinition.
 type DefinitionOptions struct {

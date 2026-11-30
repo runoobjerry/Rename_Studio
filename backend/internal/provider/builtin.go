@@ -9,6 +9,7 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider/googledrive"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider/local"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider/onedrive"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
@@ -44,6 +45,47 @@ func WithLogger(logger *logging.Logger) Option {
 	}
 }
 
+type builtinSpec struct {
+	defaultWriteLimits scheduler.Limits
+	build              func(info storage.ProviderInfo, cfg registryConfig) storage.ProviderDefinition
+}
+
+var builtinSpecs = map[string]builtinSpec{
+	local.ProviderType: {
+		defaultWriteLimits: local.DefaultWriteLimits,
+		build: func(info storage.ProviderInfo, _ registryConfig) storage.ProviderDefinition {
+			return local.Definition(info)
+		},
+	},
+	onedrive.ProviderType: {
+		defaultWriteLimits: onedrive.DefaultWriteLimits,
+		build: func(info storage.ProviderInfo, cfg registryConfig) storage.ProviderDefinition {
+			return onedrive.Definition(info, onedrive.DefinitionOptions{
+				RedirectURI: cfg.redirectURI,
+				Logger:      cfg.logger,
+			})
+		},
+	},
+	googledrive.ProviderType: {
+		defaultWriteLimits: googledrive.DefaultWriteLimits,
+		build: func(info storage.ProviderInfo, cfg registryConfig) storage.ProviderDefinition {
+			return googledrive.Definition(info, googledrive.DefinitionOptions{
+				RedirectURI: cfg.redirectURI,
+				Logger:      cfg.logger,
+			})
+		},
+	},
+}
+
+// DefaultWriteLimits returns each built-in provider's default rename write policy.
+func DefaultWriteLimits() map[string]scheduler.Limits {
+	out := make(map[string]scheduler.Limits, len(builtinSpecs))
+	for providerType, spec := range builtinSpecs {
+		out[providerType] = spec.defaultWriteLimits
+	}
+	return out
+}
+
 func Registry(opts ...Option) (*storage.Registry, error) {
 	cfg := registryConfig{redirectURI: DefaultRedirectURI}
 	for _, opt := range opts {
@@ -58,24 +100,27 @@ func Registry(opts ...Option) (*storage.Registry, error) {
 	}
 	defs := make([]storage.ProviderDefinition, 0, len(infos))
 	for _, info := range infos {
-		var def storage.ProviderDefinition
-		switch info.ProviderType {
-		case local.ProviderType:
-			def = local.Definition(info)
-		case onedrive.ProviderType:
-			def = onedrive.Definition(info, onedrive.DefinitionOptions{
-				RedirectURI: cfg.redirectURI,
-				Logger:      cfg.logger,
-			})
-		case googledrive.ProviderType:
-			def = googledrive.Definition(info, googledrive.DefinitionOptions{
-				RedirectURI: cfg.redirectURI,
-				Logger:      cfg.logger,
-			})
-		default:
+		spec, ok := builtinSpecs[info.ProviderType]
+		if !ok {
 			return nil, fmt.Errorf("unknown builtin provider %q", info.ProviderType)
+		}
+		def := spec.build(info, cfg)
+		if def.DriverFactory == nil {
+			return nil, fmt.Errorf("builtin provider %q missing DriverFactory", info.ProviderType)
+		}
+		if hasClientSecretField(info.ConfigFields) != def.AcceptsClientSecret {
+			return nil, fmt.Errorf("builtin provider %q client_secret metadata mismatch", info.ProviderType)
 		}
 		defs = append(defs, def)
 	}
 	return storage.NewRegistry(defs)
+}
+
+func hasClientSecretField(fields []storage.ConfigField) bool {
+	for _, f := range fields {
+		if f.Target == "client_secret" {
+			return true
+		}
+	}
+	return false
 }
