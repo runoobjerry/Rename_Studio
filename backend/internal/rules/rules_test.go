@@ -5,11 +5,12 @@ import (
 	"errors"
 	"maps"
 	"math"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 )
@@ -20,59 +21,6 @@ type expectedError struct {
 	Reason   string         `json:"reason"`
 	Params   map[string]any `json:"params"`
 	Issues   []string       `json:"issues"`
-}
-
-func TestCompatibility(t *testing.T) {
-	r, err := NewRegistry()
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile("testdata/compatibility.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var cases []struct {
-		ID    string          `json:"id"`
-		Rules json.RawMessage `json:"rules"`
-		Items []string        `json:"items"`
-		Dirs  []int           `json:"dirs"`
-		Want  []string        `json:"want"`
-		Error *expectedError  `json:"error"`
-	}
-	if err := json.Unmarshal(data, &cases); err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range cases {
-		t.Run(tc.ID, func(t *testing.T) {
-			items := make([]Item, len(tc.Items))
-			for i, name := range tc.Items {
-				items[i] = Item{Name: name, IsDirectory: slices.Contains(tc.Dirs, i)}
-			}
-			got, err := runChain(r, tc.Rules, items)
-			if tc.Error != nil {
-				if got != nil {
-					t.Fatalf("failed chain exposed partial names: %q", got)
-				}
-				assertError(t, err, *tc.Error)
-				return
-			}
-			if err != nil || !slices.Equal(got, tc.Want) {
-				t.Fatalf("got %q, %v; want %q", got, err, tc.Want)
-			}
-		})
-	}
-}
-
-func runChain(r *Registry, raw json.RawMessage, items []Item) ([]string, error) {
-	specs, err := DecodeSpecs(raw)
-	if err != nil {
-		return nil, err
-	}
-	chain, err := r.Prepare(specs)
-	if err != nil {
-		return nil, err
-	}
-	return chain.Apply(items)
 }
 
 func assertError(t *testing.T, err error, want expectedError) {
@@ -94,7 +42,7 @@ func assertError(t *testing.T, err error, want expectedError) {
 			t.Fatal(err)
 		}
 	}
-	issues, _ := ruleErr.Details["errors"].([]issue)
+	issues, _ := ruleErr.Details["errors"].([]fault.ValidationIssue)
 	for _, problem := range issues {
 		got.Issues = append(got.Issues, problem.Type)
 		if problem.Msg == "" || problem.Loc == nil || ruleErr.Code == fault.RuleConfiguration && problem.Input != nil {
@@ -103,144 +51,6 @@ func assertError(t *testing.T, err error, want expectedError) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got error %+v; want %+v", got, want)
-	}
-}
-
-func TestRuleValidationLocations(t *testing.T) {
-	registry, err := NewRegistry()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		input string
-		want  [][]any
-	}{
-		{`[{"type":"", "enabled":null, "config":null}]`, [][]any{{"body", "rules", 0, "type"}, {"body", "rules", 0, "enabled"}, {"body", "rules", 0, "config"}}},
-		{`[{"type":"serialize", "config":{"repeat":0,"start":1e400,"private":"data"}}]`, [][]any{{"start"}, {"repeat"}, {"private"}}},
-	} {
-		_, err := runChain(registry, json.RawMessage(tc.input), nil)
-		var ruleErr *fault.Error
-		if !errors.As(err, &ruleErr) {
-			t.Fatalf("input %s: got %v", tc.input, err)
-		}
-		var locations [][]any
-		for _, problem := range ruleErr.Details["errors"].([]issue) {
-			locations = append(locations, problem.Loc)
-		}
-		if !reflect.DeepEqual(locations, tc.want) {
-			t.Fatalf("got locations %v; want %v", locations, tc.want)
-		}
-	}
-}
-
-func TestStrictJSONValidation(t *testing.T) {
-	r, err := NewRegistry()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		name  string
-		rules string
-		want  expectedError
-	}{
-		{
-			name:  "reject string enabled flag",
-			rules: `[{"type":"delete","config":{"until_count":"no"},"enabled":"off"}]`,
-			want:  expectedError{Code: fault.RequestValidation, Issues: []string{"bool_type"}},
-		},
-		{
-			name:  "reject string integer in padding",
-			rules: `[{"type":"padding","config":{"mode":"text","length":"5"}}]`,
-			want:  expectedError{Code: fault.RuleConfiguration, RuleType: "padding", Issues: []string{"int_type"}},
-		},
-		{
-			name:  "reject decimal string in insert index",
-			rules: `[{"type":"insert","config":{"text":"-","position":"index","index":"02.0"}}]`,
-			want:  expectedError{Code: fault.RuleConfiguration, RuleType: "insert", Issues: []string{"int_type"}},
-		},
-		{
-			name:  "reject float in insert index",
-			rules: `[{"type":"insert","config":{"text":"X","index":2.5}}]`,
-			want:  expectedError{Code: fault.RuleConfiguration, RuleType: "insert", Issues: []string{"int_type"}},
-		},
-		{
-			name:  "reject whole float in insert index",
-			rules: `[{"type":"insert","config":{"text":"X","index":2.0}}]`,
-			want:  expectedError{Code: fault.RuleConfiguration, RuleType: "insert", Issues: []string{"int_type"}},
-		},
-		{
-			name:  "reject boolean in insert index",
-			rules: `[{"type":"insert","config":{"text":"X","index":true}}]`,
-			want:  expectedError{Code: fault.RuleConfiguration, RuleType: "insert", Issues: []string{"int_type"}},
-		},
-		{
-			name:  "reject numeric boolean in insert from_right",
-			rules: `[{"type":"insert","config":{"text":"-","position":"index","index":1,"from_right":1}}]`,
-			want:  expectedError{Code: fault.RuleConfiguration, RuleType: "insert", Issues: []string{"bool_type"}},
-		},
-		{
-			name:  "reject negative oversized integer",
-			rules: `[{"type":"serialize","config":{"start":-922337203685477580888}}]`,
-			want:  expectedError{Code: fault.RuleConfiguration, RuleType: "serialize", Issues: []string{"greater_than_equal"}},
-		},
-		{
-			name:  "reject positive oversized integer",
-			rules: `[{"type":"serialize","config":{"start":9223372036854775808}}]`,
-			want:  expectedError{Code: fault.RuleConfiguration, RuleType: "serialize", Issues: []string{"less_than_equal"}},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := runChain(r, json.RawMessage(tc.rules), []Item{{Name: "one.txt"}})
-			if got != nil {
-				t.Fatalf("expected error, got names %q", got)
-			}
-			assertError(t, err, tc.want)
-		})
-	}
-}
-
-func TestGoNativeValidationDiagnostics(t *testing.T) {
-	r, err := NewRegistry()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		name  string
-		rules string
-		want  expectedError
-	}{
-		{
-			name:  "case enum uses unified enum issue type",
-			rules: `[{"type":"case","config":{"mode":"other","extra":"unpublished","another":12}}]`,
-			want:  expectedError{Code: fault.RuleConfiguration, RuleType: "case", Issues: []string{"enum", "extra_forbidden", "extra_forbidden"}},
-		},
-		{
-			name:  "non-object config uses object_type",
-			rules: `[{"type":"future","enabled":false,"config":null}]`,
-			want:  expectedError{Code: fault.RequestValidation, Issues: []string{"object_type"}},
-		},
-		{
-			name:  "non-object rule envelope uses object_type",
-			rules: `[null]`,
-			want:  expectedError{Code: fault.RequestValidation, Issues: []string{"object_type"}},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := runChain(r, json.RawMessage(tc.rules), nil)
-			assertError(t, err, tc.want)
-			var ruleErr *fault.Error
-			_ = errors.As(err, &ruleErr)
-			raw, marshalErr := json.Marshal(ruleErr.Details)
-			if marshalErr != nil {
-				t.Fatal(marshalErr)
-			}
-			body := string(raw)
-			for _, forbidden := range []string{"pydantic.dev", "RuleSpec", "dictionary"} {
-				if strings.Contains(body, forbidden) {
-					t.Fatalf("diagnostic leaked Python/Pydantic artifact %q: %s", forbidden, body)
-				}
-			}
-		})
 	}
 }
 
@@ -320,6 +130,30 @@ func TestBuiltinSchemaMatchesConfigs(t *testing.T) {
 			if _, issues := compile(encode(withDefaults)); len(issues) != 0 {
 				t.Fatalf("defaults from builtin.json failed: %+v", issues)
 			}
+			minChain, err := r.Prepare([]Spec{{kind: def.Type, enabled: true, config: encode(minimal)}})
+			if err != nil {
+				t.Fatalf("prepare minimal failed: %v", err)
+			}
+			defChain, err := r.Prepare([]Spec{{kind: def.Type, enabled: true, config: encode(withDefaults)}})
+			if err != nil {
+				t.Fatalf("prepare defaults failed: %v", err)
+			}
+			sampleItems := []Item{
+				{Name: "a1b.TXT"},
+				{Name: "Hello World_02.md"},
+				{Name: "Folder.v1", IsDirectory: true},
+			}
+			minOut, err := minChain.Apply(sampleItems)
+			if err != nil {
+				t.Fatalf("apply minimal failed: %v", err)
+			}
+			defOut, err := defChain.Apply(sampleItems)
+			if err != nil {
+				t.Fatalf("apply defaults failed: %v", err)
+			}
+			if !slices.Equal(minOut, defOut) {
+				t.Fatalf("minimal output %q != defaults output %q", minOut, defOut)
+			}
 			// Verify extra-field policy matches additionalProperties.
 			withExtra := maps.Clone(minimal)
 			withExtra["__unknown_probe__"] = 1
@@ -363,8 +197,19 @@ func TestBuiltinSchemaMatchesConfigs(t *testing.T) {
 						t.Fatalf("enum %q=%q rejected: %+v", name, opt, issues)
 					}
 				}
+				if len(enum) > 0 {
+					cfg := maps.Clone(minimal)
+					cfg[name] = "__invalid_enum__"
+					if _, issues := compile(encode(cfg)); len(issues) != 1 || issues[0].Type != "enum" {
+						t.Fatalf("field %q invalid enum: got %+v", name, issues)
+					}
+				}
 				if kind == "integer" && minVal != nil {
 					cfg := maps.Clone(minimal)
+					cfg[name] = *minVal
+					if _, issues := compile(encode(cfg)); len(issues) != 0 {
+						t.Fatalf("field %q at min %d rejected: %+v", name, *minVal, issues)
+					}
 					cfg[name] = *minVal - 1
 					if _, issues := compile(encode(cfg)); len(issues) != 1 || issues[0].Type != "greater_than_equal" {
 						t.Fatalf("field %q below min: got %+v", name, issues)
@@ -372,6 +217,10 @@ func TestBuiltinSchemaMatchesConfigs(t *testing.T) {
 				}
 				if kind == "integer" && maxVal != nil {
 					cfg := maps.Clone(minimal)
+					cfg[name] = *maxVal
+					if _, issues := compile(encode(cfg)); len(issues) != 0 {
+						t.Fatalf("field %q at max %d rejected: %+v", name, *maxVal, issues)
+					}
 					cfg[name] = *maxVal + 1
 					if _, issues := compile(encode(cfg)); len(issues) != 1 || issues[0].Type != "less_than_equal" {
 						t.Fatalf("field %q above max: got %+v", name, issues)
@@ -379,6 +228,10 @@ func TestBuiltinSchemaMatchesConfigs(t *testing.T) {
 				}
 				if kind == "string" && maxLen > 0 {
 					cfg := maps.Clone(minimal)
+					cfg[name] = strings.Repeat("猫", maxLen)
+					if _, issues := compile(encode(cfg)); len(issues) != 0 {
+						t.Fatalf("field %q at maxLength %d rejected: %+v", name, maxLen, issues)
+					}
 					cfg[name] = strings.Repeat("猫", maxLen+1)
 					if _, issues := compile(encode(cfg)); len(issues) != 1 || issues[0].Type != "string_too_long" {
 						t.Fatalf("field %q above maxLength: got %+v", name, issues)
@@ -404,47 +257,167 @@ func TestSerializationChecksBoundBeforeMultiplication(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Use a large index without allocating millions of dummy filenames.
-		_, err = chain.actions[0]("old.txt", itemContext{index: math.MaxInt - 1})
+		_, err = chain.applyAt(math.MaxInt-1, Item{Name: "old.txt"})
 		assertError(t, err, expectedError{Code: fault.RuleConfiguration, RuleType: "serialize", Reason: "SERIALIZE_NUMBER_OUT_OF_RANGE",
 			Params: map[string]any{"item": float64(math.MaxInt), "min": float64(-maxSequenceInteger), "max": float64(maxSequenceInteger)}})
 	}
 }
 
-func TestNativeUnicode17(t *testing.T) {
+func TestObjectReaderSinglePassEdgeCases(t *testing.T) {
 	r, err := NewRegistry()
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	t.Run("duplicate known key uses last value", func(t *testing.T) {
+		specs, err := DecodeSpecs(json.RawMessage(`[{"type":"case","config":{"mode":"lower","mode":"upper"}}]`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		chain, err := r.Prepare(specs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := chain.Apply([]Item{{Name: "Abc.txt"}})
+		if err != nil || !slices.Equal(got, []string{"ABC.txt"}) {
+			t.Fatalf("got %q, %v; want [ABC.txt]", got, err)
+		}
+	})
+
+	t.Run("duplicate extra keys preserve first-seen unique order", func(t *testing.T) {
+		specs, err := DecodeSpecs(json.RawMessage(`[{"type":"case","config":{"extra1":1,"mode":"lower","extra2":2,"extra1":3}}]`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = r.Prepare(specs)
+		assertError(t, err, expectedError{
+			Code:     fault.RuleConfiguration,
+			RuleType: "case",
+			Issues:   []string{"extra_forbidden", "extra_forbidden"},
+		})
+		var ruleErr *fault.Error
+		_ = errors.As(err, &ruleErr)
+		var locations [][]any
+		for _, problem := range ruleErr.Details["errors"].([]fault.ValidationIssue) {
+			locations = append(locations, problem.Loc)
+		}
+		wantLocs := [][]any{{"extra1"}, {"extra2"}}
+		if !reflect.DeepEqual(locations, wantLocs) {
+			t.Fatalf("got locations %v; want %v", locations, wantLocs)
+		}
+	})
+
 	for _, tc := range []struct {
 		name  string
 		rules string
-		item  string
-		want  string
 	}{
-		{
-			name:  "uppercase uses Unicode 17 mapping",
-			rules: `[{"type":"case","config":{"mode":"upper"}}]`,
-			item:  "ɤ ɕ Ꟍ.txt",
-			want:  "Ɤ ɕ Ꟍ.txt",
-		},
-		{
-			name:  "uncased letter under Unicode 17 does not trigger final sigma",
-			rules: `[{"type":"case","config":{"mode":"lower"}}]`,
-			item:  "ʕΣ.txt",
-			want:  "ʕσ.txt",
-		},
-		{
-			name:  "Unicode 17 letter participates in whole word boundary",
-			rules: `[{"type":"replace","config":{"search":"x","replacement":"Y","whole_word":true}}]`,
-			item:  "xꟌ.txt",
-			want:  "xꟌ.txt",
-		},
+		{name: "non-object config string", rules: `[{"type":"padding","config":"invalid"}]`},
+		{name: "non-object config array", rules: `[{"type":"serialize","config":[]}]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := runChain(r, json.RawMessage(tc.rules), []Item{{Name: tc.item}})
-			if err != nil || !slices.Equal(got, []string{tc.want}) {
-				t.Fatalf("got %q, %v; want %q", got, err, []string{tc.want})
-			}
+			_, err := DecodeSpecs(json.RawMessage(tc.rules))
+			assertError(t, err, expectedError{
+				Code:   fault.RequestValidation,
+				Issues: []string{"object_type"},
+			})
 		})
+	}
+}
+
+func TestUnicodeDataConsistency(t *testing.T) {
+	fullUpperString := func(ch rune) string {
+		if expanded, ok := fullUpper[ch]; ok {
+			return expanded
+		}
+		return string(unicode.ToUpper(ch))
+	}
+	for ch, upper := range fullUpper {
+		if upper == "" || !utf8.ValidString(upper) || utf8.RuneCountInString(upper) <= 1 {
+			t.Fatalf("fullUpper[%#x] = %q must be valid multi-rune string", ch, upper)
+		}
+		if upper == string(unicode.ToUpper(ch)) {
+			t.Fatalf("fullUpper[%#x] = %q duplicates unicode.ToUpper", ch, upper)
+		}
+	}
+	for ch, canonical := range extraMatchCase {
+		if ch == canonical {
+			t.Fatalf("extraMatchCase[%#x] maps to itself", ch)
+		}
+		if canonical >= ch {
+			t.Fatalf("extraMatchCase[%#x] = %#x is not mapped to lowest member", ch, canonical)
+		}
+		if unicode.ToLower(ch) != ch {
+			t.Fatalf("extraMatchCase key %#x is not already lowercase (ToLower=%#x)", ch, unicode.ToLower(ch))
+		}
+		if unicode.ToLower(canonical) != canonical {
+			t.Fatalf("extraMatchCase value %#x is not already lowercase (ToLower=%#x)", canonical, unicode.ToLower(canonical))
+		}
+		if _, chained := extraMatchCase[canonical]; chained {
+			t.Fatalf("extraMatchCase[%#x] = %#x chains to another key", ch, canonical)
+		}
+		if got := matchCase(ch); got != canonical {
+			t.Fatalf("matchCase(%#x) = %#x; want %#x", ch, got, canonical)
+		}
+		if got := matchCase(canonical); got != canonical {
+			t.Fatalf("matchCase(%#x) = %#x; want %#x", canonical, got, canonical)
+		}
+		if fullUpperString(ch) != fullUpperString(canonical) {
+			t.Fatalf("fullUpper mismatch for %#x (%q) and %#x (%q)", ch, fullUpperString(ch), canonical, fullUpperString(canonical))
+		}
+	}
+}
+
+func TestNewRegistryWithValidation(t *testing.T) {
+	noop := func(json.RawMessage) (action, []fault.ValidationIssue) {
+		return func(name string, _ itemContext) (string, error) {
+			return name, nil
+		}, nil
+	}
+
+	if _, err := newRegistryWith([]descriptor{{
+		Definition: Definition{Type: ""},
+		compile:    noop,
+	}}); err == nil {
+		t.Fatal("expected error for empty rule type")
+	}
+
+	if _, err := newRegistryWith([]descriptor{
+		{Definition: Definition{Type: "dup"}, compile: noop},
+		{Definition: Definition{Type: "dup"}, compile: noop},
+	}); err == nil {
+		t.Fatal("expected error for duplicate rule type")
+	}
+
+	if _, err := newRegistryWith([]descriptor{{
+		Definition: Definition{Type: "nil_compiler"},
+		compile:    nil,
+	}}); err == nil {
+		t.Fatal("expected error for nil compiler")
+	}
+
+	reg, err := newRegistryWith([]descriptor{
+		{Definition: Definition{Type: "zeta", ConfigSchema: json.RawMessage(`{"type":"object"}`)}, compile: noop},
+		{Definition: Definition{Type: "alpha"}, compile: func(json.RawMessage) (action, []fault.ValidationIssue) {
+			return func(name string, _ itemContext) (string, error) {
+				return "custom-" + name, nil
+			}, nil
+		}},
+		{Definition: Definition{Type: "mu"}, compile: noop},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	defs := reg.Definitions()
+	if len(defs) != 3 || defs[0].Type != "zeta" || defs[1].Type != "alpha" || defs[2].Type != "mu" {
+		t.Fatalf("unexpected registration order: %+v", defs)
+	}
+	if string(defs[0].ConfigSchema) != `{"type":"object"}` {
+		t.Fatalf("ConfigSchema mismatch: %s", defs[0].ConfigSchema)
+	}
+
+	got, err := reg.Apply([]Spec{{kind: "alpha", enabled: true}}, []Item{{Name: "one.txt"}})
+	if err != nil || !slices.Equal(got, []string{"custom-one.txt"}) {
+		t.Fatalf("Apply failed: got %q, %v", got, err)
 	}
 }

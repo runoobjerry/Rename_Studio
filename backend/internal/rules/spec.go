@@ -18,6 +18,21 @@ type Spec struct {
 	config  json.RawMessage
 }
 
+// Type returns the rule type identifier.
+func (s Spec) Type() string {
+	return s.kind
+}
+
+// Enabled reports whether the rule is active in the chain.
+func (s Spec) Enabled() bool {
+	return s.enabled
+}
+
+// Config returns a copy of the raw rule configuration JSON.
+func (s Spec) Config() json.RawMessage {
+	return bytes.Clone(s.config)
+}
+
 // DecodeSpecs validates a preview request's rules field, including disabled
 // envelopes. A nil RawMessage means the field was omitted.
 func DecodeSpecs(raw json.RawMessage) ([]Spec, error) {
@@ -27,23 +42,23 @@ func DecodeSpecs(raw json.RawMessage) ([]Spec, error) {
 	base := []any{"body", "rules"}
 	var entries []json.RawMessage
 	if err := json.Unmarshal(raw, &entries); err != nil || entries == nil {
-		problem := issue{Type: "list_type", Msg: "Input should be a valid list", Loc: base}
+		problem := fault.ValidationIssue{Type: "list_type", Msg: "Input should be a valid list", Loc: base}
 		if json.Valid(raw) {
 			problem.Input = raw
 		}
-		return nil, specError([]issue{problem})
+		return nil, fault.NewValidationError([]fault.ValidationIssue{problem})
 	}
 	if len(entries) > maxRules {
-		return nil, specError([]issue{{Type: "too_long", Loc: base, Input: raw,
+		return nil, fault.NewValidationError([]fault.ValidationIssue{{Type: "too_long", Loc: base, Input: raw,
 			Msg: "List should have at most 20 items after validation, not " + strconv.Itoa(len(entries)),
 			Ctx: map[string]any{"field_type": "List", "max_length": maxRules, "actual_length": len(entries)}}})
 	}
-	var issues []issue
+	var issues []fault.ValidationIssue
 	specs := make([]Spec, len(entries))
 	for i, entry := range entries {
-		trimmed := bytes.TrimSpace(entry)
-		if len(trimmed) == 0 || trimmed[0] != '{' {
-			issues = append(issues, issue{
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(entry, &fields); err != nil || fields == nil {
+			issues = append(issues, fault.ValidationIssue{
 				Type:  "object_type",
 				Loc:   []any{"body", "rules", i},
 				Input: entry,
@@ -51,16 +66,14 @@ func DecodeSpecs(raw json.RawMessage) ([]Spec, error) {
 			})
 			continue
 		}
-		var fields map[string]json.RawMessage
-		_ = json.Unmarshal(trimmed, &fields)
 		kind, ok := jsonvalue.String(fields["type"])
 		switch {
 		case fields["type"] == nil:
-			issues = append(issues, issue{Type: "missing", Loc: fieldLoc(i, "type"), Msg: "Field required", Input: entry})
+			issues = append(issues, fault.ValidationIssue{Type: "missing", Loc: fieldLoc(i, "type"), Msg: "Field required", Input: entry})
 		case !ok:
-			issues = append(issues, issue{Type: "string_type", Loc: fieldLoc(i, "type"), Msg: "Input should be a valid string", Input: fields["type"]})
+			issues = append(issues, fault.ValidationIssue{Type: "string_type", Loc: fieldLoc(i, "type"), Msg: "Input should be a valid string", Input: fields["type"]})
 		case kind == "":
-			issues = append(issues, issue{Type: "string_too_short", Loc: fieldLoc(i, "type"), Msg: "String should have at least 1 character",
+			issues = append(issues, fault.ValidationIssue{Type: "string_too_short", Loc: fieldLoc(i, "type"), Msg: "String should have at least 1 character",
 				Input: fields["type"], Ctx: map[string]any{"min_length": 1}})
 		}
 		enabled := true
@@ -77,7 +90,7 @@ func DecodeSpecs(raw json.RawMessage) ([]Spec, error) {
 		if config != nil {
 			cfgTrimmed := bytes.TrimSpace(config)
 			if len(cfgTrimmed) == 0 || cfgTrimmed[0] != '{' {
-				issues = append(issues, issue{Type: "object_type", Loc: fieldLoc(i, "config"), Msg: "Input should be a valid object", Input: config})
+				issues = append(issues, fault.ValidationIssue{Type: "object_type", Loc: fieldLoc(i, "config"), Msg: "Input should be a valid object", Input: config})
 			} else {
 				config = cfgTrimmed
 			}
@@ -85,15 +98,11 @@ func DecodeSpecs(raw json.RawMessage) ([]Spec, error) {
 		specs[i] = Spec{kind, enabled, config}
 	}
 	if len(issues) != 0 {
-		return nil, specError(issues)
+		return nil, fault.NewValidationError(issues)
 	}
 	return specs, nil
 }
 
 func fieldLoc(index int, name string) []any {
 	return []any{"body", "rules", index, name}
-}
-
-func specError(issues []issue) error {
-	return &fault.Error{Code: fault.RequestValidation, Message: "Request validation failed", Details: map[string]any{"errors": issues}}
 }

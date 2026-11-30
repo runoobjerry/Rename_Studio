@@ -72,7 +72,7 @@ func Run(ctx context.Context, backendDir, logLevel string) (err error) {
 	directories := directory.NewService(storages, dirCache, directory.ServiceOptions{
 		Logger: session.Logger,
 	})
-	previewSvc := rename.NewPreviewService(storages, directories, rename.RegistryEngine{Registry: ruleRegistry}, previews, rename.ServiceOptions{
+	previewSvc := rename.NewPreviewService(storages, directories, ruleRegistry, previews, rename.ServiceOptions{
 		Logger: session.Logger,
 	})
 	writes := scheduler.New(settings.RenameWrites)

@@ -60,7 +60,7 @@ func newTestServerWithPicker(t *testing.T, log io.Writer, debug bool, choose fol
 		}
 	}
 	directories := directory.NewService(mgr, dirCache, directory.ServiceOptions{Logger: logger})
-	previewSvc := rename.NewPreviewService(mgr, directories, rename.RegistryEngine{Registry: ruleRegistry}, previews, rename.ServiceOptions{Logger: logger})
+	previewSvc := rename.NewPreviewService(mgr, directories, ruleRegistry, previews, rename.ServiceOptions{Logger: logger})
 	writes := scheduler.New(nil)
 	executeSvc := rename.NewExecuteService(mgr, directories, previews, previewSvc, writes, rename.ExecuteOptions{Logger: logger})
 	singleSvc := rename.NewSingleRenameService(mgr, directories, writes, rename.SingleOptions{Logger: logger})
@@ -203,7 +203,7 @@ func TestRequestValidation(t *testing.T) {
 		var envelope struct {
 			Error struct {
 				Code    fault.Code
-				Details struct{ Errors []validationIssue }
+				Details struct{ Errors []fault.ValidationIssue }
 			}
 		}
 		if res.Code != 422 || json.Unmarshal(res.Body.Bytes(), &envelope) != nil ||
@@ -228,25 +228,25 @@ func TestJSONTypeValidationDiagnostics(t *testing.T) {
 	for _, tc := range []struct {
 		path string
 		body string
-		want validationIssue
+		want fault.ValidationIssue
 	}{
-		{listPath, `[]`, validationIssue{"model_attributes_type", []any{"body"}, "Input should be a valid JSON object"}},
-		{listPath, `{"location":[]}`, validationIssue{"model_attributes_type", []any{"body", "location"}, "Input should be a valid JSON object"}},
-		{listPath, `{"location":{"kind":"unknown"}}`, validationIssue{"union_tag_invalid", []any{"body", "location", "kind"}, "kind must be one of 'root', 'id', or 'path'"}},
+		{listPath, `[]`, fault.ValidationIssue{Type: "model_attributes_type", Loc: []any{"body"}, Msg: "Input should be a valid JSON object"}},
+		{listPath, `{"location":[]}`, fault.ValidationIssue{Type: "model_attributes_type", Loc: []any{"body", "location"}, Msg: "Input should be a valid JSON object"}},
+		{listPath, `{"location":{"kind":"unknown"}}`, fault.ValidationIssue{Type: "union_tag_invalid", Loc: []any{"body", "location", "kind"}, Msg: "kind must be one of 'root', 'id', or 'path'"}},
 		{"/api/storages", `{"provider_type":"local","name":"Local","config":[]}`,
-			validationIssue{"dict_type", []any{"body", "config"}, "Input should be a valid JSON object"}},
+			fault.ValidationIssue{Type: "dict_type", Loc: []any{"body", "config"}, Msg: "Input should be a valid JSON object"}},
 		{"/api/storages/default-local/rename/single/execute", `{"operation_id":42,"revision":1,"file_id":"demo.txt","original_name":"demo.txt","target_name":"new.txt"}`,
-			validationIssue{"uuid_type", []any{"body", "operation_id"}, "UUID input must be a string"}},
+			fault.ValidationIssue{Type: "uuid_type", Loc: []any{"body", "operation_id"}, Msg: "UUID input must be a string"}},
 	} {
 		res := send(s, "POST", tc.path, tc.body, nil)
 		var envelope struct {
 			Error struct {
 				Code    fault.Code
-				Details struct{ Errors []validationIssue }
+				Details struct{ Errors []fault.ValidationIssue }
 			}
 		}
 		if res.Code != 422 || json.Unmarshal(res.Body.Bytes(), &envelope) != nil ||
-			envelope.Error.Code != fault.RequestValidation || !reflect.DeepEqual(envelope.Error.Details.Errors, []validationIssue{tc.want}) {
+			envelope.Error.Code != fault.RequestValidation || !reflect.DeepEqual(envelope.Error.Details.Errors, []fault.ValidationIssue{tc.want}) {
 			t.Fatalf("%s %s: expected issue %+v, got %d %s", tc.path, tc.body, tc.want, res.Code, res.Body)
 		}
 	}

@@ -5,6 +5,15 @@ import (
 	"unicode/utf8"
 )
 
+type placementPosition string
+
+const (
+	placePrefix  placementPosition = "prefix"
+	placeSuffix  placementPosition = "suffix"
+	placeIndex   placementPosition = "index"
+	placeReplace placementPosition = "replace"
+)
+
 func splitName(name string, ignoreExtension, directory bool) (stem, extension string) {
 	if ignoreExtension && !directory {
 		if dot := strings.LastIndexByte(name, '.'); dot > 0 {
@@ -29,20 +38,21 @@ func gap(name string, index int, fromRight bool) int {
 }
 
 type placement struct {
-	position  string
+	position  placementPosition
 	index     int
 	fromRight bool
 }
 
 func (p placement) apply(stem, text string) string {
 	switch p.position {
-	case "replace":
+	case placeReplace:
 		return text
-	case "prefix":
+	case placePrefix:
 		return text + stem
-	case "suffix":
+	case placeSuffix:
 		return stem + text
+	default: // placeIndex
+		at := gap(stem, p.index, p.fromRight)
+		return stem[:at] + text + stem[at:]
 	}
-	at := gap(stem, p.index, p.fromRight)
-	return stem[:at] + text + stem[at:]
 }

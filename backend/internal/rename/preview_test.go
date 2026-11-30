@@ -198,7 +198,7 @@ func newTestEnv(t *testing.T, driver storage.Driver, opts testEnvOptions) *testE
 		if regErr != nil {
 			t.Fatal(regErr)
 		}
-		engine = RegistryEngine{Registry: ruleReg}
+		engine = ruleReg
 	}
 
 	previewSvc := NewPreviewService(mgr, dirs, engine, store, ServiceOptions{})

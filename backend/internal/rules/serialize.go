@@ -14,72 +14,79 @@ const (
 	maxSequenceInteger = 1<<53 - 1
 )
 
+type numberingSystem string
+
+const (
+	systemDecimal    numberingSystem = "decimal"
+	systemAlphabetic numberingSystem = "alphabetic"
+	systemRoman      numberingSystem = "roman"
+	systemMusic      numberingSystem = "music"
+	systemChinese    numberingSystem = "chinese"
+)
+
 var (
-	numberingSystems   = []string{"decimal", "alphabetic", "roman", "music", "chinese"}
-	serializePositions = []string{"prefix", "suffix", "index", "replace"}
+	numberingSystems   = []numberingSystem{systemDecimal, systemAlphabetic, systemRoman, systemMusic, systemChinese}
+	serializePositions = []placementPosition{placePrefix, placeSuffix, placeIndex, placeReplace}
 )
 
 type bounds struct{ min, max int64 }
 
-var sequenceBounds = map[string]bounds{
-	"decimal":    {-maxSequenceInteger, maxSequenceInteger},
-	"alphabetic": {1, maxSequenceInteger},
-	"roman":      {1, 3999},
-	"music":      {1, 120},
-	"chinese":    {1, 9999},
+var sequenceBounds = map[numberingSystem]bounds{
+	systemDecimal:    {-maxSequenceInteger, maxSequenceInteger},
+	systemAlphabetic: {1, maxSequenceInteger},
+	systemRoman:      {1, 3999},
+	systemMusic:      {1, 120},
+	systemChinese:    {1, 9999},
 }
 
 type serializeConfig struct {
-	numberingSystem string
+	numberingSystem numberingSystem
 	start           int
 	repeat          int
 	step            int
 	resetEvery      *int
 	padLength       *int
-	position        string
+	position        placementPosition
 	index           int
 	fromRight       bool
 	ignoreExtension bool
 }
 
-func compileSerialize(raw json.RawMessage) (action, []issue) {
-	r := newObjectReader(raw)
+func compileSerialize(raw json.RawMessage) (action, []fault.ValidationIssue) {
+	r := newObjectReader(raw, forbidExtra)
 	cfg := serializeConfig{
-		numberingSystem: r.enum("numbering_system", "decimal", numberingSystems),
+		numberingSystem: readEnum(r, "numbering_system", systemDecimal, numberingSystems),
 		start:           r.integer("start", 1, -maxConfigInteger, maxConfigInteger),
 		repeat:          r.integer("repeat", 1, 1, maxConfigInteger),
 		step:            r.integer("step", 1, -maxConfigInteger, maxConfigInteger),
 		resetEvery:      r.nullableInt("reset_every", 1, maxConfigInteger),
 		padLength:       r.nullableInt("pad_length", 1, 255),
-		position:        r.enum("position", "prefix", serializePositions),
+		position:        readEnum(r, "position", placePrefix, serializePositions),
 		index:           r.integer("index", 1, 1, 255),
 		fromRight:       r.flag("from_right", false),
 		ignoreExtension: r.flag("ignore_extension", true),
 	}
-	r.forbidExtra()
-	if len(r.issues) == 0 {
-		if problem := validateSerialize(cfg); problem != nil {
-			r.issues = append(r.issues, *problem)
-		}
+	if issues := r.finish(); len(issues) != 0 {
+		return nil, issues
 	}
-	if len(r.issues) != 0 {
-		return nil, r.issues
+	if problem := validateSerialize(cfg); problem != nil {
+		return nil, []fault.ValidationIssue{*problem}
 	}
 	return serializeRule(cfg), nil
 }
 
-func validateSerialize(cfg serializeConfig) *issue {
+func validateSerialize(cfg serializeConfig) *fault.ValidationIssue {
 	limits := sequenceBounds[cfg.numberingSystem]
 	start := int64(cfg.start)
 	if start < limits.min || start > limits.max {
-		return &issue{
+		return &fault.ValidationIssue{
 			Type: "serialize_start_out_of_range", Loc: []any{},
 			Msg: fmt.Sprintf("Start must be between %d and %d", limits.min, limits.max),
 			Ctx: map[string]any{"min": limits.min, "max": limits.max},
 		}
 	}
-	if cfg.padLength != nil && cfg.numberingSystem != "decimal" {
-		return &issue{Type: "serialize_padding_unsupported", Loc: []any{}, Msg: "Padding requires decimal digits"}
+	if cfg.padLength != nil && cfg.numberingSystem != systemDecimal {
+		return &fault.ValidationIssue{Type: "serialize_padding_unsupported", Loc: []any{}, Msg: "Padding requires decimal digits"}
 	}
 	return nil
 }
@@ -112,16 +119,16 @@ func serializeRule(cfg serializeConfig) action {
 	}
 }
 
-func formatSequence(system string, n int64, pad int) string {
+func formatSequence(system numberingSystem, n int64, pad int) string {
 	switch system {
-	case "decimal":
+	case systemDecimal:
 		text := strconv.FormatInt(n, 10)
 		zeros := strings.Repeat("0", max(0, pad-len(text)))
 		if n < 0 {
 			return "-" + zeros + text[1:]
 		}
 		return zeros + text
-	case "alphabetic":
+	case systemAlphabetic:
 		// a is the zero digit. Subtract one only once to map 1 to a.
 		v := n - 1
 		var buf [12]byte // 12 base-26 digits cover the largest supported value.
@@ -134,12 +141,12 @@ func formatSequence(system string, n int64, pad int) string {
 				return string(buf[i:])
 			}
 		}
-	case "roman":
+	case systemRoman:
 		return roman(n)
-	case "music":
+	case systemMusic:
 		notes := [...]string{"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"}
 		return notes[(n-1)%12] + strconv.FormatInt((n-1)/12, 10)
-	default: // chinese
+	default: // systemChinese
 		return chinese(n)
 	}
 }

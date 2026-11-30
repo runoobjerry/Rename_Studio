@@ -36,20 +36,6 @@ type RuleEngine interface {
 	Apply(specs []rules.Spec, items []rules.Item) ([]string, error)
 }
 
-// RegistryEngine adapts *rules.Registry to RuleEngine.
-type RegistryEngine struct {
-	Registry *rules.Registry
-}
-
-// Apply compiles enabled rules once and applies them to items in order.
-func (e RegistryEngine) Apply(specs []rules.Spec, items []rules.Item) ([]string, error) {
-	chain, err := e.Registry.Prepare(specs)
-	if err != nil {
-		return nil, err
-	}
-	return chain.Apply(items)
-}
-
 // ItemStatus is the per-item outcome of a batch or single rename operation.
 type ItemStatus string
 

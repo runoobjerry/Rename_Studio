@@ -429,7 +429,7 @@ func TestSingleRenameHTTPContract(t *testing.T) {
 		var envelope struct {
 			Error struct {
 				Code    fault.Code
-				Details struct{ Errors []validationIssue }
+				Details struct{ Errors []fault.ValidationIssue }
 			}
 		}
 		if res.Code != 422 || json.Unmarshal(res.Body.Bytes(), &envelope) != nil ||
@@ -541,7 +541,7 @@ func newMockRenameServer(t *testing.T, drv storage.Driver, log io.Writer) (*Serv
 		Logger:           logger,
 	})
 	dirs := directory.NewService(mgr, dirCache, directory.ServiceOptions{Logger: logger})
-	prevSvc := rename.NewPreviewService(mgr, dirs, rename.RegistryEngine{Registry: ruleReg}, previews, rename.ServiceOptions{Logger: logger})
+	prevSvc := rename.NewPreviewService(mgr, dirs, ruleReg, previews, rename.ServiceOptions{Logger: logger})
 	writes := scheduler.New(nil)
 	execSvc := rename.NewExecuteService(mgr, dirs, previews, prevSvc, writes, rename.ExecuteOptions{Logger: logger})
 	singleSvc := rename.NewSingleRenameService(mgr, dirs, writes, rename.SingleOptions{Logger: logger})

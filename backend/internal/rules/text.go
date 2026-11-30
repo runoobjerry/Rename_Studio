@@ -5,77 +5,80 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 )
 
-var matchOccurrences = []string{"all", "first", "last"}
+type matchOccurrence string
 
-type replaceConfig struct {
+const (
+	occurrenceAll   matchOccurrence = "all"
+	occurrenceFirst matchOccurrence = "first"
+	occurrenceLast  matchOccurrence = "last"
+)
+
+var matchOccurrences = []matchOccurrence{occurrenceAll, occurrenceFirst, occurrenceLast}
+
+type textMatchConfig struct {
 	search          string
-	occurrence      string
+	occurrence      matchOccurrence
 	caseSensitive   bool
 	wholeWord       bool
 	ignoreExtension bool
-	replacement     string
 }
 
-type removeConfig struct {
-	search          string
-	occurrence      string
-	caseSensitive   bool
-	wholeWord       bool
-	ignoreExtension bool
-}
-
-func compileReplace(raw json.RawMessage) (action, []issue) {
-	r := newObjectReader(raw)
-	cfg := replaceConfig{
+func decodeTextMatch(r *objectReader) textMatchConfig {
+	return textMatchConfig{
 		search:          r.requiredString("search", 255),
-		occurrence:      r.enum("occurrence", "all", matchOccurrences),
-		caseSensitive:   r.flag("case_sensitive", true),
-		wholeWord:       r.flag("whole_word", false),
-		ignoreExtension: r.flag("ignore_extension", true),
-		replacement:     r.text("replacement", "", 255),
-	}
-	if len(r.issues) != 0 {
-		return nil, r.issues
-	}
-	return newTextAction(cfg.search, cfg.replacement, cfg.occurrence, cfg.caseSensitive, cfg.wholeWord, cfg.ignoreExtension), nil
-}
-
-func compileRemove(raw json.RawMessage) (action, []issue) {
-	r := newObjectReader(raw)
-	cfg := removeConfig{
-		search:          r.requiredString("search", 255),
-		occurrence:      r.enum("occurrence", "all", matchOccurrences),
+		occurrence:      readEnum(r, "occurrence", occurrenceAll, matchOccurrences),
 		caseSensitive:   r.flag("case_sensitive", true),
 		wholeWord:       r.flag("whole_word", false),
 		ignoreExtension: r.flag("ignore_extension", true),
 	}
-	if len(r.issues) != 0 {
-		return nil, r.issues
-	}
-	return newTextAction(cfg.search, "", cfg.occurrence, cfg.caseSensitive, cfg.wholeWord, cfg.ignoreExtension), nil
 }
 
-func newTextAction(search, replacement, occurrence string, caseSensitive, wholeWord, ignoreExtension bool) action {
+func compileReplace(raw json.RawMessage) (action, []fault.ValidationIssue) {
+	r := newObjectReader(raw, ignoreExtra)
+	cfg := decodeTextMatch(r)
+	replacement := r.text("replacement", "", 255)
+	if issues := r.finish(); len(issues) != 0 {
+		return nil, issues
+	}
+	return newTextAction(cfg, replacement), nil
+}
+
+func compileRemove(raw json.RawMessage) (action, []fault.ValidationIssue) {
+	r := newObjectReader(raw, ignoreExtra)
+	cfg := decodeTextMatch(r)
+	if issues := r.finish(); len(issues) != 0 {
+		return nil, issues
+	}
+	return newTextAction(cfg, ""), nil
+}
+
+func newTextAction(cfg textMatchConfig, replacement string) action {
 	var wordChar func(rune) bool
-	if wholeWord {
+	if cfg.wholeWord {
 		wordChar = func(ch rune) bool { return ch == '_' || alphaNumeric(ch) }
 	}
-	m := newLiteralMatcher([]string{search}, !caseSensitive, wordChar)
+	m := newLiteralMatcher([]string{cfg.search}, !cfg.caseSensitive, wordChar)
 	return func(name string, item itemContext) (string, error) {
-		stem, extension := splitName(name, ignoreExtension, item.directory)
-		return m.replace(stem, replacement, occurrence) + extension, nil
+		stem, extension := splitName(name, cfg.ignoreExtension, item.directory)
+		return m.replace(stem, replacement, cfg.occurrence) + extension, nil
 	}
 }
 
 type literalMatcher struct {
 	patterns   [][]rune
+	rawPattern string
 	ignoreCase bool
 	wordChar   func(rune) bool
 }
 
 func newLiteralMatcher(patterns []string, ignoreCase bool, wordChar func(rune) bool) literalMatcher {
+	if len(patterns) == 1 && !ignoreCase && wordChar == nil {
+		return literalMatcher{rawPattern: patterns[0]}
+	}
 	m := literalMatcher{ignoreCase: ignoreCase, wordChar: wordChar}
 	for _, pattern := range patterns {
 		if pattern == "" {
@@ -92,7 +95,20 @@ func newLiteralMatcher(patterns []string, ignoreCase bool, wordChar func(rune) b
 	return m
 }
 
-func (m literalMatcher) replace(text, replacement, occurrence string) string {
+func (m literalMatcher) replace(text, replacement string, occurrence matchOccurrence) string {
+	if m.rawPattern != "" {
+		switch occurrence {
+		case occurrenceFirst:
+			if before, after, ok := strings.Cut(text, m.rawPattern); ok {
+				return before + replacement + after
+			}
+			return text
+		case occurrenceLast:
+			return replaceLast(text, m.rawPattern, replacement)
+		default: // occurrenceAll
+			return strings.ReplaceAll(text, m.rawPattern, replacement)
+		}
+	}
 	if len(m.patterns) == 0 {
 		return text
 	}
@@ -112,13 +128,16 @@ func (m literalMatcher) replace(text, replacement, occurrence string) string {
 			start++
 			continue
 		}
-		if occurrence == "first" {
+		switch occurrence {
+		case occurrenceFirst:
 			return string(original[:start]) + replacement + string(original[end:])
-		}
-		if occurrence == "last" {
+		case occurrenceLast:
 			lastStart, lastEnd = start, end
-		} else {
-			result.WriteString(string(original[previousEnd:start]))
+		default: // occurrenceAll
+			if previousEnd == 0 {
+				result.Grow(len(text))
+			}
+			writeRunes(&result, original[previousEnd:start])
 			result.WriteString(replacement)
 			previousEnd = end
 		}
@@ -130,8 +149,31 @@ func (m literalMatcher) replace(text, replacement, occurrence string) string {
 	if previousEnd == 0 {
 		return text
 	}
-	result.WriteString(string(original[previousEnd:]))
+	writeRunes(&result, original[previousEnd:])
 	return result.String()
+}
+
+func replaceLast(text, pattern, replacement string) string {
+	lastStart := -1
+	offset := 0
+	for {
+		idx := strings.Index(text[offset:], pattern)
+		if idx < 0 {
+			break
+		}
+		lastStart = offset + idx
+		offset = lastStart + len(pattern)
+	}
+	if lastStart < 0 {
+		return text
+	}
+	return text[:lastStart] + replacement + text[lastStart+len(pattern):]
+}
+
+func writeRunes(out *strings.Builder, runes []rune) {
+	for _, r := range runes {
+		out.WriteRune(r)
+	}
 }
 
 func (m literalMatcher) matchEnd(original, compared []rune, start int) int {

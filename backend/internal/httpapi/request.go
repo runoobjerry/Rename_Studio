@@ -21,26 +21,16 @@ const jsonObjectTypeMessage = "Input should be a valid JSON object"
 
 // Validation issues contain public diagnostics only. In particular, private
 // storage and settings bodies cannot enter the response through input or ctx.
-type validationIssue struct {
-	Type string `json:"type"`
-	Loc  []any  `json:"loc"`
-	Msg  string `json:"msg"`
-}
-
 func invalidBody(kind, message string, location ...any) error {
-	return validationFailure([]validationIssue{{
+	return validationFailure([]fault.ValidationIssue{{
 		Type: kind,
 		Loc:  append([]any{"body"}, location...),
 		Msg:  message,
 	}})
 }
 
-func validationFailure(issues []validationIssue) error {
-	return &fault.Error{
-		Code:    fault.RequestValidation,
-		Message: "Request validation failed",
-		Details: map[string]any{"errors": issues},
-	}
+func validationFailure(issues []fault.ValidationIssue) error {
+	return fault.NewValidationError(issues)
 }
 
 // Keep the original field bytes so each DTO can distinguish absence, null,
@@ -81,7 +71,7 @@ type objectDecoder struct {
 	fields map[string]json.RawMessage
 	prefix []any
 	known  map[string]bool
-	issues *[]validationIssue
+	issues *[]fault.ValidationIssue
 }
 
 func newBodyDecoder(r io.Reader) (*objectDecoder, error) {
@@ -89,7 +79,7 @@ func newBodyDecoder(r io.Reader) (*objectDecoder, error) {
 	if err != nil {
 		return nil, err
 	}
-	issues := []validationIssue{}
+	issues := []fault.ValidationIssue{}
 	return &objectDecoder{
 		fields: fields,
 		prefix: []any{"body"},
@@ -126,7 +116,7 @@ func (d *objectDecoder) lookup(name string) (json.RawMessage, bool) {
 }
 
 func (d *objectDecoder) addIssue(kind, message string, extraLoc ...any) {
-	*d.issues = append(*d.issues, validationIssue{
+	*d.issues = append(*d.issues, fault.ValidationIssue{
 		Type: kind,
 		Loc:  d.loc(extraLoc...),
 		Msg:  message,

@@ -55,9 +55,9 @@
 
 ## 规则引擎
 
-[规则注册表](../backend/internal/rules/registry.go)按[内置规则定义](../backend/internal/rules/builtin.json)的顺序注册规则，以内置定义响应 `GET /rules`；各规则使用强类型 Go 配置结构体执行严格 JSON 解码与校验，并通过单元测试保证与内置 Schema 一致。前端的翻译检查从该定义读取规则类型。
+[规则注册表](../backend/internal/rules/registry.go)将注册容器（`Registry` 与包内扩展入口 `newRegistryWith`）与[内置规则装配](../backend/internal/rules/builtin.go)解耦，按[内置规则定义](../backend/internal/rules/builtin.json)的顺序注册 8 条内置规则并响应 `GET /rules`；各规则按单文件实现（`padding`、`insert`、`delete`、`user_input`、`text`、`case`、`serialize`），通过 `objectReader`（对禁止额外字段的规则执行单遍保序 JSON 解码）和强类型 Go 枚举/配置结构体执行严格校验，共用[`fault.ValidationIssue`](../backend/internal/fault/error.go)结构化诊断，并通过单元测试保证与内置 Schema 及默认值等价。前端的翻译检查从该定义读取规则类型。
 
-`DecodeSpecs` 校验规则列表及单条规则的外层字段。`Registry.Prepare` 按请求顺序解析启用规则，应用默认值并校验配置。`Chain.Apply` 接收有序的名称和目录标志，使用同一个选中项位置执行该项的全部规则。序列编号和自定义规则按这个位置取值。发生规则错误时整批返回错误。参见[规则契约](api/rules/index.md)和[规则验收](DEVELOPMENT.md#规则引擎验收)。
+`DecodeSpecs` 校验规则列表及单条规则的外层字段。`Registry.Prepare` 按请求顺序解析启用规则，应用默认值并校验配置；`*Registry` 直接提供 `Apply` 方法满足重命名服务的 `RuleEngine` 端口。`Chain.Apply` 接收有序的名称和目录标志，使用同一个选中项位置执行该项的全部规则。序列编号和自定义规则按这个位置取值。发生规则错误时整批返回错误。参见[规则契约](api/rules/index.md)和[规则验收](DEVELOPMENT.md#规则引擎验收)。
 
 ## 重命名业务服务
 

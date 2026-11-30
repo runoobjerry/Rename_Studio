@@ -1,6 +1,8 @@
 // Package fault carries stable public diagnostics independently of HTTP.
 package fault
 
+import "encoding/json"
+
 type Code string
 
 const (
@@ -34,3 +36,21 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Message }
 func (e *Error) Unwrap() error { return e.Cause }
+
+// ValidationIssue describes a single request or rule-configuration validation failure.
+type ValidationIssue struct {
+	Type  string          `json:"type"`
+	Loc   []any           `json:"loc"`
+	Msg   string          `json:"msg"`
+	Ctx   map[string]any  `json:"ctx,omitempty"`
+	Input json.RawMessage `json:"input,omitempty"`
+}
+
+// NewValidationError builds a RequestValidation fault containing structured validation issues.
+func NewValidationError(issues []ValidationIssue) *Error {
+	return &Error{
+		Code:    RequestValidation,
+		Message: "Request validation failed",
+		Details: map[string]any{"errors": issues},
+	}
+}

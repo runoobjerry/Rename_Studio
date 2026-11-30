@@ -4,33 +4,62 @@ import (
 	"encoding/json"
 	"strings"
 	"unicode"
+
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+)
+
+type caseMode string
+
+const (
+	caseCapitalizeWords caseMode = "capitalize_words"
+	caseLower           caseMode = "lower"
+	caseUpper           caseMode = "upper"
+	caseInvert          caseMode = "invert"
+	caseCapitalizeFirst caseMode = "capitalize_first"
+	caseSentence        caseMode = "sentence"
+	caseNone            caseMode = "none"
+)
+
+type extensionCaseMode string
+
+const (
+	extCaseNone  extensionCaseMode = "none"
+	extCaseUpper extensionCaseMode = "upper"
+	extCaseLower extensionCaseMode = "lower"
 )
 
 var (
-	caseModes          = []string{"capitalize_words", "lower", "upper", "invert", "capitalize_first", "sentence", "none"}
-	extensionCaseModes = []string{"none", "upper", "lower"}
+	caseModes = []caseMode{
+		caseCapitalizeWords,
+		caseLower,
+		caseUpper,
+		caseInvert,
+		caseCapitalizeFirst,
+		caseSentence,
+		caseNone,
+	}
+	extensionCaseModes = []extensionCaseMode{extCaseNone, extCaseUpper, extCaseLower}
 )
 
 type caseConfig struct {
-	mode            string
+	mode            caseMode
 	fragments       string
 	preserveCase    bool
 	ignoreExtension bool
-	extensionCase   string
+	extensionCase   extensionCaseMode
 }
 
-func compileCase(raw json.RawMessage) (action, []issue) {
-	r := newObjectReader(raw)
+func compileCase(raw json.RawMessage) (action, []fault.ValidationIssue) {
+	r := newObjectReader(raw, forbidExtra)
 	cfg := caseConfig{
-		mode:            r.enum("mode", "capitalize_words", caseModes),
+		mode:            readEnum(r, "mode", caseCapitalizeWords, caseModes),
 		fragments:       r.text("fragments", "", 0),
 		preserveCase:    r.flag("preserve_case", false),
 		ignoreExtension: r.flag("ignore_extension", true),
-		extensionCase:   r.enum("extension_case", "none", extensionCaseModes),
+		extensionCase:   readEnum(r, "extension_case", extCaseNone, extensionCaseModes),
 	}
-	r.forbidExtra()
-	if len(r.issues) != 0 {
-		return nil, r.issues
+	if issues := r.finish(); len(issues) != 0 {
+		return nil, issues
 	}
 	return caseRule(cfg), nil
 }
@@ -57,28 +86,33 @@ func caseRule(cfg caseConfig) action {
 		stem, extension := splitName(name, cfg.ignoreExtension, item.directory)
 		stem = convertCase(stem, cfg.mode, cfg.preserveCase)
 		for _, f := range fragments {
-			stem = f.matcher.replace(stem, f.text, "all")
+			stem = f.matcher.replace(stem, f.text, occurrenceAll)
 		}
 		name = stem + extension
-		if cfg.extensionCase != "none" && !item.directory {
+		if cfg.extensionCase != extCaseNone && !item.directory {
 			stem, extension = splitName(name, true, false)
-			name = stem + convertCase(extension, cfg.extensionCase, false)
+			extMode := caseLower
+			if cfg.extensionCase == extCaseUpper {
+				extMode = caseUpper
+			}
+			name = stem + convertCase(extension, extMode, false)
 		}
 		return name, nil
 	}
 }
 
-func convertCase(text, mode string, preserve bool) string {
+func convertCase(text string, mode caseMode, preserve bool) string {
 	switch mode {
-	case "none":
+	case caseNone:
 		return text
-	case "lower", "upper", "invert":
+	case caseLower, caseUpper, caseInvert:
 		return mapCase(text, mode)
 	}
 	if !preserve {
-		text = mapCase(text, "lower")
+		text = mapCase(text, caseLower)
 	}
 	var result strings.Builder
+	result.Grow(len(text))
 	initial := true
 	for _, ch := range text {
 		letter := unicode.IsLetter(ch)
@@ -90,11 +124,11 @@ func convertCase(text, mode string, preserve bool) string {
 			result.WriteRune(ch)
 		}
 		switch mode {
-		case "capitalize_words":
+		case caseCapitalizeWords:
 			if !letter && !unicode.In(ch, unicode.N, unicode.M) && ch != '\'' && ch != '’' {
 				initial = true
 			}
-		case "sentence":
+		case caseSentence:
 			if strings.ContainsRune(".!?。！？", ch) {
 				initial = true
 			}
@@ -103,32 +137,38 @@ func convertCase(text, mode string, preserve bool) string {
 	return result.String()
 }
 
-func mapCase(text, mode string) string {
+func mapCase(text string, mode caseMode) string {
 	var result strings.Builder
-	var chars []rune
-	if mode != "upper" {
-		chars = []rune(text)
-	}
-	index := 0
-	for _, ch := range text {
-		switch {
-		case mode == "upper" || mode == "invert" && isLower(ch):
-			writeUpper(&result, ch)
-		case mode == "lower" || mode == "invert" && isUpper(ch):
-			switch {
-			case ch == 'İ':
-				result.WriteString("i\u0307")
-			case ch == 'Σ' && isFinalSigma(chars, index):
-				result.WriteRune('ς')
-			default:
-				result.WriteRune(unicode.ToLower(ch))
-			}
-		default:
-			result.WriteRune(ch)
+	result.Grow(len(text))
+	if mode != caseUpper && strings.ContainsRune(text, 'Σ') {
+		chars := []rune(text)
+		for index, ch := range chars {
+			writeMappedRune(&result, ch, mode, chars, index)
 		}
-		index++
+		return result.String()
+	}
+	for _, ch := range text {
+		writeMappedRune(&result, ch, mode, nil, 0)
 	}
 	return result.String()
+}
+
+func writeMappedRune(out *strings.Builder, ch rune, mode caseMode, chars []rune, index int) {
+	switch {
+	case mode == caseUpper || mode == caseInvert && isLower(ch):
+		writeUpper(out, ch)
+	case mode == caseLower || mode == caseInvert && isUpper(ch):
+		switch {
+		case ch == 'İ':
+			out.WriteString("i\u0307")
+		case ch == 'Σ' && isFinalSigma(chars, index):
+			out.WriteRune('ς')
+		default:
+			out.WriteRune(unicode.ToLower(ch))
+		}
+	default:
+		out.WriteRune(ch)
+	}
 }
 
 func writeUpper(out *strings.Builder, ch rune) {

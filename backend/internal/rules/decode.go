@@ -10,42 +10,85 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/jsonvalue"
 )
 
-type issue struct {
-	Type  string          `json:"type"`
-	Loc   []any           `json:"loc"`
-	Msg   string          `json:"msg"`
-	Ctx   map[string]any  `json:"ctx,omitempty"`
-	Input json.RawMessage `json:"input,omitempty"`
+func configIssue(kind, message string, ctx map[string]any) *fault.ValidationIssue {
+	return &fault.ValidationIssue{Type: kind, Msg: message, Ctx: ctx}
 }
 
-func configIssue(kind, message string, ctx map[string]any) *issue {
-	return &issue{Type: kind, Msg: message, Ctx: ctx}
-}
+type extraPolicy uint8
 
-// objectReader decodes fields from a validated JSON object in declaration order,
-// collecting all validation issues without echoing raw config values.
+const (
+	ignoreExtra extraPolicy = iota
+	forbidExtra
+)
+
+// objectReader decodes fields from a validated JSON object (preserving
+// declaration order for forbidExtra), collecting validation issues without
+// echoing raw config values.
 type objectReader struct {
-	raw    json.RawMessage
+	extra  extraPolicy
 	fields map[string]json.RawMessage
+	keys   []string
 	known  map[string]struct{}
-	issues []issue
+	issues []fault.ValidationIssue
 }
 
-func newObjectReader(raw json.RawMessage) *objectReader {
+// newObjectReader requires raw to be empty or a valid JSON object {...}, as
+// guaranteed by DecodeSpecs.
+func newObjectReader(raw json.RawMessage, extra extraPolicy) *objectReader {
 	r := &objectReader{
-		raw:   raw,
+		extra: extra,
 		known: make(map[string]struct{}),
 	}
-	if len(raw) != 0 {
-		_ = json.Unmarshal(raw, &r.fields) // DecodeSpecs established that this is an object.
+	if len(raw) == 0 {
+		return r
+	}
+	if extra == forbidExtra {
+		r.fields, r.keys = parseObjectOrdered(raw)
+		return r
+	}
+	if err := json.Unmarshal(raw, &r.fields); err != nil {
+		panic(fmt.Sprintf("rules: invalid rule config object: %v", err))
 	}
 	return r
 }
 
-func (r *objectReader) addIssue(field string, problem *issue) {
+func parseObjectOrdered(raw json.RawMessage) (map[string]json.RawMessage, []string) {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := d.Token()
+	if err != nil {
+		panic(fmt.Sprintf("rules: invalid rule config object: %v", err))
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		panic(fmt.Sprintf("rules: expected rule config object, got %T", tok))
+	}
+	fields := make(map[string]json.RawMessage)
+	var keys []string
+	for d.More() {
+		keyTok, err := d.Token()
+		if err != nil {
+			panic(fmt.Sprintf("rules: invalid rule config key: %v", err))
+		}
+		name, ok := keyTok.(string)
+		if !ok {
+			panic(fmt.Sprintf("rules: expected string key in rule config, got %T", keyTok))
+		}
+		var val json.RawMessage
+		if err := d.Decode(&val); err != nil {
+			panic(fmt.Sprintf("rules: invalid rule config value for %q: %v", name, err))
+		}
+		if _, exists := fields[name]; !exists {
+			keys = append(keys, name)
+		}
+		fields[name] = val
+	}
+	return fields, keys
+}
+
+func (r *objectReader) addIssue(field string, problem *fault.ValidationIssue) {
 	if problem == nil {
 		return
 	}
@@ -59,7 +102,7 @@ func (r *objectReader) lookup(name string) (json.RawMessage, bool) {
 	return v, ok
 }
 
-func (r *objectReader) requiredEnum(name string, options []string) string {
+func readRequiredEnum[T ~string](r *objectReader, name string, options []T) T {
 	raw, ok := r.lookup(name)
 	if !ok {
 		r.addIssue(name, configIssue("missing", "Field required", nil))
@@ -70,7 +113,7 @@ func (r *objectReader) requiredEnum(name string, options []string) string {
 	return v
 }
 
-func (r *objectReader) enum(name, fallback string, options []string) string {
+func readEnum[T ~string](r *objectReader, name string, fallback T, options []T) T {
 	raw, ok := r.lookup(name)
 	if !ok {
 		return fallback
@@ -146,19 +189,22 @@ func (r *objectReader) flag(name string, fallback bool) bool {
 	return v
 }
 
-func (r *objectReader) forbidExtra() {
-	if len(r.raw) == 0 {
-		return
-	}
-	for _, name := range objectKeys(r.raw) {
-		if _, ok := r.known[name]; ok {
-			continue
+func (r *objectReader) finish() []fault.ValidationIssue {
+	if r.extra == forbidExtra {
+		for _, name := range r.keys {
+			if _, ok := r.known[name]; ok {
+				continue
+			}
+			r.addIssue(name, configIssue("extra_forbidden", "Extra inputs are not permitted", nil))
 		}
-		r.addIssue(name, configIssue("extra_forbidden", "Extra inputs are not permitted", nil))
 	}
+	if len(r.issues) == 0 {
+		return nil
+	}
+	return r.issues
 }
 
-func parseStrictBool(raw json.RawMessage) (bool, *issue) {
+func parseStrictBool(raw json.RawMessage) (bool, *fault.ValidationIssue) {
 	value, ok := jsonvalue.Bool(raw)
 	if !ok {
 		return false, configIssue("bool_type", "Input should be a valid boolean", nil)
@@ -166,7 +212,7 @@ func parseStrictBool(raw json.RawMessage) (bool, *issue) {
 	return value, nil
 }
 
-func parseStrictInt(raw json.RawMessage, minVal, maxVal int) (int, *issue) {
+func parseStrictInt(raw json.RawMessage, minVal, maxVal int) (int, *fault.ValidationIssue) {
 	// Use the saturated value on overflow to report the rule's bound error.
 	n, err := jsonvalue.Int(raw, 64)
 	if err != nil && !errors.Is(err, strconv.ErrRange) {
@@ -181,7 +227,7 @@ func parseStrictInt(raw json.RawMessage, minVal, maxVal int) (int, *issue) {
 	return int(n), nil
 }
 
-func parseString(raw json.RawMessage, maxLen int) (string, *issue) {
+func parseString(raw json.RawMessage, maxLen int) (string, *fault.ValidationIssue) {
 	str, ok := jsonvalue.String(raw)
 	if !ok {
 		return "", configIssue("string_type", "Input should be a valid string", nil)
@@ -193,14 +239,19 @@ func parseString(raw json.RawMessage, maxLen int) (string, *issue) {
 	return str, nil
 }
 
-func parseEnum(raw json.RawMessage, options []string) (string, *issue) {
-	str, ok := jsonvalue.String(raw)
-	if ok && slices.Contains(options, str) {
-		return str, nil
+func parseEnum[T ~string](raw json.RawMessage, options []T) (T, *fault.ValidationIssue) {
+	if len(options) == 0 {
+		panic("rules: enum options must not be empty")
+	}
+	if str, ok := jsonvalue.String(raw); ok {
+		val := T(str)
+		if slices.Contains(options, val) {
+			return val, nil
+		}
 	}
 	parts := make([]string, len(options))
 	for i, option := range options {
-		parts[i] = "'" + option + "'"
+		parts[i] = "'" + string(option) + "'"
 	}
 	expected := parts[0]
 	if last := len(parts) - 1; last > 0 {
@@ -214,33 +265,4 @@ func plural(n int) string {
 		return ""
 	}
 	return "s"
-}
-
-// objectKeys keeps JSON object key order for extra-field diagnostics.
-func objectKeys(raw json.RawMessage) []string {
-	d := json.NewDecoder(bytes.NewReader(raw))
-	if _, err := d.Token(); err != nil {
-		return nil
-	}
-	var keys []string
-	seen := make(map[string]struct{})
-	for d.More() {
-		key, err := d.Token()
-		if err != nil {
-			break
-		}
-		name, ok := key.(string)
-		if !ok {
-			break
-		}
-		if _, dup := seen[name]; !dup {
-			keys = append(keys, name)
-			seen[name] = struct{}{}
-		}
-		var value json.RawMessage
-		if err := d.Decode(&value); err != nil {
-			break
-		}
-	}
-	return keys
 }

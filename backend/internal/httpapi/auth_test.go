@@ -85,7 +85,7 @@ func newAuthTestServer(t *testing.T, frontendOrigin, redirectURI string, mockOAu
 		t.Fatal(err)
 	}
 	dirs := directory.NewService(mgr, dirCache, directory.ServiceOptions{Logger: logger})
-	previewSvc := rename.NewPreviewService(mgr, dirs, rename.RegistryEngine{Registry: ruleReg}, previews, rename.ServiceOptions{Logger: logger})
+	previewSvc := rename.NewPreviewService(mgr, dirs, ruleReg, previews, rename.ServiceOptions{Logger: logger})
 	writes := scheduler.New(nil)
 	executeSvc := rename.NewExecuteService(mgr, dirs, previews, previewSvc, writes, rename.ExecuteOptions{Logger: logger})
 	singleSvc := rename.NewSingleRenameService(mgr, dirs, writes, rename.SingleOptions{Logger: logger})

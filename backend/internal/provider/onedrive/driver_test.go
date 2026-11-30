@@ -795,7 +795,7 @@ func TestDirectoryNavigationCacheHintsAncestryAndRevalidation(t *testing.T) {
 
 	ruleReg, _ := rules.NewRegistry()
 	store := rename.NewPreviewStore(rename.StoreOptions{})
-	previewSvc := rename.NewPreviewService(mgr, dirs, rename.RegistryEngine{Registry: ruleReg}, store, rename.ServiceOptions{})
+	previewSvc := rename.NewPreviewService(mgr, dirs, ruleReg, store, rename.ServiceOptions{})
 	execSvc := rename.NewExecuteService(mgr, dirs, store, previewSvc, scheduler.New(nil), rename.ExecuteOptions{})
 	targetName := "Renamed"
 	locB := storage.IDLocation("b")
