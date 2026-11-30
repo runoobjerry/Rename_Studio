@@ -20,7 +20,7 @@ type StorageManager interface {
 	ProviderDefinition(storageID string) (storage.ProviderDefinition, error)
 	Revision(storageID string) (int, error)
 	AcquireDriver(storageID string) (*storage.DriverLease, error)
-	AcquireExecution(storageID string, revision int) (*storage.ExecutionGuard, error)
+	AcquireExecutionContext(ctx context.Context, storageID string, revision int) (*storage.ExecutionGuard, error)
 }
 
 // DirectoryService is the narrow directory port required by rename services.

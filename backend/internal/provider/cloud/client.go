@@ -11,6 +11,7 @@ import (
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
@@ -35,7 +36,7 @@ type ClientConfig struct {
 	MapError               func(status int, header http.Header, body []byte) *fault.Error
 	IsRetryableStatus      func(status int, mapped *fault.Error) bool
 	Backoff                func(attempt int) time.Duration
-	// MaxAuthRefreshes limits 401-triggered force-refreshes per call (0 means bounded only by RetryBudget).
+	// MaxAuthRefreshes limits 401-triggered force-refreshes per call (0 means bounded only by the request's retry limit).
 	MaxAuthRefreshes int
 }
 
@@ -46,7 +47,8 @@ type Request struct {
 	Headers map[string]string
 	Body    []byte
 	Writing bool
-	Budget  *RetryBudget
+	// Accept classifies a successful write response before releasing its permit.
+	Accept func([]byte) error
 }
 
 // Response carries a successful 2xx cloud HTTP response.
@@ -74,6 +76,7 @@ func NewClient(cfg ClientConfig) *Client {
 	if timeout <= 0 {
 		timeout = DefaultAPITimeout
 	}
+	cfg.Timeout = timeout
 	httpClient := cfg.HTTPClient
 	owns := false
 	if httpClient == nil {
@@ -130,15 +133,6 @@ func DefaultRetryableStatus(status int, mapped *fault.Error) bool {
 	}
 }
 
-// Auth returns the bound storage.AuthService.
-func (c *Client) Auth() storage.AuthService { return c.cfg.Auth }
-
-// Clock returns the configured Clock.
-func (c *Client) Clock() Clock { return c.clock }
-
-// Cooldown returns the connection-level throttling gate shared across requests.
-func (c *Client) Cooldown() *ConnectionCooldown { return c.cooldown }
-
 // RetryDelay calculates the delay for a Retry-After header using the client's backoff fallback.
 func (c *Client) RetryDelay(headerValue string, attempt int) time.Duration {
 	return RetryAfterDelay(headerValue, c.cfg.Backoff(attempt), c.clock.Now())
@@ -161,48 +155,99 @@ func (c *Client) Close() error {
 
 // Do executes req with shared cooldown, token acquisition, retry budget, and error classification.
 func (c *Client) Do(ctx context.Context, req Request) (Response, error) {
-	budget := req.Budget
-	if budget == nil {
-		budget = &RetryBudget{}
-	}
+	attempts := 0
 	forceRefresh := false
 	authRefreshes := 0
+	var refused *fault.Error
+
+	interrupted := func(err error) error {
+		var fe *fault.Error
+		if refused != nil && !errors.As(err, &fe) &&
+			(ctx.Err() != nil || errors.Is(err, scheduler.ErrStopped)) {
+			return refused
+		}
+		return err
+	}
 
 	for {
-		attempt := budget.Used
 		if err := c.cooldown.Wait(ctx); err != nil {
-			return Response{}, err
+			return Response{}, interrupted(err)
 		}
 		token, err := c.cfg.Auth.AccessToken(ctx, forceRefresh)
 		if err != nil {
-			return Response{}, err
+			return Response{}, interrupted(err)
 		}
 		forceRefresh = false
-		// Token refresh may yield while another response extends the cooldown.
 		if err := c.cooldown.Wait(ctx); err != nil {
-			return Response{}, err
+			return Response{}, interrupted(err)
 		}
 
-		attemptStarted := time.Now()
-		budget.Used++
-
-		resp, body, transportErr := c.sendOnce(ctx, req, token)
-		elapsedMS := float64(time.Since(attemptStarted)) / float64(time.Millisecond)
-		if transportErr != nil {
-			c.Log(slog.LevelDebug, "Provider request transport failed method=%s writing=%t attempt=%d duration_ms=%.2f",
-				req.Method, req.Writing, attempt+1, elapsedMS)
+		attempt := attempts
+		var response Response
+		var mapped *fault.Error
+		var transportErr error
+		var throttled bool
+		send := func(ioCtx context.Context) error {
 			if req.Writing {
-				return Response{}, &fault.Error{
-					Code:    fault.RenameOutcomeUnknown,
-					Message: c.cfg.TransportWriteErrorMsg,
-					Details: map[string]any{"provider_type": c.cfg.ProviderType},
-					Cause:   transportErr,
+				var cancel context.CancelFunc
+				ioCtx, cancel = context.WithTimeout(ioCtx, c.cfg.Timeout)
+				defer cancel()
+			}
+			started := time.Now()
+			attempts++
+			resp, body, err := c.sendOnce(ioCtx, req, token)
+			elapsed := float64(time.Since(started)) / float64(time.Millisecond)
+			if err != nil {
+				c.Log(slog.LevelDebug, "Provider request transport failed method=%s writing=%t attempt=%d duration_ms=%.2f",
+					req.Method, req.Writing, attempt+1, elapsed)
+				if req.Writing {
+					return &fault.Error{
+						Code: fault.RenameOutcomeUnknown, Message: c.cfg.TransportWriteErrorMsg,
+						Details: map[string]any{"provider_type": c.cfg.ProviderType}, Cause: err,
+					}
+				}
+				transportErr = err
+				return nil
+			}
+
+			c.Log(slog.LevelDebug, "Provider responded method=%s writing=%t attempt=%d status=%d duration_ms=%.2f",
+				req.Method, req.Writing, attempt+1, resp.StatusCode, elapsed)
+			response = Response{StatusCode: resp.StatusCode, Header: resp.Header, Body: body}
+			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				if req.Accept != nil {
+					return req.Accept(body)
+				}
+				return nil
+			}
+
+			mapped = c.cfg.MapError(resp.StatusCode, resp.Header, body)
+			throttled = resp.StatusCode == http.StatusTooManyRequests || mapped.Code == fault.RateLimit
+			if throttled {
+				delay := c.RetryDelay(resp.Header.Get("Retry-After"), attempt)
+				c.cooldown.Defer(delay)
+				c.Log(slog.LevelWarn, "Rate limit reached status=%d retry_after_ms=%.0f error_code=RATE_LIMIT_ERROR",
+					resp.StatusCode, float64(delay)/float64(time.Millisecond))
+			} else if req.Writing && (resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode >= 500) {
+				return &fault.Error{
+					Code: fault.RenameOutcomeUnknown, Message: c.cfg.TransportWriteErrorMsg, Details: mapped.Details,
 				}
 			}
+			return nil
+		}
+
+		if req.Writing {
+			err = scheduler.Attempt(ctx, c.cooldown.Until, send)
+		} else {
+			err = send(ctx)
+		}
+		if err != nil {
+			return Response{}, interrupted(err)
+		}
+		if transportErr != nil {
 			if errors.Is(ctx.Err(), context.Canceled) {
 				return Response{}, ctx.Err()
 			}
-			if budget.Available() {
+			if attempts <= MaxRetries {
 				delay := c.cfg.Backoff(attempt)
 				c.Log(slog.LevelDebug, "Retrying provider read after transport failure retry_after_ms=%.0f",
 					float64(delay)/float64(time.Millisecond))
@@ -212,64 +257,42 @@ func (c *Client) Do(ctx context.Context, req Request) (Response, error) {
 				continue
 			}
 			return Response{}, &fault.Error{
-				Code:    fault.Provider,
-				Message: c.cfg.TransportReadErrorMsg,
-				Details: map[string]any{"provider_type": c.cfg.ProviderType},
-				Cause:   transportErr,
+				Code: fault.Provider, Message: c.cfg.TransportReadErrorMsg,
+				Details: map[string]any{"provider_type": c.cfg.ProviderType}, Cause: transportErr,
 			}
 		}
-
-		c.Log(slog.LevelDebug, "Provider responded method=%s writing=%t attempt=%d status=%d duration_ms=%.2f",
-			req.Method, req.Writing, attempt+1, resp.StatusCode, elapsedMS)
-
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			return Response{
-				StatusCode: resp.StatusCode,
-				Header:     resp.Header,
-				Body:       body,
-			}, nil
+		if mapped == nil {
+			return response, nil
 		}
-
-		mapped := c.cfg.MapError(resp.StatusCode, resp.Header, body)
-
-		if resp.StatusCode == http.StatusTooManyRequests || mapped.Code == fault.RateLimit {
-			delay := c.RetryDelay(resp.Header.Get("Retry-After"), attempt)
-			c.cooldown.Defer(delay)
-			c.Log(slog.LevelWarn, "Rate limit reached status=%d retry_after_ms=%.0f error_code=RATE_LIMIT_ERROR",
-				resp.StatusCode, float64(delay)/float64(time.Millisecond))
-			if budget.Available() {
+		if throttled {
+			if attempts <= MaxRetries {
+				if req.Writing {
+					refused = mapped
+				}
 				c.Log(slog.LevelDebug, "Retrying a throttled provider request")
 				continue
 			}
 			return Response{}, mapped
 		}
-
-		if resp.StatusCode == http.StatusUnauthorized && budget.Available() &&
+		if response.StatusCode == http.StatusUnauthorized && attempts <= MaxRetries &&
 			(c.cfg.MaxAuthRefreshes == 0 || authRefreshes < c.cfg.MaxAuthRefreshes) {
+			if req.Writing {
+				refused = mapped
+			}
 			c.Log(slog.LevelDebug, "Retrying provider request after refreshing authorization status=401")
 			forceRefresh = true
 			authRefreshes++
 			continue
 		}
-
-		if req.Writing && (resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode >= 500) {
-			return Response{}, &fault.Error{
-				Code:    fault.RenameOutcomeUnknown,
-				Message: c.cfg.TransportWriteErrorMsg,
-				Details: mapped.Details,
-			}
-		}
-
-		if !req.Writing && c.cfg.IsRetryableStatus(resp.StatusCode, mapped) && budget.Available() {
-			delay := c.RetryDelay(resp.Header.Get("Retry-After"), attempt)
+		if !req.Writing && c.cfg.IsRetryableStatus(response.StatusCode, mapped) && attempts <= MaxRetries {
+			delay := c.RetryDelay(response.Header.Get("Retry-After"), attempt)
 			c.Log(slog.LevelDebug, "Retrying provider request status=%d retry_after_ms=%.0f",
-				resp.StatusCode, float64(delay)/float64(time.Millisecond))
+				response.StatusCode, float64(delay)/float64(time.Millisecond))
 			if err := c.clock.Sleep(ctx, delay); err != nil {
 				return Response{}, err
 			}
 			continue
 		}
-
 		return Response{}, mapped
 	}
 }

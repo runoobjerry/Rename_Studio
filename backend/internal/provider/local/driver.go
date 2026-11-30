@@ -13,13 +13,12 @@ import (
 	"time"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
 const (
-	ProviderType          = "local"
-	defaultBatchSize      = 20
-	defaultBatchConcur    = 1
+	ProviderType = "local"
 )
 
 var _ storage.Driver = (*Driver)(nil)
@@ -81,13 +80,6 @@ func NewDriver(rootPath string) (*Driver, error) {
 func (d *Driver) Root() string { return d.root }
 
 func (d *Driver) ProviderType() string { return ProviderType }
-
-func (d *Driver) ExecutionLimits() storage.ExecutionLimits {
-	return storage.ExecutionLimits{
-		BatchSize:   defaultBatchSize,
-		Concurrency: defaultBatchConcur,
-	}
-}
 
 func (d *Driver) Close() error { return nil }
 
@@ -278,6 +270,16 @@ func (d *Driver) Rename(ctx context.Context, fileID, newName string) (storage.Fi
 
 	parentParts := parts[:len(parts)-1]
 	oldName := parts[len(parts)-1]
+	var result storage.FileItem
+	err = scheduler.Attempt(ctx, nil, func(context.Context) error {
+		var err error
+		result, err = d.renameEntry(fileID, newName, parentParts, oldName)
+		return err
+	})
+	return result, err
+}
+
+func (d *Driver) renameEntry(fileID, newName string, parentParts []string, oldName string) (storage.FileItem, error) {
 	entry, committed, err := d.ops.renameEntry(d.root, parentParts, oldName, newName, d.ValidateName)
 	if err != nil {
 		if committed {
@@ -312,18 +314,8 @@ func (d *Driver) RenameSingle(ctx context.Context, fileID, newName string) (stor
 	return item.ToRenameFile(), nil
 }
 
-func (d *Driver) RenameMany(ctx context.Context, reqs []storage.RenameRequest) map[string]storage.RenameOutcome {
-	results := make(map[string]storage.RenameOutcome, len(reqs))
-	for _, req := range reqs {
-		item, err := d.Rename(ctx, req.FileID, req.NewName)
-		if err != nil {
-			results[req.FileID] = storage.RenameOutcome{Err: err}
-			continue
-		}
-		itemCopy := item
-		results[req.FileID] = storage.RenameOutcome{File: &itemCopy}
-	}
-	return results
+func (d *Driver) RenameItem(ctx context.Context, source storage.FileItem, newName string) (storage.FileItem, error) {
+	return d.Rename(ctx, source.ID, newName)
 }
 
 func (d *Driver) ValidateName(name string) *storage.NameValidationIssue {

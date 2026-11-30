@@ -1,18 +1,19 @@
 package rename
 
 import (
-	"cmp"
 	"context"
-	"fmt"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/directory"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
@@ -33,7 +34,7 @@ type progressEntry struct {
 }
 
 // ExecuteService orchestrates pre-write revalidation, preview consumption,
-// serialized batch execution, concurrent group dispatch, unknown write recovery,
+// per-file write dispatch, unknown write recovery,
 // progress tracking, and cache reconciliation.
 type ExecuteService struct {
 	manager        StorageManager
@@ -45,14 +46,10 @@ type ExecuteService struct {
 	progressTTL    time.Duration
 	writeTimeout   time.Duration
 
-	// Process-wide batch serialization lock implemented as a 1-slot channel so
-	// waiting callers can exit promptly if their request context is cancelled.
-	batchSem chan struct{}
+	writes *scheduler.Scheduler
 
 	progressMu sync.Mutex
 	progress   map[string]progressEntry
-
-	activeWG sync.WaitGroup
 }
 
 // NewExecuteService constructs an ExecuteService.
@@ -61,6 +58,7 @@ func NewExecuteService(
 	directories DirectoryService,
 	previews *PreviewStore,
 	previewService *PreviewService,
+	writes *scheduler.Scheduler,
 	opts ExecuteOptions,
 ) *ExecuteService {
 	nowFn := opts.Now
@@ -84,7 +82,7 @@ func NewExecuteService(
 		nowFn:          nowFn,
 		progressTTL:    progressTTL,
 		writeTimeout:   writeTimeout,
-		batchSem:       make(chan struct{}, 1),
+		writes:         writes,
 		progress:       make(map[string]progressEntry),
 	}
 }
@@ -98,17 +96,7 @@ func (s *ExecuteService) log(level slog.Level, format string, args ...any) {
 // Wait blocks until all in-flight batch executions have finished draining and
 // released their guards, or until ctx expires.
 func (s *ExecuteService) Wait(ctx context.Context) error {
-	done := make(chan struct{})
-	go func() {
-		s.activeWG.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return s.writes.Wait(ctx)
 }
 
 // Progress returns an independent copy of the current progress for previewID,
@@ -193,11 +181,14 @@ type executeResult struct {
 // the frontend page does not interrupt an accepted rename, while returning ctx.Err()
 // promptly if the caller disconnects.
 func (s *ExecuteService) Execute(ctx context.Context, previewID string) (ExecuteResponse, error) {
+	accepted, finish, err := s.writes.Accept(ctx)
+	if err != nil {
+		return ExecuteResponse{}, writeNotStarted(err)
+	}
 	done := make(chan executeResult, 1)
-	s.activeWG.Add(1)
 	go func() {
-		defer s.activeWG.Done()
-		resp, err := s.run(context.WithoutCancel(ctx), previewID)
+		defer finish()
+		resp, err := s.run(accepted, previewID)
 		done <- executeResult{resp: resp, err: err}
 	}()
 	select {
@@ -209,21 +200,26 @@ func (s *ExecuteService) Execute(ctx context.Context, previewID string) (Execute
 }
 
 func (s *ExecuteService) run(ctx context.Context, previewID string) (ExecuteResponse, error) {
-	// Serialize batch executions within the process so two batches cannot contend
-	// for target filenames in the same directory.
-	s.batchSem <- struct{}{}
-	defer func() { <-s.batchSem }()
-
 	snapshot, err := s.previews.Get(previewID)
 	if err != nil {
 		return ExecuteResponse{}, err
 	}
 	storageID := snapshot.Request.StorageID
-	guard, err := s.manager.AcquireExecution(storageID, snapshot.ConnectionRevision)
+	guard, err := s.manager.AcquireExecutionContext(ctx, storageID, snapshot.ConnectionRevision)
 	if err != nil {
+		if dispatchInterrupted(err) {
+			return ExecuteResponse{}, writeNotStarted(err)
+		}
 		return ExecuteResponse{}, err
 	}
 	defer guard.Release()
+	snapshot, err = s.previews.Get(previewID)
+	if err != nil {
+		return ExecuteResponse{}, err
+	}
+	if err := guard.ReserveRename("", snapshot.Sources); err != nil {
+		return ExecuteResponse{}, err
+	}
 
 	started := time.Now()
 	total := countChanged(snapshot.Response.Items)
@@ -244,14 +240,16 @@ func (s *ExecuteService) run(ctx context.Context, previewID string) (ExecuteResp
 	sources, err := s.revalidate(ctx, snapshot)
 	if err != nil {
 		// Revalidation only reads state; mark explicitly that no write started.
-		execErr = cloneFaultWithExecutionNotStarted(err)
+		if dispatchInterrupted(err) {
+			execErr = writeNotStarted(err)
+		} else {
+			execErr = cloneFaultWithExecutionNotStarted(err)
+		}
 		return ExecuteResponse{}, execErr
 	}
 	s.log(slog.LevelDebug, "Batch rename revalidation completed item_count=%d storage_id=%s operation_id=%s", len(sources), storageID, previewID)
 
-	s.previews.Consume(previewID)
-
-	resp, err := s.executeSnapshot(ctx, snapshot, sources)
+	resp, err := s.executeSnapshot(ctx, snapshot, sources, guard)
 	if err != nil {
 		execErr = err
 		return ExecuteResponse{}, err
@@ -326,9 +324,9 @@ func (s *ExecuteService) revalidate(ctx context.Context, snapshot PreviewSnapsho
 		byID[item.ID] = item
 	}
 	sources := make([]storage.FileItem, 0, len(snapshot.Request.FileIDs))
-	for _, fileID := range snapshot.Request.FileIDs {
+	for i, fileID := range snapshot.Request.FileIDs {
 		src, ok := byID[fileID]
-		if !ok {
+		if !ok || src.RenameResource != snapshot.Sources[i].RenameResource || src.RenameParent != snapshot.Sources[i].RenameParent {
 			s.invalidateParent(storageID, parent)
 			return nil, &fault.Error{
 				Code:    fault.PreviewExpired,
@@ -366,6 +364,7 @@ func (s *ExecuteService) executeSnapshot(
 	ctx context.Context,
 	snapshot PreviewSnapshot,
 	sources []storage.FileItem,
+	guard *storage.ExecutionGuard,
 ) (ExecuteResponse, error) {
 	items := make([]ExecuteItem, len(snapshot.Response.Items))
 	indexByID := make(map[string]int, len(snapshot.Response.Items))
@@ -389,6 +388,7 @@ func (s *ExecuteService) executeSnapshot(
 	}
 
 	if len(changed) == 0 {
+		s.previews.Consume(snapshot.PreviewID)
 		return buildExecuteResponse(snapshot.PreviewID, items), nil
 	}
 
@@ -398,6 +398,22 @@ func (s *ExecuteService) executeSnapshot(
 	}
 	defer lease.Release()
 	driver := lease.Driver()
+
+	if resolver, ok := driver.(storage.RenameParentResolver); ok {
+		parent := snapshot.Sources[0].ParentDirectory()
+		path, err := resolver.ResolveRenameParent(ctx, parent, sources[0].RenameParent.ID)
+		if err != nil {
+			if dispatchInterrupted(err) {
+				return ExecuteResponse{}, writeNotStarted(err)
+			}
+			return ExecuteResponse{}, cloneFaultWithExecutionNotStarted(err)
+		}
+		for i := range sources {
+			sources[i].ParentPath = path
+			sources[i].ParentLocation = &parent
+		}
+	}
+	s.previews.Consume(snapshot.PreviewID)
 
 	byID := make(map[string]storage.FileItem, len(sources))
 	for _, src := range sources {
@@ -445,266 +461,105 @@ func (s *ExecuteService) executeSnapshot(
 		p.Phase = PhaseRenaming
 	})
 
-	var outcomes map[string]batchOutcome
+	guard.InvalidateAliasCaches()
+	defer guard.InvalidateAliasCaches()
 	writeErr := s.directories.WithWrite(snapshot.Request.StorageID, snapshot.ConnectionRevision, scope, func() error {
-		var batchErr error
-		outcomes, batchErr = s.renameInBatches(ctx, driver, requests, recordProgress, observe)
-		return batchErr
+		return s.writeItems(ctx, driver, snapshot, requests, byID, items, indexByID, recordProgress, observe)
 	})
 	if writeErr != nil {
 		return ExecuteResponse{}, writeErr
 	}
-
-	for _, item := range changed {
-		idx := indexByID[item.FileID]
-		out := outcomes[item.FileID]
-		if out.err != nil {
-			recordExecuteFailure(&items[idx], out.err)
-		} else {
-			recordExecuteSuccess(&items[idx], *out.file)
-		}
-	}
-
 	return buildExecuteResponse(snapshot.PreviewID, items), nil
 }
 
-type batchOutcome struct {
-	file *storage.FileItem
-	err  *fault.Error
-}
-
-type batchResult struct {
-	groupIndex    int
-	count         int
-	outcomes      map[string]batchOutcome
-	unexpectedErr error
-}
-
-func (s *ExecuteService) renameInBatches(
+func (s *ExecuteService) writeItems(
 	ctx context.Context,
 	driver storage.Driver,
+	snapshot PreviewSnapshot,
 	requests []storage.RenameRequest,
+	sources map[string]storage.FileItem,
+	items []ExecuteItem,
+	indexByID map[string]int,
 	onProcessed func(int),
-	observe func(fileID string, file *storage.FileItem, err *fault.Error, targetConfirmed bool),
-) (map[string]batchOutcome, error) {
-	limits := driver.ExecutionLimits()
-	batchSize := limits.BatchSize
-	if batchSize <= 0 {
-		batchSize = 1
-	}
-	concurrency := limits.Concurrency
-	if concurrency <= 0 {
-		concurrency = 1
-	}
-	requestCount := len(requests)
-	if concurrency >= 2 && batchSize < requestCount && requestCount <= 2*batchSize {
-		batchSize = (requestCount + 1) / 2
-	}
+	observe func(string, *storage.FileItem, *fault.Error, bool),
+) error {
+	dispatch, cancel := context.WithTimeout(ctx, s.writeTimeout)
+	defer cancel()
+	op := s.writes.Operation(dispatch, driver.ProviderType(), scheduler.Connection{
+		ID: snapshot.Request.StorageID, Revision: snapshot.ConnectionRevision,
+	})
+	defer op.Stop()
 
-	writeCtx, cancelWrite := context.WithTimeout(ctx, s.writeTimeout)
-	defer cancelWrite()
-
-	outcomes := make(map[string]batchOutcome, requestCount)
-	doneCh := make(chan batchResult, concurrency)
-
-	var schedMu sync.Mutex
-	reconciling := make(map[int]struct{})
-	hasReconciling := func() bool {
-		schedMu.Lock()
-		defer schedMu.Unlock()
-		return len(reconciling) > 0
-	}
-	markReconciling := func(groupIndex int) {
-		schedMu.Lock()
-		reconciling[groupIndex] = struct{}{}
-		schedMu.Unlock()
-	}
-	clearReconciling := func(groupIndex int) {
-		schedMu.Lock()
-		delete(reconciling, groupIndex)
-		schedMu.Unlock()
-	}
-
-	offset := 0
-	inFlight := 0
-	stopped := false
-
-	startBatches := func() {
-		for !stopped && !hasReconciling() && inFlight < concurrency && offset < requestCount && writeCtx.Err() == nil {
-			end := min(offset+batchSize, requestCount)
-			batch := requests[offset:end]
-			groupIndex := offset/batchSize + 1
-			offset = end
-			inFlight++
-
-			s.log(
-				slog.LevelDebug,
-				"Rename group started provider=%s group=%d item_count=%d in_flight=%d",
-				driver.ProviderType(), groupIndex, len(batch), inFlight,
-			)
-
-			go func(idx int, reqs []storage.RenameRequest) {
-				started := time.Now()
-				var onUnknown func()
-				if concurrency >= 2 {
-					onUnknown = func() { markReconciling(idx) }
+	results := make([]itemWriteResult[storage.FileItem], len(requests))
+	var next atomic.Int64
+	var workers sync.WaitGroup
+	for range min(op.Parallelism(), len(requests)) {
+		workers.Go(func() {
+			for !op.Done() {
+				i := int(next.Add(1)) - 1
+				if i >= len(requests) {
+					return
 				}
-				batchOutcomes, unexpectedErr := s.safeRenameMany(writeCtx, driver, reqs, onUnknown, observe)
-				s.log(
-					slog.LevelDebug,
-					"Rename group finished provider=%s group=%d item_count=%d duration_ms=%.2f",
-					driver.ProviderType(), idx, len(reqs), elapsedMS(started),
-				)
-				doneCh <- batchResult{
-					groupIndex:    idx,
-					count:         len(reqs),
-					outcomes:      batchOutcomes,
-					unexpectedErr: unexpectedErr,
+				req := requests[i]
+				outcome := runItemWrite(op, req, func(ctx context.Context) (storage.FileItem, error) {
+					return driver.RenameItem(ctx, sources[req.FileID], req.NewName)
+				}, driver.GetMetadata, func(file storage.FileItem) string { return file.Name }, observe, s.logger)
+				results[i] = outcome
+				if outcome.err != nil {
+					if !dispatchInterrupted(outcome.err) {
+						op.Stop()
+					}
+					return
 				}
-			}(groupIndex, batch)
-		}
-	}
-
-	drainRemaining := func() {
-		for inFlight > 0 {
-			res := <-doneCh
-			inFlight--
-			clearReconciling(res.groupIndex)
-		}
-	}
-
-	startBatches()
-	if inFlight == 0 && offset < requestCount && writeCtx.Err() != nil {
-		return nil, writeCtx.Err()
-	}
-
-	for inFlight > 0 {
-		first := <-doneCh
-		completed := []batchResult{first}
-	drainReady:
-		for len(completed) < inFlight {
-			select {
-			case next := <-doneCh:
-				completed = append(completed, next)
-			default:
-				break drainReady
+				onProcessed(1)
 			}
-		}
-		// Collect every group completed in this turn in group-index order before refilling.
-		slices.SortFunc(completed, func(a, b batchResult) int {
-			return cmp.Compare(a.groupIndex, b.groupIndex)
 		})
-
-		var unexpectedErr error
-		for _, res := range completed {
-			inFlight--
-			clearReconciling(res.groupIndex)
-			if res.unexpectedErr != nil {
-				if unexpectedErr == nil {
-					unexpectedErr = res.unexpectedErr
-				}
-				continue
-			}
-			if unexpectedErr != nil {
-				continue
-			}
-			for fileID, out := range res.outcomes {
-				outcomes[fileID] = out
-				if isUnknownFault(out.err) {
-					stopped = true
-				}
-			}
-			if onProcessed != nil {
-				onProcessed(res.count)
-			}
-		}
-		if unexpectedErr != nil {
-			drainRemaining()
-			return nil, unexpectedErr
-		}
-		if writeCtx.Err() != nil {
-			if inFlight > 0 || offset < requestCount {
-				drainRemaining()
-				return nil, writeCtx.Err()
-			}
-			break
-		}
-		startBatches()
 	}
+	workers.Wait()
 
-	for _, req := range requests[offset:] {
-		outcomes[req.FileID] = batchOutcome{err: notAttemptedError()}
-	}
-	return outcomes, nil
-}
-
-func (s *ExecuteService) safeRenameMany(
-	ctx context.Context,
-	driver storage.Driver,
-	reqs []storage.RenameRequest,
-	onUnknown func(),
-	observe func(fileID string, file *storage.FileItem, err *fault.Error, targetConfirmed bool),
-) (outcomes map[string]batchOutcome, unexpectedErr error) {
-	defer func() {
-		if r := recover(); r != nil {
-			outcomes = nil
-			unexpectedErr = fmt.Errorf("rename batch panicked: %v", r)
-		}
-	}()
-
-	raw := driver.RenameMany(ctx, reqs)
-	outcomes = make(map[string]batchOutcome, len(reqs))
-	hasUnknown := false
-
-	for _, req := range reqs {
-		out, ok := raw[req.FileID]
-		var bo batchOutcome
-		if !ok || (out.File == nil && out.Err == nil) {
-			bo = batchOutcome{
-				err: &fault.Error{
-					Code:    fault.RenameOutcomeUnknown,
-					Message: "Rename batch did not return an outcome for this item",
-				},
-			}
-		} else if out.Err != nil {
-			var fe *fault.Error
-			if !asFault(out.Err, &fe) {
-				return nil, out.Err
-			}
-			bo = batchOutcome{err: fe}
-		} else {
-			bo = batchOutcome{file: out.File}
-		}
-		if isUnknownFault(bo.err) {
-			hasUnknown = true
-		}
-		outcomes[req.FileID] = bo
-	}
-
-	if hasUnknown && onUnknown != nil {
-		// Pause dispatching new groups BEFORE starting metadata verification reads.
-		onUnknown()
-	}
-
-	for _, req := range reqs {
-		cur := outcomes[req.FileID]
-		resolvedFile, resolvedErr := resolveOutcome(
-			ctx,
-			driver.GetMetadata,
-			func(f storage.FileItem) string { return f.Name },
-			req,
-			cur.file,
-			cur.err,
-			observe,
-			false,
-			s.logger,
-		)
-		outcomes[req.FileID] = batchOutcome{
-			file: resolvedFile,
-			err:  resolvedErr,
+	attempted, unprocessed, unknown := false, false, false
+	var unexpected error
+	for _, result := range results {
+		attempted = attempted || result.attempted
+		unknown = unknown || isUnknownFault(result.fault)
+		unprocessed = unprocessed || (result.file == nil && result.fault == nil)
+		if result.err != nil && !dispatchInterrupted(result.err) && unexpected == nil {
+			unexpected = result.err
 		}
 	}
-	return outcomes, nil
+	if !attempted && unprocessed {
+		if unexpected != nil {
+			return unexpected
+		}
+		return writeNotStarted(dispatch.Err())
+	}
+
+	stopReason := writeStopped
+	switch {
+	case unknown:
+		stopReason = string(fault.RenameOutcomeUnknown)
+	case errors.Is(dispatch.Err(), context.DeadlineExceeded):
+		stopReason = writeDeadline
+	case unexpected != nil:
+		stopReason = string(fault.Internal)
+	}
+	if unexpected != nil {
+		s.log(slog.LevelError, "Rename dispatch interrupted storage_id=%s operation_id=%s",
+			snapshot.Request.StorageID, snapshot.PreviewID)
+	}
+	for i, req := range requests {
+		item := &items[indexByID[req.FileID]]
+		result := results[i]
+		switch {
+		case result.fault != nil:
+			recordExecuteFailure(item, result.fault)
+		case result.file != nil:
+			recordExecuteSuccess(item, *result.file)
+		default:
+			recordExecuteFailure(item, notAttemptedError(stopReason))
+		}
+	}
+	return nil
 }
 
 func recordExecuteFailure(item *ExecuteItem, fe *fault.Error) {

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSettings(t *testing.T) {
@@ -38,6 +39,10 @@ func TestSettings(t *testing.T) {
 		cfg.StorageRedirectURI != "http://localhost:8000/auth/storage/callback" || cfg.DirectoryListings != (CacheSettings{600, 30, 64}) {
 		t.Fatalf("defaults: %+v", cfg)
 	}
+	if cfg.RenameWrites["local"].MaxConcurrency != 10 || cfg.RenameWrites["onedrive"].MinInterval != 200*time.Millisecond ||
+		cfg.RenameWrites["google_drive"].MaxConcurrency != 4 {
+		t.Fatalf("provider write defaults: %+v", cfg.RenameWrites)
+	}
 	write := func(path, data string) {
 		t.Helper()
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
@@ -47,6 +52,12 @@ func TestSettings(t *testing.T) {
 	write(filepath.Join(parent, ".env"), "APP_NAME=root\nSTORAGE_REDIRECT_URI=http://parent.test/callback\nFRONTEND_ORIGIN=http://root.test\n")
 	write(filepath.Join(backend, ".env"), "export app_name='backend name' # comment\nFRONTEND_ORIGIN=http://backend.test\n")
 	write(filepath.Join(backend, "cache.toml"), "[directory_listings]\nttl=12\nempty_ttl=0.25\nmax_entries=3\n")
+	providers := filepath.Join(backend, "providers")
+	if err := os.Mkdir(providers, 0700); err != nil {
+		t.Fatal(err)
+	}
+	oneDrive := filepath.Join(providers, "onedrive.toml")
+	write(oneDrive, "[rename]\nmax_concurrency=6\n")
 	t.Setenv("FRONTEND_ORIGIN", "http://env.test")
 	cfg, err = Load(backend)
 	if err != nil {
@@ -58,6 +69,14 @@ func TestSettings(t *testing.T) {
 	}
 	if _, err := os.Stat(cfg.StorageStateFile); !os.IsNotExist(err) {
 		t.Fatalf("loading config touched state: %v", err)
+	}
+	if policy := cfg.RenameWrites["onedrive"]; policy.MaxConcurrency != 6 || policy.MinInterval != 200*time.Millisecond {
+		t.Fatalf("partial provider override: %+v", policy)
+	}
+	write(oneDrive, "[rename]\nmin_interval=\"-1ms\"\n")
+	if _, err := Load(backend); err == nil || !strings.Contains(err.Error(), "onedrive.toml") ||
+		!strings.Contains(err.Error(), "rename.min_interval") {
+		t.Fatalf("expected provider and field in config error, got %v", err)
 	}
 }
 

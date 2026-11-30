@@ -28,7 +28,7 @@ func TestShutdownDrainsStartedRequest(t *testing.T) {
 	})}
 	server.RegisterOnShutdown(func() { close(shuttingDown) })
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, server, listener) }()
+	go func() { done <- serve(ctx, server, listener, nil) }()
 	result := make(chan string, 1)
 	go func() {
 		client := http.Client{Timeout: 5 * time.Second}

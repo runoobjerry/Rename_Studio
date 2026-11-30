@@ -1,16 +1,12 @@
 package onedrive
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
@@ -29,8 +25,7 @@ type ClientOptions struct {
 	Logger     *logging.Logger
 }
 
-// Client wraps *cloud.Client with Microsoft Graph JSON encoding, error mapping,
-// and batch sub-response throttling diagnostics.
+// Client wraps *cloud.Client with Microsoft Graph JSON decoding and error mapping.
 type Client struct {
 	*cloud.Client
 }
@@ -55,82 +50,19 @@ func NewClient(auth storage.AuthService, opts ClientOptions) *Client {
 	}
 }
 
-// DoJSON sends a Microsoft Graph request and decodes the response object directly into out.
-// Non-object or unreadable 2xx payloads map to RenameOutcomeUnknown when writing is true.
-func (c *Client) DoJSON(
-	ctx context.Context,
-	method string,
-	endpoint string,
-	reqBody any,
-	writing bool,
-	out any,
-	budget *cloud.RetryBudget,
-) error {
-	var body []byte
-	var headers map[string]string
-	if reqBody != nil {
-		encoded, err := json.Marshal(reqBody)
-		if err != nil {
-			return err
-		}
-		body = encoded
-		headers = map[string]string{"Content-Type": "application/json"}
-	}
-
-	resp, err := c.Do(ctx, cloud.Request{
-		Method:  method,
-		URL:     endpoint,
-		Headers: headers,
-		Body:    body,
-		Writing: writing,
-		Budget:  budget,
-	})
+func (c *Client) getJSON(ctx context.Context, endpoint string, out any) error {
+	resp, err := c.Do(ctx, cloud.Request{Method: http.MethodGet, URL: endpoint})
 	if err != nil {
 		return err
 	}
-
 	if err := cloud.DecodeJSONObject(resp.Body, out); err != nil {
-		if writing {
-			return &fault.Error{
-				Code:    fault.RenameOutcomeUnknown,
-				Message: "Microsoft Graph returned an unreadable write response",
-				Cause:   err,
-			}
-		}
 		return &fault.Error{
-			Code:    fault.Provider,
-			Message: "Microsoft Graph returned invalid data",
+			Code: fault.Provider, Message: "Microsoft Graph returned invalid data",
 			Details: map[string]any{"provider_type": ProviderType},
 			Cause:   fmt.Errorf("%w: %v", errInvalidGraphJSON, err),
 		}
 	}
 	return nil
-}
-
-// RecordBatchThrottle inspects Graph $batch sub-responses for 429 statuses and extends
-// the shared connection cooldown accordingly.
-func (c *Client) RecordBatchThrottle(responses []*batchSubResponse, attempt int) {
-	count := 0
-	var longestDelay time.Duration
-	for _, sub := range responses {
-		if sub == nil {
-			continue
-		}
-		status, ok := sub.statusCode()
-		if !ok || status != http.StatusTooManyRequests {
-			continue
-		}
-		delay := c.RetryDelay(sub.retryAfterHeader(), attempt)
-		c.Cooldown().Defer(delay)
-		count++
-		if delay > longestDelay {
-			longestDelay = delay
-		}
-	}
-	if count > 0 {
-		c.Log(slog.LevelWarn, "Provider group throttled status=429 item_count=%d retry_after_ms=%.0f error_code=RATE_LIMIT_ERROR",
-			count, float64(longestDelay)/float64(time.Millisecond))
-	}
 }
 
 type graphErrorEnvelope struct {
@@ -208,64 +140,4 @@ func MapGraphError(status int, codes []string) *fault.Error {
 		Message: spec.message,
 		Details: details,
 	}
-}
-
-type batchRequest struct {
-	Requests []batchSubRequest `json:"requests"`
-}
-
-type batchSubRequest struct {
-	ID      string            `json:"id"`
-	Method  string            `json:"method"`
-	URL     string            `json:"url"`
-	Headers map[string]string `json:"headers,omitempty"`
-	Body    any               `json:"body,omitempty"`
-}
-
-type batchResponse struct {
-	Responses []*batchSubResponse `json:"responses"`
-}
-
-type batchSubResponse struct {
-	ID      json.RawMessage `json:"id"`
-	Status  json.RawMessage `json:"status"`
-	Headers map[string]any  `json:"headers"`
-	Body    json.RawMessage `json:"body"`
-}
-
-func (r *batchSubResponse) idString() (string, bool) {
-	trimmed := bytes.TrimSpace(r.ID)
-	if len(trimmed) == 0 {
-		return "", false
-	}
-	if trimmed[0] == '"' {
-		var s string
-		if err := json.Unmarshal(trimmed, &s); err != nil {
-			return "", false
-		}
-		return s, true
-	}
-	if n, err := strconv.ParseInt(string(trimmed), 10, 64); err == nil {
-		return strconv.FormatInt(n, 10), true
-	}
-	return "", false
-}
-
-func (r *batchSubResponse) statusCode() (int, bool) {
-	n, err := strconv.Atoi(string(bytes.TrimSpace(r.Status)))
-	if err != nil {
-		return 0, false
-	}
-	return n, true
-}
-
-func (r *batchSubResponse) retryAfterHeader() string {
-	for k, v := range r.Headers {
-		if strings.EqualFold(k, "Retry-After") {
-			if s, ok := v.(string); ok {
-				return s
-			}
-		}
-	}
-	return ""
 }

@@ -1,15 +1,12 @@
 package googledrive_test
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"mime"
-	"mime/multipart"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -30,6 +27,7 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider/googledrive"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider/local"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/statefile"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
@@ -108,84 +106,10 @@ func makeFilePage(files []map[string]any, overrides map[string]any) *http.Respon
 	return jsonResp(http.StatusOK, body)
 }
 
-type batchOutcomeSpec struct {
-	index  int
-	status int
-	body   any
-}
-
-func makeBatchHTTPResponse(outcomes []batchOutcomeSpec, reverse bool) *http.Response {
-	ordered := slices.Clone(outcomes)
-	if reverse {
-		slices.Reverse(ordered)
-	}
-	var buf bytes.Buffer
-	for _, out := range ordered {
-		rawBody, _ := json.Marshal(out.body)
-		fmt.Fprintf(&buf,
-			"--test-boundary\r\nContent-Type: application/http\r\nContent-ID: <response-%d>\r\n\r\nHTTP/1.1 %d Result\r\nContent-Type: application/json\r\nRetry-After: 0\r\n\r\n%s\r\n",
-			out.index, out.status, rawBody,
-		)
-	}
-	buf.WriteString("--test-boundary--\r\n")
-	return &http.Response{
-		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": []string{"multipart/mixed; boundary=test-boundary"}},
-		Body:       io.NopCloser(bytes.NewReader(buf.Bytes())),
-	}
-}
-
 type recordedRequest struct {
 	Method string
 	Path   string
 	Query  url.Values
-	Body   []byte
-	Header http.Header
-}
-
-type parsedBatchReq struct {
-	Method string
-	URL    *url.URL
-	Body   []byte
-}
-
-func parseIncomingBatch(t *testing.T, contentType string, body []byte) []parsedBatchReq {
-	t.Helper()
-	mt, params, err := mime.ParseMediaType(contentType)
-	if err != nil || mt != "multipart/mixed" {
-		t.Fatalf("expected multipart/mixed request, got %q (%v)", contentType, err)
-	}
-	reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
-	var out []parsedBatchReq
-	for idx := 0; ; idx++ {
-		part, err := reader.NextPart()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			t.Fatalf("read incoming batch part: %v", err)
-		}
-		if gotID := part.Header.Get("Content-ID"); gotID != strconv.Itoa(idx) {
-			t.Fatalf("part %d Content-ID=%q, want %d", idx, gotID, idx)
-		}
-		raw, err := io.ReadAll(part)
-		_ = part.Close()
-		if err != nil {
-			t.Fatalf("read part body: %v", err)
-		}
-		req, err := http.ReadRequest(bufio.NewReader(bytes.NewReader(raw)))
-		if err != nil {
-			t.Fatalf("parse embedded HTTP request: %v", err)
-		}
-		reqBody, _ := io.ReadAll(req.Body)
-		_ = req.Body.Close()
-		out = append(out, parsedBatchReq{
-			Method: req.Method,
-			URL:    req.URL,
-			Body:   bytes.TrimSpace(reqBody),
-		})
-	}
-	return out
 }
 
 func cloneFileMap(src map[string]any) map[string]any {
@@ -219,9 +143,8 @@ type mockDriveServer struct {
 	files       map[string]map[string]any
 	pages       map[string]*http.Response
 	requests    []recordedRequest
-	writes      [][]writePair
+	writes      []writePair
 	rejectOnce  map[string]int
-	failTargets map[string]bool
 	dynamicList bool
 }
 
@@ -237,18 +160,15 @@ func newMockDriveServer(t *testing.T, files []map[string]any, dynamicList bool) 
 		files:       fileMap,
 		pages:       make(map[string]*http.Response),
 		rejectOnce:  make(map[string]int),
-		failTargets: make(map[string]bool),
 		dynamicList: dynamicList,
 	}
 }
 
-func (s *mockDriveServer) record(r *http.Request, body []byte) {
+func (s *mockDriveServer) record(r *http.Request) {
 	s.requests = append(s.requests, recordedRequest{
 		Method: r.Method,
 		Path:   r.URL.Path,
 		Query:  r.URL.Query(),
-		Body:   slices.Clone(body),
-		Header: r.Header.Clone(),
 	})
 }
 
@@ -263,7 +183,7 @@ func (s *mockDriveServer) handle(r *http.Request) (*http.Response, error) {
 }
 
 func (s *mockDriveServer) handleLocked(r *http.Request, body []byte) (*http.Response, error) {
-	s.record(r, body)
+	s.record(r)
 	if r.URL.Host != "www.googleapis.com" {
 		s.t.Errorf("unexpected host %q", r.URL.Host)
 	}
@@ -279,20 +199,14 @@ func (s *mockDriveServer) handleLocked(r *http.Request, body []byte) (*http.Resp
 			s.t.Errorf("invalid PATCH body: %s", body)
 		}
 		newName := payload["name"]
-		s.writes = append(s.writes, []writePair{{fileID: fileID, name: newName}})
+		s.writes = append(s.writes, writePair{fileID: fileID, name: newName})
 		status := http.StatusOK
 		if rej, ok := s.rejectOnce[fileID]; ok {
 			delete(s.rejectOnce, fileID)
 			status = rej
 		}
-		if s.failTargets[newName] {
-			status = http.StatusForbidden
-		}
 		if status != http.StatusOK {
 			reason := "rateLimitExceeded"
-			if s.failTargets[newName] {
-				reason = "insufficientFilePermissions"
-			}
 			return jsonResp(status, map[string]any{"error": map[string]any{"errors": []map[string]any{{"reason": reason}}}}), nil
 		}
 		f := cloneFileMap(s.files[fileID])
@@ -300,81 +214,6 @@ func (s *mockDriveServer) handleLocked(r *http.Request, body []byte) (*http.Resp
 		f["modifiedTime"] = "2026-10-18T02:00:00Z"
 		s.files[fileID] = f
 		return jsonResp(http.StatusOK, f), nil
-
-	case http.MethodPost:
-		if r.URL.String() != googledrive.BatchURL {
-			s.t.Errorf("unexpected POST URL %s", r.URL)
-		}
-		parts := parseIncomingBatch(s.t, r.Header.Get("Content-Type"), body)
-		if len(parts) > 0 && parts[0].Method == http.MethodPatch {
-			if len(parts) > googledrive.WriteBatchSize {
-				s.t.Errorf("write batch size %d exceeded %d", len(parts), googledrive.WriteBatchSize)
-			}
-			var writes []writePair
-			outcomes := make([]batchOutcomeSpec, 0, len(parts))
-			for idx, part := range parts {
-				if part.Method != http.MethodPatch || !strings.HasPrefix(part.URL.Path, "/drive/v3/files/") {
-					s.t.Errorf("invalid write batch part: %s %s", part.Method, part.URL)
-				}
-				q := part.URL.Query()
-				if q.Get("supportsAllDrives") != "false" || q.Get("fields") == "" {
-					s.t.Errorf("invalid write part query: %v", q)
-				}
-				fileID, _ := url.PathUnescape(strings.TrimPrefix(part.URL.EscapedPath(), "/drive/v3/files/"))
-				var payload map[string]string
-				_ = json.Unmarshal(part.Body, &payload)
-				newName := payload["name"]
-				writes = append(writes, writePair{fileID: fileID, name: newName})
-				status := http.StatusOK
-				if rej, ok := s.rejectOnce[fileID]; ok {
-					delete(s.rejectOnce, fileID)
-					status = rej
-				}
-				if s.failTargets[newName] {
-					status = http.StatusForbidden
-				}
-				var resBody any
-				if status == http.StatusOK {
-					f := cloneFileMap(s.files[fileID])
-					f["name"] = newName
-					f["modifiedTime"] = "2026-10-18T02:00:00Z"
-					s.files[fileID] = f
-					resBody = f
-				} else {
-					reason := "rateLimitExceeded"
-					if s.failTargets[newName] {
-						reason = "insufficientFilePermissions"
-					}
-					resBody = map[string]any{"error": map[string]any{"errors": []map[string]any{{"reason": reason}}}}
-				}
-				outcomes = append(outcomes, batchOutcomeSpec{index: idx, status: status, body: resBody})
-			}
-			s.writes = append(s.writes, writes)
-			return makeBatchHTTPResponse(outcomes, true), nil
-		}
-
-		// Metadata GET batch.
-		if len(parts) > googledrive.ReadBatchSize {
-			s.t.Errorf("read batch size %d exceeded %d", len(parts), googledrive.ReadBatchSize)
-		}
-		outcomes := make([]batchOutcomeSpec, 0, len(parts))
-		for idx, part := range parts {
-			if part.Method != http.MethodGet || !strings.HasPrefix(part.URL.Path, "/drive/v3/files/") {
-				s.t.Errorf("invalid metadata batch part: %s %s", part.Method, part.URL)
-			}
-			q := part.URL.Query()
-			if q.Get("supportsAllDrives") != "false" || !strings.Contains(q.Get("fields"), "canRename") {
-				s.t.Errorf("invalid metadata part query: %v", q)
-			}
-			fileID, _ := url.PathUnescape(strings.TrimPrefix(part.URL.EscapedPath(), "/drive/v3/files/"))
-			f, ok := s.files[fileID]
-			if !ok {
-				outcomes = append(outcomes, batchOutcomeSpec{index: idx, status: http.StatusNotFound, body: map[string]any{"error": map[string]any{"message": "not found"}}})
-			} else {
-				outcomes = append(outcomes, batchOutcomeSpec{index: idx, status: http.StatusOK, body: f})
-			}
-		}
-		return makeBatchHTTPResponse(outcomes, true), nil
 
 	case http.MethodGet:
 		if r.URL.Path == "/drive/v3/files" {
@@ -821,14 +660,14 @@ func TestGoogleListingFailureNeverReturnsPartialDirectory(t *testing.T) {
 	}
 }
 
-func TestGoogleMetadataBatchesKeepOrderReuseAncestorsAndEnforceBoundaries(t *testing.T) {
+func TestGoogleMetadataReadsKeepOrderReuseAncestorsAndEnforceBoundaries(t *testing.T) {
 	rootID := "root-id"
 	leftID := "left"
 	rightID := "right"
 	left := makeDriveFile(leftID, "same", &rootID, googledrive.FolderMIME, nil)
 	right := makeDriveFile(rightID, "same", &rootID, googledrive.FolderMIME, nil)
 
-	count := googledrive.ReadBatchSize + 1
+	count := 7
 	files := []map[string]any{left, right}
 	for i := range count {
 		p := &rightID
@@ -838,37 +677,84 @@ func TestGoogleMetadataBatchesKeepOrderReuseAncestorsAndEnforceBoundaries(t *tes
 		files = append(files, makeDriveFile(strconv.Itoa(i), fmt.Sprintf("file-%d", i), p, "text/plain", nil))
 	}
 	srv := newMockDriveServer(t, files, false)
-	drv := newTestDriver(srv.handle, nil, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var readMu sync.Mutex
+	var active, peak int
+	started := make(chan struct{}, count)
+	release := make(chan struct{})
+	drv := newTestDriver(func(r *http.Request) (*http.Response, error) {
+		id := strings.TrimPrefix(r.URL.Path, "/drive/v3/files/")
+		if _, err := strconv.Atoi(id); err != nil {
+			return srv.handle(r)
+		}
+		readMu.Lock()
+		active++
+		peak = max(peak, active)
+		readMu.Unlock()
+		defer func() {
+			readMu.Lock()
+			active--
+			readMu.Unlock()
+		}()
+		started <- struct{}{}
+		select {
+		case <-release:
+			return srv.handle(r)
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+	}, nil, nil)
 
 	requested := make([]string, count)
 	for i := range count {
 		requested[i] = strconv.Itoa(count - 1 - i)
 	}
-	items, err := drv.GetMetadataMany(context.Background(), requested)
+	requested = append(requested, requested[0])
+	released := make(chan error, 1)
+	go func() {
+		defer close(release)
+		for range 3 {
+			select {
+			case <-started:
+			case <-ctx.Done():
+				released <- ctx.Err()
+				return
+			}
+		}
+		released <- nil
+	}()
+	items, err := drv.GetMetadataMany(ctx, requested)
+	if releaseErr := <-released; releaseErr != nil {
+		t.Fatalf("expected three concurrent file reads: %v", releaseErr)
+	}
 	if err != nil {
 		t.Fatal(err)
+	}
+	if peak != 3 {
+		t.Fatalf("peak concurrent file reads=%d, want 3", peak)
 	}
 	gotIDs := make([]string, len(items))
 	for i, item := range items {
 		gotIDs[i] = item.ID
 	}
 	if !reflect.DeepEqual(gotIDs, requested) {
-		t.Fatalf("order mismatch: got first 5 %v want %v", gotIDs[:5], requested[:5])
+		t.Fatalf("order mismatch: got %v want %v", gotIDs, requested)
 	}
 
-	var batchSizes []int
+	reads := make(map[string]int)
 	for _, req := range srv.requests {
-		if req.Method == http.MethodPost {
-			parts := parseIncomingBatch(t, req.Header.Get("Content-Type"), req.Body)
-			batchSizes = append(batchSizes, len(parts))
+		if req.Method != http.MethodGet {
+			t.Fatalf("expected direct GET, got %s %s", req.Method, req.Path)
+		}
+		reads[strings.TrimPrefix(req.Path, "/drive/v3/files/")]++
+	}
+	for _, id := range append([]string{"root", leftID, rightID}, requested...) {
+		if reads[id] != 1 {
+			t.Fatalf("reads for %q = %d, want 1", id, reads[id])
 		}
 	}
-	wantSizes := []int{googledrive.ReadBatchSize, 1, 2}
-	if !reflect.DeepEqual(batchSizes, wantSizes) {
-		t.Fatalf("batch sizes=%v want=%v", batchSizes, wantSizes)
-	}
 
-	// Boundary checks inside metadata batch.
 	for _, failure := range []string{"outside_root", "shared_drive", "trashed", "wrong_id", "nonfolder_parent"} {
 		t.Run(failure, func(t *testing.T) {
 			first := makeDriveFile("first", "first", &rootID, "text/plain", nil)
@@ -887,184 +773,14 @@ func TestGoogleMetadataBatchesKeepOrderReuseAncestorsAndEnforceBoundaries(t *tes
 			}
 			subSrv := newMockDriveServer(t, []map[string]any{first, second}, false)
 			subDrv := newTestDriver(func(r *http.Request) (*http.Response, error) {
-				if r.Method == http.MethodPost {
-					return makeBatchHTTPResponse([]batchOutcomeSpec{
-						{index: 0, status: http.StatusOK, body: first},
-						{index: 1, status: http.StatusOK, body: second},
-					}, false), nil
+				if r.URL.Path == "/drive/v3/files/second" && failure == "wrong_id" {
+					return jsonResp(http.StatusOK, second), nil
 				}
 				return subSrv.handle(r)
 			}, nil, nil)
-			if _, err := subDrv.GetMetadataMany(context.Background(), []string{"first", "second"}); err == nil {
-				t.Fatalf("expected boundary failure for %s", failure)
-			}
-		})
-	}
-}
-
-func TestGoogleMalformedBatchRejectsPartialAndRecordsLaterCooldown(t *testing.T) {
-	rootID := "root-id"
-	failures := []string{"not_multipart", "missing", "duplicate", "unexpected", "bad_http", "bad_json", "truncated"}
-
-	for _, failure := range failures {
-		t.Run(failure, func(t *testing.T) {
-			clk := newStepClock(time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC))
-			first := makeDriveFile("first", "first", &rootID, "text/plain", nil)
-			second := makeDriveFile("second", "second", &rootID, "text/plain", nil)
-			srv := newMockDriveServer(t, []map[string]any{first, second}, false)
-
-			drv := newTestDriver(func(r *http.Request) (*http.Response, error) {
-				if r.Method != http.MethodPost {
-					return srv.handle(r)
-				}
-				if failure == "not_multipart" {
-					return jsonResp(http.StatusOK, map[string]any{"files": []any{first, second}}), nil
-				}
-				outcomes := []batchOutcomeSpec{
-					{index: 0, status: http.StatusOK, body: first},
-					{index: 1, status: http.StatusOK, body: second},
-				}
-				switch failure {
-				case "missing":
-					outcomes = outcomes[:1]
-				case "duplicate":
-					outcomes[1] = batchOutcomeSpec{index: 0, status: http.StatusOK, body: second}
-				case "unexpected":
-					outcomes[1] = batchOutcomeSpec{index: 2, status: http.StatusOK, body: second}
-				case "bad_json":
-					outcomes[1] = batchOutcomeSpec{index: 1, status: http.StatusTooManyRequests, body: map[string]any{"error": map[string]any{"errors": []map[string]any{{"reason": "rateLimitExceeded"}}}}}
-				}
-				resp := makeBatchHTTPResponse(outcomes, false)
-				raw, _ := io.ReadAll(resp.Body)
-				switch failure {
-				case "bad_http":
-					raw = bytes.Replace(raw, []byte("HTTP/1.1 200"), []byte("INVALID 200"), 1)
-				case "bad_json":
-					firstBytes, _ := json.Marshal(first)
-					raw = bytes.Replace(raw, firstBytes, []byte("not-json"), 1)
-					raw = bytes.ReplaceAll(raw, []byte("Retry-After: 0"), []byte("Retry-After: 60"))
-				case "truncated":
-					raw = bytes.TrimSuffix(raw, []byte("--test-boundary--\r\n"))
-				}
-				resp.Body = io.NopCloser(bytes.NewReader(raw))
-				return resp, nil
-			}, nil, clk)
-
-			_, err := drv.GetMetadataMany(context.Background(), []string{"first", "second"})
-			var fe *fault.Error
-			if !errors.As(err, &fe) || fe.Code != fault.Provider {
-				t.Fatalf("expected PROVIDER_ERROR for %s, got %v", failure, err)
-			}
-
-			if failure == "bad_json" {
-				// Earlier malformed 200 part must not prevent later 429 part from extending cooldown.
-				done := make(chan error, 1)
-				go func() {
-					_, callErr := drv.GetSingleMetadata(context.Background(), "root-id")
-					done <- callErr
-				}()
-				if wait := clk.NextWait(t); wait != 60*time.Second {
-					t.Fatalf("expected 60s cooldown wait, got %v", wait)
-				}
-				clk.Advance(60 * time.Second)
-				if err := <-done; err != nil {
-					t.Fatalf("post-cooldown call failed: %v", err)
-				}
-			}
-		})
-	}
-}
-
-func TestGoogleMetadataBatchRetriesOnlyFailedPartsAndAppliesConnectionCooldown(t *testing.T) {
-	rootID := "root-id"
-	for _, status := range []int{401, 403, 429, 503} {
-		t.Run(strconv.Itoa(status), func(t *testing.T) {
-			clk := newStepClock(time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC))
-			first := makeDriveFile("first", "first", &rootID, "text/plain", nil)
-			second := makeDriveFile("second", "second", &rootID, "text/plain", nil)
-			peerFile := makeDriveFile("peer", "peer", &rootID, "text/plain", nil)
-			srv := newMockDriveServer(t, []map[string]any{first, second, peerFile}, false)
-			auth := &fakeDriveAuth{}
-
-			var mu sync.Mutex
-			var batches [][]string
-			drv := newTestDriver(func(r *http.Request) (*http.Response, error) {
-				if r.Method != http.MethodPost {
-					return srv.handle(r)
-				}
-				body, _ := io.ReadAll(r.Body)
-				parts := parseIncomingBatch(t, r.Header.Get("Content-Type"), body)
-				ids := make([]string, len(parts))
-				for i, p := range parts {
-					ids[i], _ = url.PathUnescape(strings.TrimPrefix(p.URL.EscapedPath(), "/drive/v3/files/"))
-				}
-				mu.Lock()
-				batches = append(batches, ids)
-				callNum := len(batches)
-				mu.Unlock()
-				if callNum == 1 {
-					resp := makeBatchHTTPResponse([]batchOutcomeSpec{
-						{index: 0, status: http.StatusOK, body: first},
-						{index: 1, status: status, body: map[string]any{"error": map[string]any{"errors": []map[string]any{{"reason": "userRateLimitExceeded"}}}}},
-					}, false)
-					if status == 403 || status == 429 {
-						raw, _ := io.ReadAll(resp.Body)
-						raw = bytes.ReplaceAll(raw, []byte("Retry-After: 0"), []byte("Retry-After: 60"))
-						resp.Body = io.NopCloser(bytes.NewReader(raw))
-					}
-					return resp, nil
-				}
-				return makeBatchHTTPResponse([]batchOutcomeSpec{{index: 0, status: http.StatusOK, body: second}}, false), nil
-			}, auth, clk)
-
-			var items []storage.FileItem
-			var err error
-			if status == 403 || status == 429 {
-				doneMain := make(chan struct{})
-				go func() {
-					items, err = drv.GetMetadataMany(context.Background(), []string{"first", "second"})
-					close(doneMain)
-				}()
-				if wait := clk.NextWait(t); wait != 60*time.Second {
-					t.Fatalf("expected 60s wait, got %v", wait)
-				}
-				donePeer := make(chan error, 1)
-				go func() {
-					_, pErr := drv.GetSingleMetadata(context.Background(), "peer")
-					donePeer <- pErr
-				}()
-				if wait := clk.NextWait(t); wait != 60*time.Second {
-					t.Fatalf("peer should also wait 60s on shared cooldown, got %v", wait)
-				}
-				// Separate driver instance must not be blocked by this connection's cooldown.
-				otherDrv := newTestDriver(srv.handle, nil, nil)
-				if otherItem, oErr := otherDrv.GetSingleMetadata(context.Background(), "peer"); oErr != nil || otherItem.ID != "peer" {
-					t.Fatalf("separate driver should succeed immediately: %+v %v", otherItem, oErr)
-				}
-				clk.Advance(60 * time.Second)
-				<-doneMain
-				if pErr := <-donePeer; pErr != nil {
-					t.Fatalf("peer failed after cooldown: %v", pErr)
-				}
-			} else {
-				items, err = drv.GetMetadataMany(context.Background(), []string{"first", "second"})
-			}
-			if err != nil {
-				t.Fatalf("GetMetadataMany failed: %v", err)
-			}
-			if len(items) != 2 || items[0].ID != "first" || items[1].ID != "second" {
-				t.Fatalf("unexpected items: %+v", items)
-			}
-			wantBatches := [][]string{{"first", "second"}, {"second"}}
-			if !reflect.DeepEqual(batches, wantBatches) {
-				t.Fatalf("batches=%v want=%v", batches, wantBatches)
-			}
-			wantRefreshes := int32(0)
-			if status == 401 {
-				wantRefreshes = 1
-			}
-			if auth.refreshes.Load() != wantRefreshes {
-				t.Fatalf("refreshes=%d want=%d", auth.refreshes.Load(), wantRefreshes)
+			items, err := subDrv.GetMetadataMany(context.Background(), []string{"first", "second"})
+			if err == nil || items != nil {
+				t.Fatalf("expected boundary error without partial results, got items=%v err=%v", items, err)
 			}
 		})
 	}
@@ -1408,244 +1124,6 @@ func TestGoogleNamePolicyAndSingleRenameContract(t *testing.T) {
 	}
 }
 
-func TestGoogleWriteBatchRetriesUnknownStopBoundsPreflightAndAmbiguity(t *testing.T) {
-	rootID := "root-id"
-
-	// 1. Write batch retries only explicitly refused parts (401/403 rateLimit/429).
-	for _, status := range []int{401, 403, 429} {
-		t.Run(fmt.Sprintf("retry_part_%d", status), func(t *testing.T) {
-			clk := newStepClock(time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC))
-			srv := newMockDriveServer(t, []map[string]any{
-				makeDriveFile("a", "A", &rootID, "text/plain", nil),
-				makeDriveFile("b", "B", &rootID, "text/plain", nil),
-			}, true)
-			srv.rejectOnce["b"] = status
-			auth := &fakeDriveAuth{}
-			drv := newTestDriver(func(r *http.Request) (*http.Response, error) {
-				resp, hErr := srv.handle(r)
-				if hErr == nil && (status == 403 || status == 429) && r.Method == http.MethodPost {
-					raw, _ := io.ReadAll(resp.Body)
-					srv.mu.Lock()
-					firstWrite := len(srv.writes) == 1
-					srv.mu.Unlock()
-					if bytes.Contains(raw, []byte("Retry-After: 0")) && firstWrite {
-						raw = bytes.ReplaceAll(raw, []byte("Retry-After: 0"), []byte("Retry-After: 60"))
-					}
-					resp.Body = io.NopCloser(bytes.NewReader(raw))
-				}
-				return resp, hErr
-			}, auth, clk)
-
-			var out map[string]storage.RenameOutcome
-			if status == 403 || status == 429 {
-				done := make(chan struct{})
-				go func() {
-					out = drv.RenameMany(context.Background(), []storage.RenameRequest{
-						{FileID: "a", NewName: "AA"},
-						{FileID: "b", NewName: "BB"},
-					})
-					close(done)
-				}()
-				if wait := clk.NextWait(t); wait != 60*time.Second {
-					t.Fatalf("expected 60s wait, got %v", wait)
-				}
-				clk.Advance(60 * time.Second)
-				<-done
-			} else {
-				out = drv.RenameMany(context.Background(), []storage.RenameRequest{
-					{FileID: "a", NewName: "AA"},
-					{FileID: "b", NewName: "BB"},
-				})
-			}
-			if out["a"].Err != nil || out["a"].File.Name != "AA" || out["b"].Err != nil || out["b"].File.Name != "BB" {
-				t.Fatalf("unexpected outcomes: %+v", out)
-			}
-			wantWrites := [][]writePair{
-				{{fileID: "a", name: "AA"}, {fileID: "b", name: "BB"}},
-				{{fileID: "b", name: "BB"}},
-			}
-			if !reflect.DeepEqual(srv.writes, wantWrites) {
-				t.Fatalf("writes=%+v want=%+v", srv.writes, wantWrites)
-			}
-		})
-	}
-
-	// 2. Write part retry is bounded (401 -> 2 attempts, 429 -> 4 attempts).
-	for _, tc := range []struct {
-		status   int
-		wantCode fault.Code
-		attempts int
-	}{
-		{401, fault.Authentication, 2},
-		{429, fault.RateLimit, 4},
-	} {
-		t.Run(fmt.Sprintf("bounded_%d", tc.status), func(t *testing.T) {
-			srv := newMockDriveServer(t, []map[string]any{makeDriveFile("a", "A", &rootID, "text/plain", nil)}, true)
-			drv := newTestDriver(func(r *http.Request) (*http.Response, error) {
-				if r.Method == http.MethodPost {
-					srv.mu.Lock()
-					srv.rejectOnce["a"] = tc.status
-					srv.mu.Unlock()
-				}
-				return srv.handle(r)
-			}, nil, nil)
-			out := drv.RenameMany(context.Background(), []storage.RenameRequest{{FileID: "a", NewName: "AA"}})
-			var fe *fault.Error
-			if !errors.As(out["a"].Err, &fe) || fe.Code != tc.wantCode {
-				t.Fatalf("expected %s, got %v", tc.wantCode, out["a"].Err)
-			}
-			if len(srv.writes) != tc.attempts {
-				t.Fatalf("attempts=%d want=%d", len(srv.writes), tc.attempts)
-			}
-		})
-	}
-
-	// 3. Unknown part prevents retrying other refused parts and preserves their real error.
-	t.Run("unknown_prevents_retry", func(t *testing.T) {
-		srv := newMockDriveServer(t, []map[string]any{
-			makeDriveFile("a", "A", &rootID, "text/plain", nil),
-			makeDriveFile("b", "B", &rootID, "text/plain", nil),
-		}, true)
-		srv.rejectOnce = map[string]int{"a": 503, "b": 429}
-		out := newTestDriver(srv.handle, nil, nil).RenameMany(context.Background(), []storage.RenameRequest{
-			{FileID: "a", NewName: "AA"},
-			{FileID: "b", NewName: "BB"},
-		})
-		var feA, feB *fault.Error
-		if !errors.As(out["a"].Err, &feA) || feA.Code != fault.RenameOutcomeUnknown {
-			t.Fatalf("expected RENAME_OUTCOME_UNKNOWN for a, got %v", out["a"].Err)
-		}
-		if !errors.As(out["b"].Err, &feB) || feB.Code != fault.RateLimit {
-			t.Fatalf("expected RATE_LIMIT_ERROR for b, got %v", out["b"].Err)
-		}
-		if len(srv.writes) != 1 {
-			t.Fatalf("expected 1 write batch, got %d", len(srv.writes))
-		}
-	})
-
-	// 4. 41-item split into [40, 1] keeping successes and permanent failures.
-	t.Run("split_41_items", func(t *testing.T) {
-		mimes := []string{"text/plain", googledrive.FolderMIME, "application/vnd.google-apps.document"}
-		files := make([]map[string]any, 41)
-		reqs := make([]storage.RenameRequest, 41)
-		for i := range 41 {
-			id := strconv.Itoa(i)
-			files[i] = makeDriveFile(id, fmt.Sprintf("old-%d", i), &rootID, mimes[i%len(mimes)], nil)
-			reqs[i] = storage.RenameRequest{FileID: id, NewName: fmt.Sprintf("new-%d", i)}
-		}
-		srv := newMockDriveServer(t, files, true)
-		srv.failTargets["new-1"] = true
-		out := newTestDriver(srv.handle, nil, nil).RenameMany(context.Background(), reqs)
-		if len(srv.writes) != 2 || len(srv.writes[0]) != 40 || len(srv.writes[1]) != 1 {
-			t.Fatalf("expected [40, 1] write batches, got %d batches", len(srv.writes))
-		}
-		var fe *fault.Error
-		if !errors.As(out["1"].Err, &fe) || fe.Code != fault.PermissionDenied {
-			t.Fatalf("expected PERMISSION_DENIED for item 1, got %v", out["1"].Err)
-		}
-		for i := range 41 {
-			if i == 1 {
-				continue
-			}
-			id := strconv.Itoa(i)
-			if out[id].Err != nil || out[id].File.Name != fmt.Sprintf("new-%d", i) {
-				t.Fatalf("item %s failed unexpectedly: %+v", id, out[id])
-			}
-		}
-	})
-
-	// 5. Preflight enforces scope and permissions without writing.
-	for _, kind := range []string{"root", "shortcut", "readonly", "outside", "shared", "trashed"} {
-		t.Run("preflight_"+kind, func(t *testing.T) {
-			item := makeDriveFile("item", "Old", &rootID, "text/plain", nil)
-			switch kind {
-			case "shortcut":
-				item["mimeType"] = googledrive.ShortcutMIME
-			case "readonly":
-				item["capabilities"] = map[string]any{"canRename": false}
-			case "outside":
-				item["parents"] = []string{}
-			case "shared":
-				item["driveId"] = "shared-drive"
-			case "trashed":
-				item["trashed"] = true
-			}
-			srv := newMockDriveServer(t, []map[string]any{item}, true)
-			targetID := "item"
-			if kind == "root" {
-				targetID = "root-id"
-			}
-			out := newTestDriver(srv.handle, nil, nil).RenameMany(context.Background(), []storage.RenameRequest{{FileID: targetID, NewName: "New"}})
-			if out[targetID].Err == nil || len(srv.writes) != 0 {
-				t.Fatalf("preflight %s should fail without writes: out=%+v writes=%d", kind, out[targetID], len(srv.writes))
-			}
-		})
-	}
-
-	// 6. Ambiguous write responses never replay.
-	for _, faultKind := range []string{"outer_503", "part_503", "malformed", "missing_part", "wrong_id", "moved"} {
-		t.Run("ambiguous_"+faultKind, func(t *testing.T) {
-			srv := newMockDriveServer(t, []map[string]any{
-				makeDriveFile("a", "A", &rootID, "text/plain", nil),
-				makeDriveFile("b", "B", &rootID, "text/plain", nil),
-			}, true)
-			drv := newTestDriver(func(r *http.Request) (*http.Response, error) {
-				var body []byte
-				if r.Body != nil {
-					body, _ = io.ReadAll(r.Body)
-					r.Body = io.NopCloser(bytes.NewReader(body))
-				}
-				resp, hErr := srv.handle(r)
-				if r.Method != http.MethodPost || !bytes.Contains(body, []byte("\r\nPATCH ")) {
-					return resp, hErr
-				}
-				switch faultKind {
-				case "outer_503":
-					return textResp(http.StatusServiceUnavailable, ""), nil
-				case "malformed":
-					return textResp(http.StatusOK, "Response lost"), nil
-				case "part_503":
-					return makeBatchHTTPResponse([]batchOutcomeSpec{
-						{index: 0, status: http.StatusServiceUnavailable, body: map[string]any{}},
-						{index: 1, status: http.StatusOK, body: srv.files["b"]},
-					}, false), nil
-				case "missing_part":
-					return makeBatchHTTPResponse([]batchOutcomeSpec{
-						{index: 1, status: http.StatusOK, body: srv.files["b"]},
-					}, false), nil
-				case "wrong_id":
-					d := cloneFileMap(srv.files["a"])
-					d["id"] = "other"
-					return makeBatchHTTPResponse([]batchOutcomeSpec{
-						{index: 0, status: http.StatusOK, body: d},
-						{index: 1, status: http.StatusOK, body: srv.files["b"]},
-					}, false), nil
-				case "moved":
-					d := cloneFileMap(srv.files["a"])
-					d["parents"] = []string{"elsewhere"}
-					return makeBatchHTTPResponse([]batchOutcomeSpec{
-						{index: 0, status: http.StatusOK, body: d},
-						{index: 1, status: http.StatusOK, body: srv.files["b"]},
-					}, false), nil
-				}
-				return resp, hErr
-			}, nil, nil)
-
-			out := drv.RenameMany(context.Background(), []storage.RenameRequest{
-				{FileID: "a", NewName: "AA"},
-				{FileID: "b", NewName: "BB"},
-			})
-			var fe *fault.Error
-			if !errors.As(out["a"].Err, &fe) || fe.Code != fault.RenameOutcomeUnknown {
-				t.Fatalf("expected RENAME_OUTCOME_UNKNOWN for %s, got %v", faultKind, out["a"].Err)
-			}
-			if len(srv.writes) != 1 {
-				t.Fatalf("ambiguous write replayed: writes=%d", len(srv.writes))
-			}
-		})
-	}
-}
-
 func TestGoogleRenameServicesIntegrationAndLostWriteReconciliation(t *testing.T) {
 	rootID := "root-id"
 
@@ -1664,7 +1142,7 @@ func TestGoogleRenameServicesIntegrationAndLostWriteReconciliation(t *testing.T)
 			return resp, err
 		}, nil, nil)
 		sid, mgr, dirs := setupDriveServices(t, drv, false)
-		singleSvc := rename.NewSingleRenameService(mgr, dirs, rename.SingleOptions{})
+		singleSvc := rename.NewSingleRenameService(mgr, dirs, scheduler.New(nil), rename.SingleOptions{})
 		res, err := singleSvc.Execute(context.Background(), sid, rename.SingleExecuteRequest{
 			OperationID:  "op-1",
 			Revision:     1,
@@ -1705,7 +1183,7 @@ func TestGoogleRenameServicesIntegrationAndLostWriteReconciliation(t *testing.T)
 			sid, mgr, dirs := setupDriveServices(t, drv, false)
 			store := rename.NewPreviewStore(rename.StoreOptions{})
 			previewSvc := rename.NewPreviewService(mgr, dirs, mapEngine{names: tc.names}, store, rename.ServiceOptions{})
-			execSvc := rename.NewExecuteService(mgr, dirs, store, previewSvc, rename.ExecuteOptions{})
+			execSvc := rename.NewExecuteService(mgr, dirs, store, previewSvc, scheduler.New(nil), rename.ExecuteOptions{})
 			rootLoc := storage.RootLocation()
 			prev, err := previewSvc.Preview(context.Background(), rename.PreviewRequest{
 				StorageID: sid,
@@ -1743,7 +1221,7 @@ func TestGoogleRenameServicesIntegrationAndLostWriteReconciliation(t *testing.T)
 			sid, mgr, dirs := setupDriveServices(t, drv, true)
 			store := rename.NewPreviewStore(rename.StoreOptions{})
 			previewSvc := rename.NewPreviewService(mgr, dirs, mapEngine{}, store, rename.ServiceOptions{})
-			execSvc := rename.NewExecuteService(mgr, dirs, store, previewSvc, rename.ExecuteOptions{})
+			execSvc := rename.NewExecuteService(mgr, dirs, store, previewSvc, scheduler.New(nil), rename.ExecuteOptions{})
 
 			folderLoc := storage.IDLocation(folderID)
 			rootLoc := storage.RootLocation()
@@ -1785,112 +1263,65 @@ func TestGoogleRenameServicesIntegrationAndLostWriteReconciliation(t *testing.T)
 		})
 	}
 
-	// 4. 81-item lost write reconciliation without replay (recoverable vs unreadable).
+	folderID := "folder"
 	for _, unreadable := range []bool{false, true} {
-		name := "reconcile_recovered"
+		name := "recovered"
 		if unreadable {
-			name = "reconcile_unreadable"
+			name = "unreadable"
 		}
 		t.Run(name, func(t *testing.T) {
-			files := make([]map[string]any, 81)
-			fileIDs := make([]string, 81)
-			nameMap := make(map[string]string, 81)
-			for i := range 81 {
-				id := strconv.Itoa(i)
-				fileIDs[i] = id
-				files[i] = makeDriveFile(id, "old-"+id, &rootID, "text/plain", nil)
-				nameMap["old-"+id] = "new-" + id
-			}
-			srv := newMockDriveServer(t, files, true)
-			var lostMu sync.Mutex
-			lostIDs := make(map[string]bool)
-
+			srv := newMockDriveServer(t, []map[string]any{
+				makeDriveFile(folderID, "Folder", &rootID, googledrive.FolderMIME, nil),
+				makeDriveFile("a", "A", &folderID, "text/plain", nil),
+				makeDriveFile("b", "B", &folderID, "text/plain", nil),
+			}, true)
 			drv := newTestDriver(func(r *http.Request) (*http.Response, error) {
-				if unreadable && r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/drive/v3/files/") {
-					id := strings.TrimPrefix(r.URL.Path, "/drive/v3/files/")
-					lostMu.Lock()
-					isLost := lostIDs[id]
-					lostMu.Unlock()
-					if isLost {
-						return jsonResp(http.StatusNotFound, map[string]any{"error": map[string]any{"message": "not found"}}), nil
-					}
-				}
-				var body []byte
-				if r.Body != nil {
-					body, _ = io.ReadAll(r.Body)
-					r.Body = io.NopCloser(bytes.NewReader(body))
+				if unreadable && r.Method == http.MethodGet && r.URL.Path == "/drive/v3/files/a" {
+					return jsonResp(http.StatusNotFound, map[string]any{"error": map[string]any{"message": "not found"}}), nil
 				}
 				resp, err := srv.handle(r)
-				if r.Method == http.MethodPost && bytes.Contains(body, []byte("\r\nPATCH ")) {
-					lostMu.Lock()
-					if len(lostIDs) == 0 {
-						srv.mu.Lock()
-						lastBatch := srv.writes[len(srv.writes)-1]
-						srv.mu.Unlock()
-						for _, wp := range lastBatch {
-							lostIDs[wp.fileID] = true
-						}
-						lostMu.Unlock()
-						return nil, errors.New("Response lost after commit")
-					}
-					lostMu.Unlock()
+				if r.Method == http.MethodPatch && r.URL.Path == "/drive/v3/files/a" {
+					_ = resp.Body.Close()
+					return nil, errors.New("response lost after commit")
 				}
 				return resp, err
 			}, nil, nil)
 
 			sid, mgr, dirs := setupDriveServices(t, drv, false)
 			store := rename.NewPreviewStore(rename.StoreOptions{})
-			previewSvc := rename.NewPreviewService(mgr, dirs, mapEngine{names: nameMap}, store, rename.ServiceOptions{})
-			execSvc := rename.NewExecuteService(mgr, dirs, store, previewSvc, rename.ExecuteOptions{})
-			rootLoc := storage.RootLocation()
-			prev, err := previewSvc.Preview(context.Background(), rename.PreviewRequest{
-				StorageID: sid,
-				Location:  &rootLoc,
-				FileIDs:   fileIDs,
+			engine := mapEngine{names: map[string]string{"A": "AA", "B": "BB"}}
+			previewSvc := rename.NewPreviewService(mgr, dirs, engine, store, rename.ServiceOptions{})
+			execSvc := rename.NewExecuteService(mgr, dirs, store, previewSvc, scheduler.New(nil), rename.ExecuteOptions{})
+			parent := storage.IDLocation(folderID)
+			prev, err := previewSvc.Preview(t.Context(), rename.PreviewRequest{
+				StorageID: sid, Location: &parent, FileIDs: []string{"a", "b"},
 			})
+			if err != nil || !prev.Valid {
+				t.Fatalf("preview: %+v %v", prev, err)
+			}
+			res, err := execSvc.Execute(t.Context(), prev.PreviewID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			res, err := execSvc.Execute(context.Background(), prev.PreviewID)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			// Every attempted file must be written at most once (never replayed).
-			counts := make(map[string]int)
-			for _, batch := range srv.writes {
-				for _, wp := range batch {
-					counts[wp.fileID]++
-				}
-			}
-			for id, c := range counts {
-				if c != 1 {
-					t.Fatalf("file %s written %d times (replayed)", id, c)
-				}
-			}
-
-			var batchLens []int
-			for _, batch := range srv.writes {
-				batchLens = append(batchLens, len(batch))
-			}
+			want := []writePair{{fileID: "a", name: "AA"}}
 			if unreadable {
-				if !reflect.DeepEqual(batchLens, []int{40, 40}) {
-					t.Fatalf("expected [40, 40] write batches when unreadable, got %v", batchLens)
-				}
-				if res.Status != rename.ExecutionIncomplete || res.Counts.Renamed != 40 || res.Counts.Unknown != 40 || res.Counts.Skipped != 1 {
-					t.Fatalf("unexpected unreadable counts: status=%s counts=%+v", res.Status, res.Counts)
-				}
-				last := res.Items[len(res.Items)-1]
-				if last.Status != rename.StatusSkipped || last.Details["reason"] != "RENAME_NOT_ATTEMPTED" {
-					t.Fatalf("last item should be skipped with RENAME_NOT_ATTEMPTED: %+v", last)
+				if res.Counts != (rename.ResultCounts{Unknown: 1, Skipped: 1}) ||
+					res.Items[1].Details["reason"] != "RENAME_NOT_ATTEMPTED" {
+					t.Fatalf("expected unknown and unattempted items: %+v", res)
 				}
 			} else {
-				if res.Status != rename.ExecutionCompleted || !reflect.DeepEqual(batchLens, []int{40, 40, 1}) {
-					t.Fatalf("expected completed [40, 40, 1], got status=%s batches=%v", res.Status, batchLens)
+				want = append(want, writePair{fileID: "b", name: "BB"})
+				if res.Status != rename.ExecutionCompleted ||
+					res.Items[0].CurrentFile == nil || res.Items[0].CurrentFile.Path != "Folder/AA" ||
+					res.Items[1].CurrentFile == nil || res.Items[1].CurrentFile.Path != "Folder/BB" {
+					t.Fatalf("expected both complete file results: %+v", res)
 				}
 			}
+			if !slices.Equal(srv.writes, want) {
+				t.Fatalf("PATCH attempts = %+v, want %+v", srv.writes, want)
+			}
 			prog, err := execSvc.Progress(prev.PreviewID)
-			if err != nil || prog.Processed != 81 {
+			if err != nil || prog.Processed != 2 {
 				t.Fatalf("unexpected progress: %+v %v", prog, err)
 			}
 		})

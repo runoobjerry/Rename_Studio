@@ -2,14 +2,13 @@ package rename
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
-	"sync"
 	"time"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/directory"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
@@ -27,13 +26,14 @@ type SingleRenameService struct {
 	directories  DirectoryService
 	logger       *logging.Logger
 	writeTimeout time.Duration
-	activeWG     sync.WaitGroup
+	writes       *scheduler.Scheduler
 }
 
 // NewSingleRenameService constructs a SingleRenameService.
 func NewSingleRenameService(
 	manager StorageManager,
 	directories DirectoryService,
+	writes *scheduler.Scheduler,
 	opts SingleOptions,
 ) *SingleRenameService {
 	writeTimeout := defaultWriteTimeout
@@ -45,6 +45,7 @@ func NewSingleRenameService(
 		directories:  directories,
 		logger:       opts.Logger,
 		writeTimeout: writeTimeout,
+		writes:       writes,
 	}
 }
 
@@ -57,23 +58,7 @@ func (s *SingleRenameService) log(level slog.Level, format string, args ...any) 
 // Wait blocks until all in-flight single renames have finished draining and
 // released their guards, or until ctx expires.
 func (s *SingleRenameService) Wait(ctx context.Context) error {
-	done := make(chan struct{})
-	go func() {
-		s.activeWG.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-type singleOutcome struct {
-	file          *storage.RenameFile
-	err           *fault.Error
-	unexpectedErr error
+	return s.writes.Wait(ctx)
 }
 
 type singleResult struct {
@@ -89,11 +74,14 @@ func (s *SingleRenameService) Execute(
 	storageID string,
 	req SingleExecuteRequest,
 ) (SingleExecuteResponse, error) {
+	accepted, finish, err := s.writes.Accept(ctx)
+	if err != nil {
+		return SingleExecuteResponse{}, writeNotStarted(err)
+	}
 	done := make(chan singleResult, 1)
-	s.activeWG.Add(1)
 	go func() {
-		defer s.activeWG.Done()
-		resp, err := s.run(context.WithoutCancel(ctx), storageID, req)
+		defer finish()
+		resp, err := s.run(accepted, storageID, req)
 		done <- singleResult{resp: resp, err: err}
 	}()
 	select {
@@ -110,11 +98,17 @@ func (s *SingleRenameService) run(
 	req SingleExecuteRequest,
 ) (SingleExecuteResponse, error) {
 	// StorageManager guards both batch execution and connection mutations.
-	guard, err := s.manager.AcquireExecution(storageID, req.Revision)
+	guard, err := s.manager.AcquireExecutionContext(ctx, storageID, req.Revision)
 	if err != nil {
+		if dispatchInterrupted(err) {
+			return SingleExecuteResponse{}, writeNotStarted(err)
+		}
 		return SingleExecuteResponse{}, err
 	}
 	defer guard.Release()
+	if err := guard.ReserveRename(req.FileID, nil); err != nil {
+		return SingleExecuteResponse{}, err
+	}
 
 	def, err := s.manager.ProviderDefinition(storageID)
 	if err != nil {
@@ -154,19 +148,25 @@ func (s *SingleRenameService) run(
 		}
 	}
 
-	var outcome singleOutcome
+	guard.InvalidateAliasCaches()
+	defer guard.InvalidateAliasCaches()
+	var outcome itemWriteResult[storage.RenameFile]
 	writeErr := s.directories.WithWrite(storageID, req.Revision, scope, func() error {
 		writeCtx, cancelWrite := context.WithTimeout(ctx, s.writeTimeout)
 		defer cancelWrite()
-
-		outcome = s.runSingleWrite(writeCtx, driver, storage.RenameRequest{
-			FileID:  req.FileID,
-			NewName: req.TargetName,
-		}, observe)
-		if outcome.unexpectedErr != nil {
-			return outcome.unexpectedErr
+		op := s.writes.Operation(writeCtx, driver.ProviderType(), scheduler.Connection{
+			ID: storageID, Revision: req.Revision,
+		})
+		defer op.Stop()
+		outcome = runItemWrite(op, storage.RenameRequest{
+			FileID: req.FileID, NewName: req.TargetName,
+		}, func(ctx context.Context) (storage.RenameFile, error) {
+			return driver.RenameSingle(ctx, req.FileID, req.TargetName)
+		}, driver.GetSingleMetadata, func(file storage.RenameFile) string { return file.Name }, observe, s.logger)
+		if dispatchInterrupted(outcome.err) {
+			return writeNotStarted(outcome.err)
 		}
-		return nil
+		return outcome.err
 	})
 	if writeErr != nil {
 		return SingleExecuteResponse{}, writeErr
@@ -179,8 +179,8 @@ func (s *SingleRenameService) run(
 		Status:       StatusFailed,
 	}
 	var execStatus ExecutionStatus
-	if outcome.err != nil {
-		fe := outcome.err
+	if outcome.fault != nil {
+		fe := outcome.fault
 		item.Status = failureStatus(fe)
 		msg := fe.Message
 		code := fe.Code
@@ -215,42 +215,4 @@ func (s *SingleRenameService) run(
 		Counts:      countsFromSingleItems(items),
 		Items:       items,
 	}, nil
-}
-
-func (s *SingleRenameService) runSingleWrite(
-	ctx context.Context,
-	driver storage.Driver,
-	req storage.RenameRequest,
-	observe func(fileID string, file *storage.RenameFile, err *fault.Error, targetConfirmed bool),
-) (res singleOutcome) {
-	defer func() {
-		if r := recover(); r != nil {
-			res = singleOutcome{unexpectedErr: fmt.Errorf("single rename panicked: %v", r)}
-		}
-	}()
-
-	var filePtr *storage.RenameFile
-	var fe *fault.Error
-	renamed, err := driver.RenameSingle(ctx, req.FileID, req.NewName)
-	if err != nil {
-		if !asFault(err, &fe) {
-			return singleOutcome{unexpectedErr: err}
-		}
-	} else {
-		fileCopy := renamed
-		filePtr = &fileCopy
-	}
-
-	resolvedFile, resolvedErr := resolveOutcome(
-		ctx,
-		driver.GetSingleMetadata,
-		func(f storage.RenameFile) string { return f.Name },
-		req,
-		filePtr,
-		fe,
-		observe,
-		true,
-		s.logger,
-	)
-	return singleOutcome{file: resolvedFile, err: resolvedErr}
 }

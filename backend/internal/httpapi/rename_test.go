@@ -20,6 +20,7 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/folderpicker"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/statefile"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
@@ -445,9 +446,6 @@ func TestSingleRenameHTTPContract(t *testing.T) {
 type unknownHTTPDriver struct{}
 
 func (unknownHTTPDriver) ProviderType() string { return "mock" }
-func (unknownHTTPDriver) ExecutionLimits() storage.ExecutionLimits {
-	return storage.ExecutionLimits{BatchSize: 20, Concurrency: 1}
-}
 func (unknownHTTPDriver) ReadDirectory(context.Context, storage.Location, storage.DirectoryReadOptions) (storage.DirectoryListing, error) {
 	loc := storage.RootLocation()
 	itemLoc := storage.PathLocation("old.txt")
@@ -477,28 +475,28 @@ func (unknownHTTPDriver) GetMetadataMany(context.Context, []string) ([]storage.F
 func (unknownHTTPDriver) GetSingleMetadata(context.Context, string) (storage.RenameFile, error) {
 	return storage.RenameFile{}, &fault.Error{Code: fault.PermissionDenied, Message: "Confirmation unavailable"}
 }
-func (unknownHTTPDriver) Rename(context.Context, string, string) (storage.FileItem, error) {
-	return storage.FileItem{}, &fault.Error{
-		Code:    fault.RenameOutcomeUnknown,
-		Message: "Local rename completed but confirmation metadata could not be read",
-	}
+func (unknownHTTPDriver) Rename(ctx context.Context, _, _ string) (storage.FileItem, error) {
+	err := scheduler.Attempt(ctx, nil, func(context.Context) error {
+		return &fault.Error{
+			Code:    fault.RenameOutcomeUnknown,
+			Message: "Local rename completed but confirmation metadata could not be read",
+		}
+	})
+	return storage.FileItem{}, err
 }
 func (d unknownHTTPDriver) RenameSingle(ctx context.Context, id, newName string) (storage.RenameFile, error) {
 	_, err := d.Rename(ctx, id, newName)
 	return storage.RenameFile{}, err
 }
-func (d unknownHTTPDriver) RenameMany(ctx context.Context, reqs []storage.RenameRequest) map[string]storage.RenameOutcome {
-	out := make(map[string]storage.RenameOutcome, len(reqs))
-	for _, r := range reqs {
-		_, err := d.Rename(ctx, r.FileID, r.NewName)
-		out[r.FileID] = storage.RenameOutcome{Err: err}
-	}
-	return out
+func (d unknownHTTPDriver) RenameItem(ctx context.Context, source storage.FileItem, newName string) (storage.FileItem, error) {
+	return d.Rename(ctx, source.ID, newName)
 }
-func (unknownHTTPDriver) ValidateName(string) *storage.NameValidationIssue                     { return nil }
-func (unknownHTTPDriver) ValidateTargetName(storage.FileItem, string) *storage.NameValidationIssue { return nil }
-func (unknownHTTPDriver) NormalizeName(name string) string                                     { return name }
-func (unknownHTTPDriver) Close() error                                                         { return nil }
+func (unknownHTTPDriver) ValidateName(string) *storage.NameValidationIssue { return nil }
+func (unknownHTTPDriver) ValidateTargetName(storage.FileItem, string) *storage.NameValidationIssue {
+	return nil
+}
+func (unknownHTTPDriver) NormalizeName(name string) string { return name }
+func (unknownHTTPDriver) Close() error                     { return nil }
 
 func newMockRenameServer(t *testing.T, drv storage.Driver, log io.Writer) (*Server, *storage.Manager, *rename.ExecuteService, *rename.SingleRenameService) {
 	t.Helper()
@@ -544,8 +542,9 @@ func newMockRenameServer(t *testing.T, drv storage.Driver, log io.Writer) (*Serv
 	})
 	dirs := directory.NewService(mgr, dirCache, directory.ServiceOptions{Logger: logger})
 	prevSvc := rename.NewPreviewService(mgr, dirs, rename.RegistryEngine{Registry: ruleReg}, previews, rename.ServiceOptions{Logger: logger})
-	execSvc := rename.NewExecuteService(mgr, dirs, previews, prevSvc, rename.ExecuteOptions{Logger: logger})
-	singleSvc := rename.NewSingleRenameService(mgr, dirs, rename.SingleOptions{Logger: logger})
+	writes := scheduler.New(nil)
+	execSvc := rename.NewExecuteService(mgr, dirs, previews, prevSvc, writes, rename.ExecuteOptions{Logger: logger})
+	singleSvc := rename.NewSingleRenameService(mgr, dirs, writes, rename.SingleOptions{Logger: logger})
 	picker := folderpicker.NewService(mgr, tmp, nil)
 	s := New(origin, mgr, dirs, ruleReg, picker, RenameServices{
 		Store:   previews,
@@ -628,9 +627,6 @@ func (d *disconnectMockDriver) resetGate() {
 }
 
 func (d *disconnectMockDriver) ProviderType() string { return "mock" }
-func (d *disconnectMockDriver) ExecutionLimits() storage.ExecutionLimits {
-	return storage.ExecutionLimits{BatchSize: 1, Concurrency: 1}
-}
 func (d *disconnectMockDriver) ReadDirectory(context.Context, storage.Location, storage.DirectoryReadOptions) (storage.DirectoryListing, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -671,7 +667,16 @@ func (d *disconnectMockDriver) GetSingleMetadata(ctx context.Context, id string)
 	}
 	return item.ToRenameFile(), nil
 }
-func (d *disconnectMockDriver) Rename(_ context.Context, id, newName string) (storage.FileItem, error) {
+func (d *disconnectMockDriver) Rename(ctx context.Context, id, newName string) (storage.FileItem, error) {
+	var item storage.FileItem
+	err := scheduler.Attempt(ctx, nil, func(context.Context) error {
+		item = d.rename(id, newName)
+		return nil
+	})
+	return item, err
+}
+
+func (d *disconnectMockDriver) rename(id, newName string) storage.FileItem {
 	d.mu.Lock()
 	started := d.started
 	release := d.release
@@ -688,7 +693,7 @@ func (d *disconnectMockDriver) Rename(_ context.Context, id, newName string) (st
 	loc := storage.PathLocation(newName)
 	item.Location = &loc
 	d.items[id] = item
-	return storage.CloneFileItem(item), nil
+	return storage.CloneFileItem(item)
 }
 func (d *disconnectMockDriver) RenameSingle(ctx context.Context, id, newName string) (storage.RenameFile, error) {
 	item, err := d.Rename(ctx, id, newName)
@@ -697,22 +702,15 @@ func (d *disconnectMockDriver) RenameSingle(ctx context.Context, id, newName str
 	}
 	return item.ToRenameFile(), nil
 }
-func (d *disconnectMockDriver) RenameMany(ctx context.Context, reqs []storage.RenameRequest) map[string]storage.RenameOutcome {
-	out := make(map[string]storage.RenameOutcome, len(reqs))
-	for _, r := range reqs {
-		item, err := d.Rename(ctx, r.FileID, r.NewName)
-		if err != nil {
-			out[r.FileID] = storage.RenameOutcome{Err: err}
-			continue
-		}
-		out[r.FileID] = storage.RenameOutcome{File: &item}
-	}
-	return out
+func (d *disconnectMockDriver) RenameItem(ctx context.Context, source storage.FileItem, newName string) (storage.FileItem, error) {
+	return d.Rename(ctx, source.ID, newName)
 }
-func (d *disconnectMockDriver) ValidateName(string) *storage.NameValidationIssue                     { return nil }
-func (d *disconnectMockDriver) ValidateTargetName(storage.FileItem, string) *storage.NameValidationIssue { return nil }
-func (d *disconnectMockDriver) NormalizeName(name string) string                                     { return name }
-func (d *disconnectMockDriver) Close() error                                                         { return nil }
+func (d *disconnectMockDriver) ValidateName(string) *storage.NameValidationIssue { return nil }
+func (d *disconnectMockDriver) ValidateTargetName(storage.FileItem, string) *storage.NameValidationIssue {
+	return nil
+}
+func (d *disconnectMockDriver) NormalizeName(name string) string { return name }
+func (d *disconnectMockDriver) Close() error                     { return nil }
 
 func TestExecuteContinuesAfterHTTPClientDisconnect(t *testing.T) {
 	var logBuf bytes.Buffer

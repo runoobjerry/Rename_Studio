@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/pelletier/go-toml/v2"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
 )
 
 type Settings struct {
@@ -18,6 +20,7 @@ type Settings struct {
 	StorageStateFile   string
 	StorageRedirectURI string
 	DirectoryListings  CacheSettings
+	RenameWrites       map[string]scheduler.Limits
 }
 
 type CacheSettings struct {
@@ -76,6 +79,10 @@ func Load(backendDir string) (Settings, error) {
 	if err != nil {
 		return Settings{}, fmt.Errorf("invalid cache.toml: %w", err)
 	}
+	writes, err := readRenameWrites(filepath.Join(root, "providers"))
+	if err != nil {
+		return Settings{}, err
+	}
 	return Settings{
 		AppName:            get("APP_NAME", "Rename_Studio"),
 		LocalStorageRoot:   local,
@@ -83,7 +90,65 @@ func Load(backendDir string) (Settings, error) {
 		StorageStateFile:   get("STORAGE_STATE_FILE", filepath.Join(root, "settings.json")),
 		StorageRedirectURI: get("STORAGE_REDIRECT_URI", "http://localhost:8000/auth/storage/callback"),
 		DirectoryListings:  cache,
+		RenameWrites:       writes,
 	}, nil
+}
+
+func readRenameWrites(dir string) (map[string]scheduler.Limits, error) {
+	defaults := map[string]scheduler.Limits{
+		"local":        {MaxConcurrency: 10},
+		"onedrive":     {MaxConcurrency: 2, MinInterval: 200 * time.Millisecond},
+		"google_drive": {MaxConcurrency: 4, MinInterval: 100 * time.Millisecond},
+	}
+	for _, provider := range []string{"local", "onedrive", "google_drive"} {
+		path := filepath.Join(dir, provider+".toml")
+		policy, err := readRenameWritePolicy(path, defaults[provider])
+		if err != nil {
+			return nil, fmt.Errorf("invalid %s: %w", path, err)
+		}
+		defaults[provider] = policy
+	}
+	return defaults, nil
+}
+
+func readRenameWritePolicy(path string, policy scheduler.Limits) (scheduler.Limits, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return policy, nil
+	}
+	if err != nil {
+		return policy, err
+	}
+	var tables map[string]any
+	if err := toml.Unmarshal(data, &tables); err != nil {
+		return policy, errors.New("invalid TOML syntax")
+	}
+	for name, table := range tables {
+		fields, ok := table.(map[string]any)
+		if name != "rename" || !ok {
+			return policy, fmt.Errorf("invalid table %q; expected [rename]", name)
+		}
+		for key, value := range fields {
+			switch key {
+			case "max_concurrency":
+				n, ok := value.(int64)
+				if !ok || n <= 0 || n > math.MaxInt {
+					return policy, errors.New("rename.max_concurrency must be a positive integer")
+				}
+				policy.MaxConcurrency = int(n)
+			case "min_interval":
+				value, _ := value.(string)
+				interval, err := time.ParseDuration(value)
+				if err != nil || interval < 0 {
+					return policy, errors.New("rename.min_interval must be a non-negative duration string")
+				}
+				policy.MinInterval = interval
+			default:
+				return policy, fmt.Errorf("unknown rename field %q", key)
+			}
+		}
+	}
+	return policy, nil
 }
 
 // Resolve existing parents even if Documents or the configured leaf is absent.

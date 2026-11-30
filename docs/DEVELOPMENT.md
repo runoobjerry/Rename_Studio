@@ -173,12 +173,24 @@ curl.exe -i -X POST http://127.0.0.1:8000/api/storages/default-local/files/list 
 
 预期结果：根目录请求返回 HTTP 200 及完整 `DirectoryListing`（`provider: "local"`、`revision: 1`、`location: {"kind":"root"}`、`breadcrumbs: null`）；越界路径返回 HTTP 422 `VALIDATION_ERROR`。依赖真实云盘 ID 与分页的回归场景将在 OneDrive 和 Google Drive Provider 接入后补验。
 
+### Provider 写入配置
+
+Go 后端启动时读取下列 TOML 文件。每个 Provider 的所有连接共用配置的额度。省略配置文件或字段时使用表中的默认值。修改后重启，非法配置会阻止启动。
+
+| Provider | 文件 | `max_concurrency` | `min_interval` |
+| --- | --- | ---: | ---: |
+| 本地 | [local.toml](../backend/providers/local.toml) | 10 | `0s` |
+| OneDrive | [onedrive.toml](../backend/providers/onedrive.toml) | 2 | `200ms` |
+| Google Drive | [google_drive.toml](../backend/providers/google_drive.toml) | 4 | `100ms` |
+
+在 `[rename]` 下填写正整数 `max_concurrency` 和非负时长字符串 `min_interval`。`"0s"` 关闭固定间隔。并发数限制同时在途的改名写入，间隔限制同一 Provider 两次写入获准发出的时间差。单项与多文件执行均计入额度。
+
 ### 重命名业务服务与前后端集成验收
 
 在 Go 仓库的 `backend/` 运行重命名业务层、目录缓存协同与 HTTP 契约测试：
 
 ```powershell
-go test -v ./internal/rename ./internal/httpapi ./internal/directory
+go test -v ./internal/rename/... ./internal/httpapi ./internal/directory ./internal/config ./internal/provider
 go test ./...
 go test -race ./...
 go vet ./...
@@ -187,7 +199,8 @@ go vet ./...
 测试重点覆盖：
 
 - 预览只读语义、已知目录单次读取复用、请求顺序决定规则上下文、重复 ID 与缺失项校验、多所有权冲突与大小写折叠、权限拒绝、`target_name` 分流、快照深拷贝与 TTL 过期、替换失败保留旧预览、跨连接释放保护与工厂重置并发围栏。
-- 批量执行写前 `ModeVerify` 实时复核、`execution_started: false`、快照单次消费、进度阶段与 10 分钟保留、`B` / `C` 批次切分边界（7、21、40、41、61、1001）、乱序完成保序返回、不确定写入按 ID 核对无重放、核对期间暂停补组、未解未知停发并标记 `RENAME_NOT_ATTEMPTED`、调用方断开后后台继续完成全部批次并修补缓存，以及组异常/panic 排空收尾期间保持 `STORAGE_BUSY`。
+- 多文件执行实时复核、快照单次消费、进度和逐项顺序。核对不可确认的写入，记录已完成项与未提交项。客户端断开后，检查后端继续收尾并更新目录缓存。
+- 两个连接共享同一 Provider 的写入额度，检查发出间隔、轮转和不同 Provider 独立。覆盖本地根重叠、同一连接写占用、等待期限到达后已发请求继续收尾，以及一个连接核对期间其他连接能继续执行。
 - 单项直接执行独立契约、`RenameFile` 允许空显示路径、不消费预览、与批量共享单连接互斥、调用方断开后后台继续完成写入并修补目录缓存，以及写后父目录缓存修补、子树失效与未知结果整连接失效。
 
 #### 使用现有 React 前端进行首次完整集成测试
@@ -225,6 +238,7 @@ npm run dev
 3. **批量执行与进度**：修正规则后点击执行，核对进度条状态与最终逐项结果、磁盘实际文件名及文件内容未损坏；再测试仅大小写修改（如 `album_ipad.TxT` → `Album_iPad.txt`）与文件夹改名（子文件保持原样）。
 4. **复核失效保护**：生成预览后，在外部资源管理器或终端手动改名/新建冲突文件，再点击执行，确认后端返回 `PREVIEW_EXPIRED` 且提示尚未开始写入并要求重新预览。
 5. **单项快速改名**：对单个文件或文件夹触发行内直接改名，分别验证成功改名、同名提交、非法名称/重名冲突在界面内返回错误而不修改磁盘。
+6. **多连接写入**。在两个标签页或通过 API 对独立连接同时发起执行，确认两个连接都能开始。用独立云盘测试账号核对同一 Provider 的写入间隔和合计在途数，记录大批量耗时与限流频率。
 6. **目录选择与重置**：测试本地连接目录切换（确认与取消）、偏好设置修改与工厂重置，验证重置后旧预览与自定义偏好被清理。
 
 验收完成后按 Ctrl+C 停止前后端服务，删除 `$env:TEMP\rename-studio-e2e-files` 与 `$env:TEMP\rename-studio-e2e-settings.json`。
@@ -244,9 +258,7 @@ go vet ./...
 
 - **共用云盘能力**：`Retry-After`（数值、HTTP 日期、零值、非法值与 `NaN`/`Inf`）、指数退避、连接级 `ConnectionCooldown` 延长与等待者取消、禁用 HTTP 重定向不转发 `Authorization`、读写差异化重试与写不确定映射、401 强制刷新与日志脱敏。
 - **Microsoft OAuth**：`consumers` 租户授权地址与 S256 PKCE 参数、仅 `Disconnect` 清除凭据、`StartAuthorization` 保留既有连接、账号 ID 强校验与各类故障回滚、多协程并发令牌刷新合并单次请求、刷新吊销清理与临时失败保留，以及旧配置/写盘失败/忙碌回调保护。
-- **Graph API 与 `$batch`**：OneDrive 专属名称校验、Graph 嵌套错误码（`nameAlreadyExists`、`resourceModified`、`accessDenied`）映射且不泄露上游消息、写 `$batch` 单批 20 与写并发 2、并发直接读元数据（读并发 3）、外层与子项 429 延长共享冷却、含不确定子项时禁止重发、分页同源与重复 ID 校验，以及结合 `directory.Service` 与 `rename.ExecuteService` 的目录提示、祖先复用、写前实时复核与 revision 失效。
-- **授权 HTTP 契约**：`GET /storages/{storage_id}/auth/status`、`POST /storages/{storage_id}/auth/start`、`DELETE /storages/{storage_id}/auth/session`、`GET /auth/storage/callback` 在根路径与 `/api` 的状态码、回调 HTML `postMessage` 载荷、`<script>` 转义、一次性 `state` 消费与 `STORAGE_BUSY` 保护。
-- **并发回归**。换号后旧账号的迟到刷新无法覆盖已保存凭据，Graph 缺少可用 `mail` 时使用 `userPrincipalName`，取消并发元数据读取后停止派发余下请求。
+- **Graph API**。覆盖单文件 `PATCH`、嵌套错误码映射、429 冷却、分页同源与重复 ID 校验，以及目录复核和缓存路径。
 
 #### 使用测试账号进行真实 OneDrive 联调
 
@@ -262,7 +274,7 @@ go run ./cmd/rename-studio --debug
 
 1. 新建 OneDrive 连接并填入测试 App ID，点击连接账号完成弹窗授权，确认回调页关闭后工作台显示账号名称与邮箱且 `settings.json` 不含 `access_token`。
 2. 浏览根目录与多层子目录，测试面包屑跳转（缓存命中）与手动刷新，重启后端后确认首次请求自动用 `refresh_token` 刷新访问令牌并保持连接 `revision` 不变。
-3. 在专用测试目录中执行规则预览、批量重命名（含超 20 项分批）与单项重命名，核对 OneDrive 名称校验提示、远端实际文件名以及断开账号后清除默认目录记录。
+3. 在专用测试目录中执行规则预览、多文件重命名（含 20 项以上）与单项重命名，核对 OneDrive 名称校验提示、远端实际文件名以及断开账号后清除默认目录记录。
 
 验收完成后断开测试账号并删除临时状态文件 `$env:TEMP\rename-studio-onedrive-settings.json`。
 
@@ -279,10 +291,11 @@ go vet ./...
 
 自动化测试重点覆盖：
 
-- **共用接口跨 Provider 兼容性**：验证 `local`、`onedrive` 与 `google_drive` 通过统一 `storage.Registry`、`storage.Manager`、`storage.Driver` 与 `storage.AuthService` 接口正确容纳差异，包括 `client_secret` 接受策略、执行批次上限（`20/1`、`20/2`、`40/2`）、名称大小写规范化、保留名与斜杠标题策略以及 `PathLocation` 拒绝边界。
+- **共用接口跨 Provider 兼容性**：验证 `local`、`onedrive` 与 `google_drive` 通过统一 `storage.Registry`、`storage.Manager`、`storage.Driver` 与 `storage.AuthService` 接口正确容纳差异，包括 `client_secret` 接受策略、名称大小写规范化、保留名与斜杠标题策略以及 `PathLocation` 拒绝边界。
 - **Google OAuth 与密钥隔离**：双凭据（`client_id` + `client_secret`）配置门槛、S256 PKCE 与 `access_type=offline` / `prompt=consent select_account`、`/drive/v3/about` 账号校验、必选 `drive.metadata` scope 检查、重启单飞刷新（保留与轮换 `refresh_token`）、吊销与降权清理但保留 `client_secret`、临时故障保留授权、修改凭据使授权失效而仅改连接名保留会话、保存失败回滚、迟到回调与迟到刷新失败保护，以及 422 请求校验与错误响应不回显 `client_secret`。
-- **Drive v3 分页、批处理与 My Drive 边界**：401/403（区分 `rateLimitExceeded`/`userRateLimitExceeded` 与权限拒绝）/404/400/429/503 错误分类与重试上界、空页续翻与不透明 `pageToken`、`incompleteSearch` 与重复 ID 拒绝、同名/含 `/` 目录真实祖先 ID、My Drive 边界校验（拒绝 Shared Drive、回收站项、快捷方式、无父目录与祖先环）、空目录实时权限核验、结构冲突失效提示重试、`GetMetadataMany` 100 项分批与畸形 `multipart/mixed` 截断/缺项/重复 ID 拒绝及后续 429 冷却保留。
-- **读写执行与恢复**：大小写敏感预览冲突策略、写前实时 `ModeVerify` 复核、`RenameSingle` 直接 `PATCH` 无显示路径与 `actual_name` 上报、`RenameMany` 40 项分批与只重试明确拒绝（401/403 限流/429）子项、含未知子项停止重试同批其他被拒项、81 项丢包写入按 ID 核对恢复或停止派发并标记 `RENAME_NOT_ATTEMPTED`。
+- **Drive v3 分页与 My Drive 边界**。核对 401、403、404、400、429、503 错误分类、重试上限和连接冷却，区分 403 限流与权限拒绝。验证空页续翻、不透明 `pageToken`、`incompleteSearch` 与重复 ID 拒绝、同名或含 `/` 目录的真实祖先 ID、空目录实时权限核验，以及目录结构冲突后的缓存失效。确认 Shared Drive、回收站项、快捷方式、无父目录项和祖先环受到 My Drive 边界校验。
+- **多 ID 元数据读取**。确认逐 ID 发出 GET、单次读取最多并发 3 个、按输入顺序返回，重复 ID 和共同祖先只读一次。读取失败时返回错误，调用方不会收到部分结果。
+- **读写执行与恢复**。覆盖大小写敏感的预览冲突、实时复核、单项和多文件逐项 `PATCH`、已确认名称和父目录元数据，以及丢失写响应后按 ID 核对与停止派发。
 
 #### 使用测试账号进行真实 Google Drive 联调
 
@@ -298,7 +311,7 @@ go run ./cmd/rename-studio --debug
 
 1. 新建 Google Drive 连接并填入测试 Client ID 与 Client Secret，确认界面与 `GET /storages` 返回 `has_client_secret: true` 且不泄露密钥；点击连接账号完成弹窗授权，确认 `settings.json` 仅保存 `refresh_token` 而不含 `access_token`。
 2. 浏览 My Drive 根目录、空目录、同名目录及含 `/` 名称的子目录，验证面包屑跳转、手动刷新与重启后端后的自动令牌刷新（保持 `revision` 不变）。
-3. 在专用测试目录中执行规则预览（验证区分大小写与保留已有重名）、批量重命名（含超过 40 项分批）与单项重命名，验证快捷方式与只读项被拦截，断开连接后确认保留 `client_secret` 并清除默认目录记录。
+3. 在专用测试目录中执行规则预览（验证区分大小写与保留已有重名）、多文件重命名（含 40 项以上）与单项重命名，验证快捷方式与只读项被拦截，断开连接后确认保留 `client_secret` 并清除默认目录记录。
 
 验收完成后断开测试账号并删除临时状态文件 `$env:TEMP\rename-studio-gdrive-settings.json`。
 

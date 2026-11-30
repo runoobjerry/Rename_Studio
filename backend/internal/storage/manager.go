@@ -23,13 +23,15 @@ type Repository interface {
 // CacheInvalidator decouples storage state changes from directory cache invalidation.
 type CacheInvalidator interface {
 	InvalidateConnection(storageID string)
+	InvalidateRenameResources(storageID string, resources map[RenameResource]struct{})
 	InvalidateAll()
 }
 
 type noopCacheInvalidator struct{}
 
-func (noopCacheInvalidator) InvalidateConnection(string) {}
-func (noopCacheInvalidator) InvalidateAll()              {}
+func (noopCacheInvalidator) InvalidateConnection(string)                                   {}
+func (noopCacheInvalidator) InvalidateRenameResources(string, map[RenameResource]struct{}) {}
+func (noopCacheInvalidator) InvalidateAll()                                                {}
 
 // ManagerOptions configures optional Manager collaborators.
 type ManagerOptions struct {
@@ -56,17 +58,18 @@ type Manager struct {
 
 	commitMu sync.Mutex
 
-	mu             sync.RWMutex
-	state          State
-	busy           map[string]bool
-	committing     map[string]bool
-	resetting      bool
-	commitDone     chan struct{}
-	drivers        map[string]*driverEntry
-	closingDrivers map[*driverEntry]struct{}
-	auths          map[string]*authEntry
-	authSeq        uint64
-	authSessions   map[string]authSession
+	mu                 sync.RWMutex
+	state              State
+	busy               map[string]bool
+	renameReservations []*renameReservation
+	committing         map[string]bool
+	resetting          bool
+	commitDone         chan struct{}
+	drivers            map[string]*driverEntry
+	closingDrivers     map[*driverEntry]struct{}
+	auths              map[string]*authEntry
+	authSeq            uint64
+	authSessions       map[string]authSession
 }
 
 // Bootstrap loads existing state or initializes a new default-local state file.

@@ -78,10 +78,6 @@ func newMockCloudDriver(providerType string) *mockCloudDriver {
 
 func (d *mockCloudDriver) ProviderType() string { return d.providerType }
 
-func (d *mockCloudDriver) ExecutionLimits() storage.ExecutionLimits {
-	return storage.ExecutionLimits{BatchSize: 20, Concurrency: 1}
-}
-
 func (d *mockCloudDriver) Calls() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -215,8 +211,8 @@ func (d *mockCloudDriver) Rename(context.Context, string, string) (storage.FileI
 func (d *mockCloudDriver) RenameSingle(context.Context, string, string) (storage.RenameFile, error) {
 	return storage.RenameFile{}, errors.New("not implemented")
 }
-func (d *mockCloudDriver) RenameMany(context.Context, []storage.RenameRequest) map[string]storage.RenameOutcome {
-	return nil
+func (d *mockCloudDriver) RenameItem(context.Context, storage.FileItem, string) (storage.FileItem, error) {
+	return storage.FileItem{}, errors.New("not implemented")
 }
 func (d *mockCloudDriver) ValidateName(string) *storage.NameValidationIssue { return nil }
 func (d *mockCloudDriver) ValidateTargetName(storage.FileItem, string) *storage.NameValidationIssue {

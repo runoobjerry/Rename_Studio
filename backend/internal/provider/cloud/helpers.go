@@ -3,13 +3,11 @@ package cloud
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
@@ -56,17 +54,6 @@ func DecodeJSONObject(raw []byte, out any) error {
 		return io.ErrUnexpectedEOF
 	}
 	return nil
-}
-
-// HasUnknownOutcome reports whether any batch rename outcome failed with fault.RenameOutcomeUnknown.
-func HasUnknownOutcome(outcomes map[string]storage.RenameOutcome) bool {
-	for _, out := range outcomes {
-		var fe *fault.Error
-		if out.Err != nil && errors.As(out.Err, &fe) && fe.Code == fault.RenameOutcomeUnknown {
-			return true
-		}
-	}
-	return false
 }
 
 // AncestrySummary holds derived locations, display paths, and ancestor IDs

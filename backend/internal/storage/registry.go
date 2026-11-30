@@ -64,6 +64,7 @@ type ProviderDefinition struct {
 	ValidateConfig      ConfigValidator
 	DriverFactory       DriverFactory
 	AuthFactory         AuthFactory
+	RenameScope         func(record Record, fileID string, sources []FileItem) RenameScope
 }
 
 // Registry stores registered storage providers in registration order.

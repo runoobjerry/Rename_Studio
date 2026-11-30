@@ -29,7 +29,7 @@
 | `status` | 含义 |
 | --- | --- |
 | `completed` | 每项均已确认重命名或无需修改。 |
-| `incomplete` | 至少一项失败、结果未知，或因批次停止而未提交。已确认成功项仍保留。 |
+| `incomplete` | 至少一项失败、结果未知，或因执行停止而未提交。已确认成功项仍保留。 |
 
 ### 对象：SingleRenameExecuteResponse
 
@@ -53,7 +53,7 @@
 | 字段 | 类型 | 必含 | 可空 | 说明 |
 | --- | --- | --- | --- | --- |
 | `renamed` | integer | 是 | 否 | 已确认重命名项数，≥ 0。 |
-| `skipped` | integer | 是 | 否 | 跳过项数，包括无需修改和因批次停止而未提交的项目，≥ 0。 |
+| `skipped` | integer | 是 | 否 | 跳过项数，包括无需修改和因执行停止而未提交的项目，≥ 0。 |
 | `failed` | integer | 是 | 否 | 已确认未达到目标的项数，≥ 0。 |
 | `unknown` | integer | 是 | 否 | 最终结果无法确认的项数，≥ 0。 |
 
@@ -73,7 +73,7 @@
 | `error` | string | 是 | 是 | 诊断信息，默认 `null`。 |
 | `error_code` | string | 是 | 是 | [统一错误码](../common/errors.md#errors)，默认 `null`。 |
 | `details` | object | 是 | 是 | 附加详情，包括[校验原因](../common/errors.md#validation-reasons)，默认 `null`。 |
-| `actual_name` | string | 是 | 是 | 成功时为已确认名称，无需修改时为预览原名，失败时为已核实名称或 `null`。结果未知或因批次停止而未提交时为 `null`。默认 `null`。 |
+| `actual_name` | string | 是 | 是 | 成功时为已确认名称，无需修改时为预览原名，失败时为已核实名称或 `null`。结果未知或因执行停止而未提交时为 `null`。默认 `null`。 |
 | `current_file` | FileItem / RenameFile | 是 | 是 | 成功写入后确认的元数据；默认 `null`；写入结果见 `status`。 |
 
 <a id="execution-outcomes"></a>
@@ -84,7 +84,7 @@
 | `status` | 含义 |
 | --- | --- |
 | `renamed` | 已确认达到目标名。 |
-| `skipped` | 无需修改，或因批次停止而跳过写入。后一种情况的 `details.reason` 为 `RENAME_NOT_ATTEMPTED`。 |
+| `skipped` | 无需修改，或因执行停止而跳过写入。后一种情况的 `details.reason` 为 `RENAME_NOT_ATTEMPTED`。 |
 | `failed` | 已确认未达到目标；当前名称可能是原名或其他名称，已核实时由 `actual_name` 返回。 |
 | `unknown` | 最终结果无法确认，需核对真实文件。 |
 
@@ -92,7 +92,7 @@
 
 `actual_name` 是已确认的当前名称，`new_name` 始终是请求目标。`current_file` 提供确认元数据；使用其返回 ID 更新文件身份。名称或元数据为 `null` 时，继续按 `status` 处理结果，按需重新读取文件信息。
 
-同组出现未知写入时，先按 ID 核实。确认目标已达到则返回 `renamed`，确认其他名称则返回 `failed`。无法核实时保留 `unknown`，停止提交后续组。未提交项返回 `skipped`，并带有 `details.reason: RENAME_NOT_ATTEMPTED`。已确认成功项保留，不自动回滚。
+出现未知写入时，暂停该执行新的写入并按文件 ID 核实。确认目标已达到则返回 `renamed`，确认其他名称则返回 `failed`。无法核实时保留 `unknown`，停止后续写入，等待已发请求收尾。未提交项返回 `skipped`，并带有 `details.reason: RENAME_NOT_ATTEMPTED`。已确认成功项继续保留。
 
 客户端收到 `unknown`、缺失结果项或丢失整个执行响应时，不自动重发。向发起操作的连接和目录发出 `refresh: true` 并成功读取后解除待核对保护，恢复单项改名和批量预览。旧预览作废。切换目录清理当前选择和预览，最近修改记录与待核对保护继续保留。
 
@@ -104,7 +104,7 @@
   "original_name": "C.txt",
   "new_name": "Z.txt",
   "status": "skipped",
-  "error": "Rename was not attempted after an unknown write outcome",
+  "error": "Rename was not attempted before dispatch stopped",
   "error_code": "PROVIDER_ERROR",
   "details": {"reason": "RENAME_NOT_ATTEMPTED", "stop_reason": "RENAME_OUTCOME_UNKNOWN"},
   "actual_name": null,

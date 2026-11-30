@@ -26,7 +26,9 @@
 
 请求仅接受上表字段；规则链重命名使用[创建预览](../previews/create.md#endpoint-post-storages-storage-id-rename-preview)。
 
-服务端核对连接版本后按 ID 独立执行每次提交，同名请求同样交由 Provider 执行并确认结果，名称、权限与冲突以 Provider 返回的结果为准。请求进入执行服务后，即使客户端关闭页面或断开连接，后端任务仍继续完成写入与缓存更新。
+服务端核对连接版本和资源占用后按 ID 执行，同名请求同样交由 Provider 执行并确认结果，名称、权限与冲突以 Provider 返回的结果为准。请求进入执行服务后，即使客户端关闭页面或断开连接，后端任务仍继续完成写入与缓存更新。
+
+单项和多文件写入共用 Provider 的并发额度。若派发停止时尚未发出写入，错误响应携带 `details.execution_started: false`。
 
 #### Returns
 

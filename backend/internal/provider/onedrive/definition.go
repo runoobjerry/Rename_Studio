@@ -29,6 +29,7 @@ func Definition(info storage.ProviderInfo, opts DefinitionOptions) storage.Provi
 		Info:             info,
 		CacheDirectories: true,
 		ValidateConfig:   ValidateConfig,
+		RenameScope:      renameScope,
 		AuthFactory: func(record storage.Record, persist storage.AuthPersistFunc, guard storage.AuthGuardFunc) (storage.AuthService, error) {
 			return NewAuthService(
 				opts.RedirectURI,
@@ -61,6 +62,22 @@ func Definition(info storage.ProviderInfo, opts DefinitionOptions) storage.Provi
 			}), nil
 		},
 	}
+}
+
+func renameScope(_ storage.Record, _ string, sources []storage.FileItem) storage.RenameScope {
+	if len(sources) == 0 {
+		// A direct PATCH has no verified ancestry or remote-item identity.
+		return storage.RenameScope{Exclusive: true}
+	}
+	scope := storage.RenameScope{Resources: make(map[storage.RenameResource]struct{}, len(sources)+1)}
+	for _, source := range sources {
+		if source.RenameResource.ID == "" || source.RenameParent.ID == "" {
+			return storage.RenameScope{Exclusive: true}
+		}
+		scope.Resources[source.RenameResource] = struct{}{}
+		scope.Resources[source.RenameParent] = struct{}{}
+	}
+	return scope
 }
 
 // ValidateConfig validates and normalizes OneDrive connection configuration.

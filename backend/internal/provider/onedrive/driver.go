@@ -7,15 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"iter"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
@@ -27,14 +26,10 @@ import (
 const (
 	// GraphRoot is the default Microsoft Graph v1.0 endpoint.
 	GraphRoot = "https://graph.microsoft.com/v1.0"
-	// MaxBatchSize preserves Microsoft Graph's 20-subrequest $batch ceiling.
-	MaxBatchSize = 20
 	// ReadConcurrency limits concurrent direct metadata reads in GetMetadataMany.
 	ReadConcurrency = 3
-	// WriteBatchConcurrency preserves the original 2-way concurrency for batch rename writes.
-	WriteBatchConcurrency = 2
 	// DriveItemSelect requests the exact fields required for OneDrive item mapping.
-	DriveItemSelect = "id,name,parentReference,folder,root,size,lastModifiedDateTime"
+	DriveItemSelect = "id,name,parentReference,folder,root,size,lastModifiedDateTime,remoteItem"
 )
 
 // DriverOptions configures optional endpoints and collaborators for OneDriveDriver.
@@ -80,13 +75,6 @@ func NewDriver(auth storage.AuthService, opts DriverOptions) *Driver {
 }
 
 func (d *Driver) ProviderType() string { return ProviderType }
-
-func (d *Driver) ExecutionLimits() storage.ExecutionLimits {
-	return storage.ExecutionLimits{
-		BatchSize:   MaxBatchSize,
-		Concurrency: WriteBatchConcurrency,
-	}
-}
 
 func (d *Driver) NormalizeName(name string) string {
 	return storage.CaseFold(name)
@@ -330,7 +318,7 @@ func (d *Driver) readDirectoryLive(
 
 func (d *Driver) getGraphItem(ctx context.Context, endpoint string) (graphItem, error) {
 	var raw graphItem
-	if err := d.client.DoJSON(ctx, http.MethodGet, endpoint, nil, false, &raw, nil); err != nil {
+	if err := d.client.getJSON(ctx, endpoint, &raw); err != nil {
 		if errors.Is(err, errInvalidGraphJSON) {
 			return graphItem{}, storage.NewDirectoryMetadataConflict("Microsoft Graph returned incomplete file metadata")
 		}
@@ -461,7 +449,7 @@ func (d *Driver) listURL(ctx context.Context, baseURL string) ([]storage.FileIte
 		pageStarted := time.Now()
 
 		var pageResp graphListPage
-		if err := d.client.DoJSON(ctx, http.MethodGet, currentURL, nil, false, &pageResp, nil); err != nil {
+		if err := d.client.getJSON(ctx, currentURL, &pageResp); err != nil {
 			if errors.Is(err, errInvalidGraphJSON) {
 				return nil, storage.NewDirectoryMetadataConflict("Microsoft Graph returned an invalid directory listing")
 			}
@@ -551,73 +539,33 @@ func (d *Driver) GetSingleMetadata(ctx context.Context, fileID string) (storage.
 	return item.ToRenameFile(), nil
 }
 
-type metadataOutcome struct {
-	item storage.FileItem
-	err  error
-}
-
 // GetMetadataMany fetches metadata for multiple file IDs via concurrent GetMetadata calls.
 func (d *Driver) GetMetadataMany(ctx context.Context, fileIDs []string) ([]storage.FileItem, error) {
-	if len(fileIDs) == 0 {
-		return []storage.FileItem{}, nil
+	items := make([]storage.FileItem, len(fileIDs))
+	errs := make([]error, len(fileIDs))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(len(fileIDs), ReadConcurrency) {
+		wg.Go(func() {
+			for ctx.Err() == nil {
+				index := int(next.Add(1)) - 1
+				if index >= len(fileIDs) {
+					return
+				}
+				items[index], errs[index] = d.GetMetadata(ctx, fileIDs[index])
+			}
+		})
 	}
-	outcomes, err := runBatches(ctx, fileIDs, 1, ReadConcurrency, func(chunk []string) metadataOutcome {
-		item, err := d.GetMetadata(ctx, chunk[0])
-		return metadataOutcome{item: item, err: err}
-	})
-	if err != nil {
-		return nil, err
+	wg.Wait()
+	if int(next.Load()) < len(fileIDs) {
+		return nil, ctx.Err()
 	}
-	items := make([]storage.FileItem, len(outcomes))
-	for i, out := range outcomes {
-		if out.err != nil {
-			return nil, out.err
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
 		}
-		items[i] = out.item
 	}
 	return items, nil
-}
-
-func (d *Driver) sendBatch(
-	ctx context.Context,
-	subReqs []batchSubRequest,
-	budget *cloud.RetryBudget,
-) (map[string]*batchSubResponse, int, error) {
-	var envelope batchResponse
-	if err := d.client.DoJSON(ctx, http.MethodPost, d.graphRoot+"/$batch", batchRequest{Requests: subReqs}, true, &envelope, budget); err != nil {
-		return nil, 0, err
-	}
-	if envelope.Responses == nil {
-		return nil, 0, &fault.Error{
-			Code:    fault.RenameOutcomeUnknown,
-			Message: "Microsoft Graph returned an invalid write batch response",
-		}
-	}
-	attempt := budget.Used - 1
-	d.client.RecordBatchThrottle(envelope.Responses, attempt)
-	return indexBatchResponses(envelope.Responses), attempt, nil
-}
-
-func (d *Driver) waitBatchRetry(
-	ctx context.Context,
-	label string,
-	count int,
-	retryAfter time.Duration,
-	retryAuth bool,
-) error {
-	d.client.Log(slog.LevelDebug, "%s item_count=%d retry_after_ms=%.0f",
-		label, count, float64(retryAfter)/float64(time.Millisecond))
-	if retryAfter > 0 {
-		if err := d.client.Clock().Sleep(ctx, retryAfter); err != nil {
-			return err
-		}
-	}
-	if retryAuth {
-		if _, err := d.client.Auth().AccessToken(ctx, true); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // Rename renames a single OneDrive item via direct PATCH.
@@ -632,20 +580,30 @@ func (d *Driver) Rename(ctx context.Context, fileID, newName string) (storage.Fi
 		}
 	}
 	endpoint := d.graphRoot + "/me/drive/items/" + cloud.PercentEncodeSegment(fileID)
-	var raw graphItem
-	err := d.client.DoJSON(ctx, http.MethodPatch, endpoint, map[string]string{"name": newName}, true, &raw, nil)
+	body, err := json.Marshal(map[string]string{"name": newName})
 	if err != nil {
 		return storage.FileItem{}, err
 	}
-	item, err := raw.toFileItem()
-	if err != nil {
-		return storage.FileItem{}, &fault.Error{
-			Code:    fault.RenameOutcomeUnknown,
-			Message: "Microsoft Graph returned incomplete write metadata",
-			Cause:   err,
-		}
-	}
-	return item, nil
+	var item storage.FileItem
+	_, err = d.client.Do(ctx, cloud.Request{
+		Method: http.MethodPatch, URL: endpoint, Writing: true,
+		Headers: map[string]string{"Content-Type": "application/json"}, Body: body,
+		Accept: func(body []byte) error {
+			var raw graphItem
+			parseErr := cloud.DecodeJSONObject(body, &raw)
+			if parseErr == nil {
+				item, parseErr = raw.toFileItem()
+			}
+			if parseErr != nil || item.ID != fileID {
+				return &fault.Error{
+					Code: fault.RenameOutcomeUnknown, Message: "Microsoft Graph returned incomplete write metadata",
+					Cause: parseErr,
+				}
+			}
+			return nil
+		},
+	})
+	return item, err
 }
 
 // RenameSingle renames a single item and returns RenameFile metadata.
@@ -657,159 +615,8 @@ func (d *Driver) RenameSingle(ctx context.Context, fileID, newName string) (stor
 	return item.ToRenameFile(), nil
 }
 
-// RenameMany renames items in Graph $batch requests of up to 20 items with 2-way concurrency.
-func (d *Driver) RenameMany(ctx context.Context, reqs []storage.RenameRequest) map[string]storage.RenameOutcome {
-	if len(reqs) == 0 {
-		return map[string]storage.RenameOutcome{}
-	}
-	chunkResults, err := runBatches(ctx, reqs, MaxBatchSize, WriteBatchConcurrency, func(chunk []storage.RenameRequest) map[string]storage.RenameOutcome {
-		return d.renameBatch(ctx, chunk, &cloud.RetryBudget{})
-	})
-	merged := make(map[string]storage.RenameOutcome, len(reqs))
-	for _, res := range chunkResults {
-		maps.Copy(merged, res)
-	}
-	if err != nil {
-		for _, req := range reqs[len(chunkResults)*MaxBatchSize:] {
-			merged[req.FileID] = storage.RenameOutcome{Err: err}
-		}
-	}
-	return merged
-}
-
-func (d *Driver) renameBatch(
-	ctx context.Context,
-	reqs []storage.RenameRequest,
-	budget *cloud.RetryBudget,
-) map[string]storage.RenameOutcome {
-	results := make(map[string]storage.RenameOutcome, len(reqs))
-	valid := make([]storage.RenameRequest, 0, len(reqs))
-	for _, req := range reqs {
-		if issue := ValidateName(req.NewName); issue != nil {
-			details := issue.Details()
-			details["new_name"] = req.NewName
-			results[req.FileID] = storage.RenameOutcome{
-				Err: &fault.Error{
-					Code:    fault.Validation,
-					Message: issue.Message,
-					Details: details,
-				},
-			}
-		} else {
-			valid = append(valid, req)
-		}
-	}
-	if len(valid) == 0 {
-		return results
-	}
-
-	subReqs := make([]batchSubRequest, len(valid))
-	for i, req := range valid {
-		subReqs[i] = batchSubRequest{
-			ID:      strconv.Itoa(i),
-			Method:  http.MethodPatch,
-			URL:     "/me/drive/items/" + cloud.PercentEncodeSegment(req.FileID),
-			Headers: map[string]string{"Content-Type": "application/json"},
-			Body:    map[string]string{"name": req.NewName},
-		}
-	}
-	byIndex, attempt, err := d.sendBatch(ctx, subReqs, budget)
-	if err != nil {
-		for _, req := range valid {
-			results[req.FileID] = storage.RenameOutcome{Err: err}
-		}
-		return results
-	}
-
-	var retry []storage.RenameRequest
-	retryAuth := false
-	var retryAfter time.Duration
-
-	for i, req := range valid {
-		sub, found := byIndex[strconv.Itoa(i)]
-		if !found {
-			results[req.FileID] = storage.RenameOutcome{
-				Err: &fault.Error{Code: fault.RenameOutcomeUnknown, Message: "Microsoft Graph omitted a write response"},
-			}
-			continue
-		}
-		status, statusOK := sub.statusCode()
-		if !statusOK {
-			results[req.FileID] = storage.RenameOutcome{
-				Err: &fault.Error{Code: fault.RenameOutcomeUnknown, Message: "Microsoft Graph returned an invalid write response"},
-			}
-			continue
-		}
-		switch {
-		case status >= 200 && status < 300:
-			results[req.FileID] = decodeWriteItemOutcome(sub.Body, req.NewName)
-		case status == http.StatusRequestTimeout || status >= 500:
-			mapped := MapGraphError(status, ExtractGraphCodes(sub.Body))
-			results[req.FileID] = storage.RenameOutcome{
-				Err: &fault.Error{
-					Code:    fault.RenameOutcomeUnknown,
-					Message: "Remote write outcome is unknown",
-					Details: mapped.Details,
-				},
-			}
-		case status == http.StatusTooManyRequests && budget.Available():
-			results[req.FileID] = storage.RenameOutcome{Err: MapGraphError(status, ExtractGraphCodes(sub.Body))}
-			retry = append(retry, req)
-		case status == http.StatusUnauthorized && budget.Available():
-			results[req.FileID] = storage.RenameOutcome{Err: MapGraphError(status, ExtractGraphCodes(sub.Body))}
-			retry = append(retry, req)
-			retryAuth = true
-			retryAfter = max(retryAfter, cloud.BackoffDelay(attempt))
-		default:
-			results[req.FileID] = storage.RenameOutcome{Err: MapGraphError(status, ExtractGraphCodes(sub.Body))}
-		}
-	}
-
-	if len(retry) > 0 && !cloud.HasUnknownOutcome(results) {
-		// An uncertain part goes to reconciliation before any more writes are sent.
-		// Only explicitly refused (429/401) sub-requests are retried; succeeded items are never replayed.
-		if err := d.waitBatchRetry(ctx, "Retrying explicitly refused provider writes", len(retry), retryAfter, retryAuth); err != nil {
-			for _, req := range retry {
-				results[req.FileID] = storage.RenameOutcome{Err: err}
-			}
-			return results
-		}
-		maps.Copy(results, d.renameBatch(ctx, retry, budget))
-	}
-	return results
-}
-
-func decodeWriteItemOutcome(body json.RawMessage, expectedName string) storage.RenameOutcome {
-	var raw graphItem
-	if err := cloud.DecodeJSONObject(body, &raw); err != nil {
-		return storage.RenameOutcome{
-			Err: &fault.Error{
-				Code:    fault.RenameOutcomeUnknown,
-				Message: "Microsoft Graph returned incomplete write metadata",
-				Cause:   err,
-			},
-		}
-	}
-	current, itemErr := raw.toFileItem()
-	if itemErr != nil {
-		return storage.RenameOutcome{
-			Err: &fault.Error{
-				Code:    fault.RenameOutcomeUnknown,
-				Message: "Microsoft Graph returned incomplete write metadata",
-				Cause:   itemErr,
-			},
-		}
-	}
-	if current.Name != expectedName {
-		return storage.RenameOutcome{
-			Err: &fault.Error{
-				Code:    fault.Provider,
-				Message: "Rename target was not reached; current name was verified",
-				Details: map[string]any{"actual_name": current.Name},
-			},
-		}
-	}
-	return storage.RenameOutcome{File: &current}
+func (d *Driver) RenameItem(ctx context.Context, source storage.FileItem, newName string) (storage.FileItem, error) {
+	return d.Rename(ctx, source.ID, newName)
 }
 
 func isJSONObject(raw []byte) bool {
@@ -839,6 +646,7 @@ type graphItem struct {
 	ID                   string          `json:"id"`
 	Name                 *string         `json:"name"`
 	ParentReference      *graphParentRef `json:"parentReference"`
+	RemoteItem           *graphItem      `json:"remoteItem"`
 	Folder               json.RawMessage `json:"folder"`
 	Root                 json.RawMessage `json:"root"`
 	Size                 optionalInt64   `json:"size"`
@@ -889,7 +697,18 @@ func (g graphItem) toFileItem() (storage.FileItem, error) {
 		canRename = &f
 	}
 
+	var resource, resourceParent storage.RenameResource
+	identity := &g
+	if g.RemoteItem != nil {
+		identity = g.RemoteItem
+	}
+	if ref := identity.ParentReference; ref != nil && ref.DriveID != nil && *ref.DriveID != "" && identity.ID != "" {
+		resource = storage.RenameResource{Drive: *ref.DriveID, ID: identity.ID}
+		resourceParent = storage.RenameResource{Drive: *ref.DriveID, ID: ref.ID}
+	}
 	return storage.FileItem{
+		RenameResource: resource,
+		RenameParent:   resourceParent,
 		ID:             g.ID,
 		Name:           *g.Name,
 		Path:           strings.Trim(parent+"/"+*g.Name, "/"),
@@ -901,73 +720,6 @@ func (g graphItem) toFileItem() (storage.FileItem, error) {
 		ParentLocation: parentLoc,
 		CanRename:      canRename,
 	}, nil
-}
-
-func indexBatchResponses(rawResponses []*batchSubResponse) map[string]*batchSubResponse {
-	byIndex := make(map[string]*batchSubResponse, len(rawResponses))
-	for _, sub := range rawResponses {
-		if sub == nil {
-			continue
-		}
-		if id, ok := sub.idString(); ok {
-			byIndex[id] = sub
-		}
-	}
-	return byIndex
-}
-
-// runBatches dispatches chunks of batchSize to idle workers and waits for every dispatched batch to finish.
-// Results retain dispatch order, even when workers finish out of order.
-func runBatches[In, Out any](
-	ctx context.Context,
-	items []In,
-	batchSize int,
-	concurrency int,
-	process func([]In) Out,
-) ([]Out, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if len(items) <= batchSize {
-		return []Out{process(items)}, nil
-	}
-	count := (len(items) + batchSize - 1) / batchSize
-	results := make([]Out, count)
-	next, stop := iter.Pull(slices.Chunk(items, batchSize))
-	defer stop()
-	var dispatchMu sync.Mutex
-	dispatched := 0
-	takeBatch := func() (int, []In, bool) {
-		dispatchMu.Lock()
-		defer dispatchMu.Unlock()
-		if ctx.Err() != nil {
-			return 0, nil, false
-		}
-		chunk, ok := next()
-		if !ok {
-			return 0, nil, false
-		}
-		index := dispatched
-		dispatched++
-		return index, chunk, true
-	}
-	var wg sync.WaitGroup
-	for range min(count, concurrency) {
-		wg.Go(func() {
-			for {
-				index, chunk, ok := takeBatch()
-				if !ok {
-					return
-				}
-				results[index] = process(chunk)
-			}
-		})
-	}
-	wg.Wait()
-	if dispatched < count {
-		return results[:dispatched], ctx.Err()
-	}
-	return results, nil
 }
 
 // compile-time interface assertion.

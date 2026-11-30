@@ -2,7 +2,6 @@ package googledrive
 
 import (
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"slices"
 	"time"
@@ -22,7 +21,7 @@ type ClientOptions struct {
 }
 
 // Client wraps *cloud.Client with Google Drive error reason extraction,
-// 403 rate-limit classification, single 401 refresh bounding, and batch throttling diagnostics.
+// 403 rate-limit classification, and a single forced refresh per request after a 401.
 type Client struct {
 	*cloud.Client
 }
@@ -52,44 +51,6 @@ func NewClient(auth storage.AuthService, opts ClientOptions) *Client {
 // IsRetryableStatus reports whether a non-2xx Google Drive read response may be retried.
 func IsRetryableStatus(status int, mapped *fault.Error) bool {
 	return (mapped != nil && mapped.Code == fault.RateLimit) || status >= 500
-}
-
-// ClassifyError maps a Google Drive HTTP error response and extends the shared
-// connection cooldown whenever the response indicates rate limiting.
-func (c *Client) ClassifyError(status int, header http.Header, body []byte, attempt int, batchItem bool) *fault.Error {
-	mapped := MapGoogleError(status, ExtractGoogleReasons(body))
-	if mapped.Code == fault.RateLimit {
-		delay := c.RetryDelay(header.Get("Retry-After"), attempt)
-		c.Cooldown().Defer(delay)
-		level := slog.LevelWarn
-		if batchItem {
-			level = slog.LevelDebug
-		}
-		c.Log(level, "Rate limit reached status=%d retry_after_ms=%.0f error_code=%s",
-			status, float64(delay)/float64(time.Millisecond), mapped.Code)
-	}
-	return mapped
-}
-
-// ClassifyBatchErrors classifies every non-2xx batch sub-response and records
-// connection-wide throttling before callers inspect individual parts.
-func (c *Client) ClassifyBatchErrors(parts []batchSubResponse, attempt int) map[int]*fault.Error {
-	errs := make(map[int]*fault.Error)
-	throttled := 0
-	for i, part := range parts {
-		if part.IsSuccess() {
-			continue
-		}
-		mapped := c.ClassifyError(part.StatusCode, part.Header, part.Body, attempt, true)
-		errs[i] = mapped
-		if mapped.Code == fault.RateLimit {
-			throttled++
-		}
-	}
-	if throttled > 0 {
-		c.Log(slog.LevelWarn, "Provider group throttled item_count=%d error_code=RATE_LIMIT_ERROR", throttled)
-	}
-	return errs
 }
 
 type googleErrorEnvelope struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
@@ -32,13 +33,24 @@ func (l *DriverLease) Release()       { l.once.Do(func() { l.manager.releaseDriv
 
 // ExecutionGuard holds exclusive rename occupancy for a single storage connection.
 type ExecutionGuard struct {
-	manager   *Manager
-	storageID string
-	once      sync.Once
+	manager     *Manager
+	storageID   string
+	reservation *renameReservation
+	once        sync.Once
 }
 
 func (g *ExecutionGuard) StorageID() string { return g.storageID }
-func (g *ExecutionGuard) Release()          { g.once.Do(func() { g.manager.releaseExecution(g.storageID) }) }
+func (g *ExecutionGuard) Release() {
+	g.once.Do(func() {
+		m := g.manager
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		delete(m.busy, g.storageID)
+		m.renameReservations = slices.DeleteFunc(m.renameReservations, func(r *renameReservation) bool {
+			return r == g.reservation
+		})
+	})
+}
 
 func (m *Manager) IsBusy(storageID string) bool {
 	m.mu.RLock()
@@ -56,12 +68,23 @@ func (m *Manager) AnyBusy() bool {
 // rename occupancy. If a state commit is in flight for this connection (or a factory reset),
 // AcquireExecution waits for that commit to settle before validating.
 func (m *Manager) AcquireExecution(storageID string, revision int) (*ExecutionGuard, error) {
+	return m.AcquireExecutionContext(context.Background(), storageID, revision)
+}
+
+func (m *Manager) AcquireExecutionContext(ctx context.Context, storageID string, revision int) (*ExecutionGuard, error) {
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		m.mu.Lock()
 		if m.resetting || m.committing[storageID] {
 			done := m.commitDone
 			m.mu.Unlock()
-			<-done
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 			continue
 		}
 		rec, ok := m.state.Connections[storageID]
@@ -87,12 +110,6 @@ func (m *Manager) AcquireExecution(storageID string, revision int) (*ExecutionGu
 		m.mu.Unlock()
 		return &ExecutionGuard{manager: m, storageID: storageID}, nil
 	}
-}
-
-func (m *Manager) releaseExecution(storageID string) {
-	m.mu.Lock()
-	delete(m.busy, storageID)
-	m.mu.Unlock()
 }
 
 // AcquireDriver returns a reference-counted lease for the connection's current driver.

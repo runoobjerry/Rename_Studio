@@ -42,18 +42,20 @@ type RenameFile struct {
 
 // FileItem is a directory listing or batch execution item with non-null display paths.
 type FileItem struct {
-	ID              string     `json:"id"`
-	Name            string     `json:"name"`
-	Path            string     `json:"path"`
-	ParentPath      string     `json:"parent_path"`
-	IsDirectory     bool       `json:"is_directory"`
-	Size            *int64     `json:"size"`
-	ModifiedAt      *time.Time `json:"modified_at"`
-	Location        *Location  `json:"location"`
-	ParentLocation  *Location  `json:"parent_location"`
-	CanRename       *bool      `json:"can_rename"`
-	CanListChildren *bool      `json:"can_list_children"`
-	MimeType        *string    `json:"mime_type"`
+	RenameResource  RenameResource `json:"-"`
+	RenameParent    RenameResource `json:"-"`
+	ID              string         `json:"id"`
+	Name            string         `json:"name"`
+	Path            string         `json:"path"`
+	ParentPath      string         `json:"parent_path"`
+	IsDirectory     bool           `json:"is_directory"`
+	Size            *int64         `json:"size"`
+	ModifiedAt      *time.Time     `json:"modified_at"`
+	Location        *Location      `json:"location"`
+	ParentLocation  *Location      `json:"parent_location"`
+	CanRename       *bool          `json:"can_rename"`
+	CanListChildren *bool          `json:"can_list_children"`
+	MimeType        *string        `json:"mime_type"`
 }
 
 // ToRenameFile converts a FileItem into the single-rename metadata representation.
@@ -252,34 +254,21 @@ type DirectoryReadOptions struct {
 	Verify         bool
 }
 
-// ExecutionLimits describes a provider's batch dispatch sizing.
-type ExecutionLimits struct {
-	BatchSize   int
-	Concurrency int
-}
-
 // RenameRequest represents one item rename in a batch dispatch.
 type RenameRequest struct {
 	FileID  string
 	NewName string
 }
 
-// RenameOutcome holds either the confirmed renamed FileItem or the failure error.
-type RenameOutcome struct {
-	File *FileItem
-	Err  error
-}
-
 // Driver represents a storage driver bound to a specific connection revision.
 type Driver interface {
 	ProviderType() string
-	ExecutionLimits() ExecutionLimits
 	ReadDirectory(ctx context.Context, loc Location, opts DirectoryReadOptions) (DirectoryListing, error)
 	GetMetadata(ctx context.Context, fileID string) (FileItem, error)
 	GetMetadataMany(ctx context.Context, fileIDs []string) ([]FileItem, error)
 	GetSingleMetadata(ctx context.Context, fileID string) (RenameFile, error)
 	RenameSingle(ctx context.Context, fileID, newName string) (RenameFile, error)
-	RenameMany(ctx context.Context, reqs []RenameRequest) map[string]RenameOutcome
+	RenameItem(ctx context.Context, source FileItem, newName string) (FileItem, error)
 	ValidateTargetName(item FileItem, name string) *NameValidationIssue
 	NormalizeName(name string) string
 	Close() error
@@ -305,6 +294,8 @@ func CloneRenameFile(src RenameFile) RenameFile {
 // CloneFileItem returns an independent deep copy of a FileItem.
 func CloneFileItem(src FileItem) FileItem {
 	return FileItem{
+		RenameResource:  src.RenameResource,
+		RenameParent:    src.RenameParent,
 		ID:              src.ID,
 		Name:            src.Name,
 		Path:            src.Path,
@@ -318,6 +309,12 @@ func CloneFileItem(src FileItem) FileItem {
 		CanListChildren: ClonePtr(src.CanListChildren),
 		MimeType:        ClonePtr(src.MimeType),
 	}
+}
+
+// RenameParentResolver supplies the verified parent context needed to build full
+// write metadata when a provider's direct response has no display paths.
+type RenameParentResolver interface {
+	ResolveRenameParent(ctx context.Context, parent Location, parentID string) (string, error)
 }
 
 // CloneDirectoryListing returns an independent deep copy of a DirectoryListing.

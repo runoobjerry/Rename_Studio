@@ -20,6 +20,7 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/statefile"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
@@ -74,17 +75,23 @@ func Run(ctx context.Context, backendDir, logLevel string) (err error) {
 	previewSvc := rename.NewPreviewService(storages, directories, rename.RegistryEngine{Registry: ruleRegistry}, previews, rename.ServiceOptions{
 		Logger: session.Logger,
 	})
-	executeSvc := rename.NewExecuteService(storages, directories, previews, previewSvc, rename.ExecuteOptions{
+	writes := scheduler.New(settings.RenameWrites)
+	executeSvc := rename.NewExecuteService(storages, directories, previews, previewSvc, writes, rename.ExecuteOptions{
 		Logger: session.Logger,
 	})
-	singleSvc := rename.NewSingleRenameService(storages, directories, rename.SingleOptions{
+	singleSvc := rename.NewSingleRenameService(storages, directories, writes, rename.SingleOptions{
 		Logger: session.Logger,
 	})
+	var dispatchGrace *time.Timer
 	defer func() {
+		if dispatchGrace != nil {
+			// Accepted writes retain their own I/O and reconciliation deadlines.
+			_ = writes.Wait(context.Background())
+			dispatchGrace.Stop()
+		}
 		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		// Drain committed rename operations before closing storage drivers and logs.
-		err = errors.Join(err, executeSvc.Wait(closeCtx), singleSvc.Wait(closeCtx), storages.Close(closeCtx))
+		err = errors.Join(err, storages.Close(closeCtx))
 	}()
 
 	picker := folderpicker.NewService(storages, settings.LocalStorageRoot, nil)
@@ -115,16 +122,22 @@ func Run(ctx context.Context, backendDir, logLevel string) (err error) {
 		// net/http diagnostics can include request bytes or exception text.
 		ErrorLog: log.New(io.Discard, "", 0),
 	}
-	return serve(ctx, server, listener)
+	return serve(ctx, server, listener, func() {
+		writes.CloseAdmissions()
+		dispatchGrace = time.AfterFunc(10*time.Second, writes.StopDispatch)
+	})
 }
 
-func serve(ctx context.Context, server *http.Server, listener net.Listener) error {
+func serve(ctx context.Context, server *http.Server, listener net.Listener, beforeShutdown func()) error {
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
 	var serveErr error
 	select {
 	case serveErr = <-done:
 	case <-ctx.Done():
+	}
+	if beforeShutdown != nil {
+		beforeShutdown()
 	}
 	// A listener failure can also leave accepted connections in flight.
 	stop, cancel := context.WithTimeout(context.Background(), 10*time.Second)

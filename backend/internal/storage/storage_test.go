@@ -25,6 +25,8 @@ type spyCache struct {
 	allCount    int
 }
 
+func (c *spyCache) InvalidateRenameResources(string, map[storage.RenameResource]struct{}) {}
+
 func (c *spyCache) InvalidateConnection(storageID string) {
 	c.mu.Lock()
 	c.invalidated = append(c.invalidated, storageID)

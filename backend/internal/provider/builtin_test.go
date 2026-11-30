@@ -13,6 +13,59 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
+func TestLocalRenameReservationsCheckNestedRoots(t *testing.T) {
+	reg, err := Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := t.TempDir()
+	root := filepath.Join(workspace, "root")
+	nested := filepath.Join(root, "nested")
+	unrelated := filepath.Join(workspace, "unrelated")
+	for _, dir := range []string{nested, unrelated} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mgr, err := storage.Bootstrap(reg, statefile.New(filepath.Join(workspace, "settings.json"), nil), root, storage.ManagerOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reserve := func(id string) (*storage.ExecutionGuard, error) {
+		t.Helper()
+		guard, err := mgr.AcquireExecution(id, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(guard.Release)
+		return guard, guard.ReserveRename("item", nil)
+	}
+	_, err = reserve(storage.DefaultConnectionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{root, nested, unrelated} {
+		conn, err := mgr.Create(storage.CreateRequest{
+			ProviderType: "local", Name: filepath.Base(path),
+			Config: map[string]any{"root_path": path},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = reserve(conn.StorageID)
+		if path == unrelated {
+			if err != nil {
+				t.Fatalf("unrelated root should be admitted: %v", err)
+			}
+		} else {
+			var fe *fault.Error
+			if !errors.As(err, &fe) || fe.Code != fault.StorageBusy {
+				t.Fatalf("expected overlapping root to be busy, got %v", err)
+			}
+		}
+	}
+}
+
 func TestBuiltinRegistryCapabilities(t *testing.T) {
 	reg, err := Registry()
 	if err != nil {
@@ -107,17 +160,6 @@ func TestUnifiedInterfacesAccommodateProviderDifferences(t *testing.T) {
 	localDrv := localLease.Driver()
 	odDrv := odLease.Driver()
 	gdDrv := gdLease.Driver()
-
-	// Execution limits vary by provider protocol ceilings.
-	if localDrv.ExecutionLimits() != (storage.ExecutionLimits{BatchSize: 20, Concurrency: 1}) {
-		t.Fatalf("unexpected local limits: %+v", localDrv.ExecutionLimits())
-	}
-	if odDrv.ExecutionLimits() != (storage.ExecutionLimits{BatchSize: 20, Concurrency: 2}) {
-		t.Fatalf("unexpected onedrive limits: %+v", odDrv.ExecutionLimits())
-	}
-	if gdDrv.ExecutionLimits() != (storage.ExecutionLimits{BatchSize: 40, Concurrency: 2}) {
-		t.Fatalf("unexpected google_drive limits: %+v", gdDrv.ExecutionLimits())
-	}
 
 	// Name normalization: local and OneDrive fold case, Google Drive preserves case sensitivity.
 	if localDrv.NormalizeName("Report.TXT") != localDrv.NormalizeName("report.txt") {

@@ -7,13 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
-	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
@@ -25,8 +25,6 @@ import (
 const (
 	// DriveRoot is the default Google Drive v3 API base URL.
 	DriveRoot = "https://www.googleapis.com/drive/v3"
-	// BatchURL is the default Google Drive v3 multipart/mixed batch endpoint.
-	BatchURL = "https://www.googleapis.com/batch/drive/v3"
 	// FolderMIME identifies regular Google Drive folders.
 	FolderMIME = "application/vnd.google-apps.folder"
 	// ShortcutMIME identifies Google Drive shortcuts, which are not renamed by this app.
@@ -34,12 +32,8 @@ const (
 	// FileFields selects the exact Drive v3 file metadata fields required by Rename Studio.
 	FileFields = "id,name,mimeType,parents,trashed,driveId,size,modifiedTime,capabilities(canRename,canListChildren)"
 
-	// ReadBatchSize is the maximum number of sub-requests per metadata batch call.
-	ReadBatchSize = 100
-	// WriteBatchSize is the maximum number of sub-requests per rename batch call.
-	WriteBatchSize = 40
-	// WriteBatchConcurrency is the maximum number of concurrent rename groups dispatched by ExecuteService.
-	WriteBatchConcurrency = 2
+	// ReadConcurrency limits concurrent direct metadata reads in loadFiles.
+	ReadConcurrency = 3
 )
 
 // ErrMissingAuth indicates a driver was constructed without an AuthService.
@@ -48,7 +42,6 @@ var ErrMissingAuth = errors.New("google drive driver requires an auth service")
 // DriverOptions configures optional endpoints and collaborators for GoogleDriveDriver.
 type DriverOptions struct {
 	DriveRoot  string
-	BatchURL   string
 	HTTPClient *http.Client
 	Timeout    time.Duration
 	Clock      cloud.Clock
@@ -57,10 +50,8 @@ type DriverOptions struct {
 
 // Driver implements storage.Driver for Google Drive (My Drive).
 type Driver struct {
-	client          *Client
-	driveRoot       string
-	drivePathPrefix string
-	batchURL        string
+	client    *Client
+	driveRoot string
 }
 
 // NewDriver constructs a Google Drive storage driver.
@@ -73,14 +64,6 @@ func NewDriver(auth storage.AuthService, opts DriverOptions) *Driver {
 	if err != nil || parsedRoot.Scheme == "" || parsedRoot.Host == "" {
 		panic(fmt.Sprintf("googledrive: invalid DriveRoot %q", root))
 	}
-	batchURL := opts.BatchURL
-	if batchURL == "" {
-		batchURL = BatchURL
-	}
-	pathPrefix := strings.TrimRight(parsedRoot.Path, "/")
-	if pathPrefix == "" {
-		pathPrefix = "/drive/v3"
-	}
 	return &Driver{
 		client: NewClient(auth, ClientOptions{
 			HTTPClient: opts.HTTPClient,
@@ -88,20 +71,11 @@ func NewDriver(auth storage.AuthService, opts DriverOptions) *Driver {
 			Clock:      opts.Clock,
 			Logger:     opts.Logger,
 		}),
-		driveRoot:       root,
-		drivePathPrefix: pathPrefix,
-		batchURL:        batchURL,
+		driveRoot: root,
 	}
 }
 
 func (d *Driver) ProviderType() string { return ProviderType }
-
-func (d *Driver) ExecutionLimits() storage.ExecutionLimits {
-	return storage.ExecutionLimits{
-		BatchSize:   WriteBatchSize,
-		Concurrency: WriteBatchConcurrency,
-	}
-}
 
 // NormalizeName preserves exact casing because Google Drive names are case-sensitive.
 func (d *Driver) NormalizeName(name string) string {
@@ -542,8 +516,8 @@ func (d *Driver) GetMetadata(ctx context.Context, fileID string) (storage.FileIt
 	return items[0], nil
 }
 
-// GetMetadataMany fetches metadata for multiple file IDs using Drive v3 metadata batches
-// and resolves shared ancestors while preserving requested order.
+// GetMetadataMany reads file metadata by ID and resolves shared ancestors while
+// preserving requested order.
 func (d *Driver) GetMetadataMany(ctx context.Context, fileIDs []string) ([]storage.FileItem, error) {
 	if len(fileIDs) == 0 {
 		return []storage.FileItem{}, nil
@@ -577,231 +551,72 @@ type renamePayload struct {
 	Name string `json:"name"`
 }
 
-// RenameSingle renames a single Drive item via direct PATCH without resolving ancestry.
+// RenameSingle renames a Drive item by ID without fetching ancestry.
 func (d *Driver) RenameSingle(ctx context.Context, fileID, newName string) (storage.RenameFile, error) {
-	if issue := ValidateName(newName); issue != nil {
-		return storage.RenameFile{}, &fault.Error{
-			Code:    fault.Validation,
-			Message: issue.Message,
-			Details: issue.Details(),
+	var item storage.RenameFile
+	err := d.patchName(ctx, fileID, newName, func(current driveFile) error {
+		item = toRenameFile(current)
+		return nil
+	})
+	return item, err
+}
+
+// ResolveRenameParent resolves the path once for all files in the verified directory.
+func (d *Driver) ResolveRenameParent(ctx context.Context, parent storage.Location, parentID string) (string, error) {
+	if parent.Kind == storage.LocationRoot {
+		return "", nil
+	}
+	item, err := d.GetMetadata(ctx, parentID)
+	if err != nil {
+		return "", err
+	}
+	if !item.IsDirectory || item.Path == "" {
+		return "", storage.NewDirectoryMetadataConflict("Google Drive rename parent has no verified display path")
+	}
+	return item.Path, nil
+}
+
+// RenameItem uses parent metadata from the execution's live directory listing.
+func (d *Driver) RenameItem(ctx context.Context, source storage.FileItem, newName string) (storage.FileItem, error) {
+	var item storage.FileItem
+	err := d.patchName(ctx, source.ID, newName, func(current driveFile) error {
+		if !slices.Equal(current.Parents, []string{source.RenameParent.ID}) ||
+			current.MIMEType != *source.MimeType || *current.Trashed || current.DriveID != nil {
+			return &fault.Error{
+				Code:    fault.RenameOutcomeUnknown,
+				Message: "Google Drive item changed location or type during the write",
+			}
 		}
+		parent := source.ParentDirectory()
+		item = toFileItem(current, storage.IDLocation(current.ID), &parent, source.ParentPath)
+		return nil
+	})
+	return item, err
+}
+
+func (d *Driver) patchName(ctx context.Context, fileID, newName string, accept func(driveFile) error) error {
+	if issue := ValidateName(newName); issue != nil {
+		return &fault.Error{Code: fault.Validation, Message: issue.Message, Details: issue.Details()}
 	}
 	body, err := json.Marshal(renamePayload{Name: newName})
 	if err != nil {
-		return storage.RenameFile{}, err
+		return err
 	}
-	resp, err := d.client.Do(ctx, cloud.Request{
-		Method:  http.MethodPatch,
-		URL:     d.fileURL(fileID),
-		Headers: map[string]string{"Content-Type": "application/json"},
-		Body:    body,
-		Writing: true,
-	})
-	if err != nil {
-		return storage.RenameFile{}, err
-	}
-	current, parseErr := parseFile(resp.Body, fileID)
-	if parseErr != nil {
-		return storage.RenameFile{}, &fault.Error{
-			Code:    fault.RenameOutcomeUnknown,
-			Message: "Google Drive returned invalid write metadata",
-			Cause:   parseErr,
-		}
-	}
-	return toRenameFile(current), nil
-}
-
-// RenameMany renames items in Drive v3 multipart/mixed PATCH batches of up to 40 items.
-// If any batch encounters an unknown write outcome, remaining batches are not attempted.
-func (d *Driver) RenameMany(ctx context.Context, reqs []storage.RenameRequest) map[string]storage.RenameOutcome {
-	results := make(map[string]storage.RenameOutcome, len(reqs))
-	for offset := 0; offset < len(reqs); offset += WriteBatchSize {
-		end := min(offset+WriteBatchSize, len(reqs))
-		outcomes := d.renameBatch(ctx, reqs[offset:end])
-		maps.Copy(results, outcomes)
-		if cloud.HasUnknownOutcome(outcomes) {
-			for _, skipped := range reqs[end:] {
-				results[skipped.FileID] = storage.RenameOutcome{
-					Err: &fault.Error{
-						Code:    fault.Provider,
-						Message: "Rename was not attempted after an unknown write outcome",
-						Details: map[string]any{
-							"reason":      "RENAME_NOT_ATTEMPTED",
-							"stop_reason": string(fault.RenameOutcomeUnknown),
-						},
-					},
-				}
-			}
-			break
-		}
-	}
-	return results
-}
-
-func (d *Driver) renameBatch(ctx context.Context, reqs []storage.RenameRequest) map[string]storage.RenameOutcome {
-	results := make(map[string]storage.RenameOutcome, len(reqs))
-	failAll := func(batch []storage.RenameRequest, err error) {
-		for _, req := range batch {
-			results[req.FileID] = storage.RenameOutcome{Err: err}
-		}
-	}
-
-	ids := make([]string, len(reqs))
-	for i, req := range reqs {
-		ids[i] = req.FileID
-	}
-	root, cache, sourceList, err := d.loadFilesWithAncestors(ctx, ids)
-	if err != nil {
-		failAll(reqs, err)
-		return results
-	}
-
-	sources := make(map[string]driveFile, len(reqs))
-	pending := make([]storage.RenameRequest, 0, len(reqs))
-	for i, req := range reqs {
-		src := sourceList[i]
-		sources[req.FileID] = src
-		chain, err := buildChain(src, root, cache)
-		if err != nil {
-			results[req.FileID] = storage.RenameOutcome{Err: err}
-			continue
-		}
-		sourceItem := fileItemFromChain(chain)
-		if issue := ValidateTargetName(sourceItem, req.NewName); issue != nil {
-			results[req.FileID] = storage.RenameOutcome{
-				Err: &fault.Error{
-					Code:    fault.Validation,
-					Message: issue.Message,
-					Details: issue.Details(),
-				},
-			}
-		} else if sourceItem.CanRename != nil && !*sourceItem.CanRename {
-			results[req.FileID] = storage.RenameOutcome{
-				Err: &fault.Error{
-					Code:    fault.PermissionDenied,
-					Message: "This Google Drive item cannot be renamed",
-				},
-			}
-		} else {
-			pending = append(pending, req)
-		}
-	}
-
-	query := fileQueryString()
-	_ = runBatch(
-		ctx,
-		d.client,
-		d.batchURL,
-		true,
-		pending,
-		func(req storage.RenameRequest) (batchSubRequest, error) {
-			payload, err := json.Marshal(renamePayload{Name: req.NewName})
-			if err != nil {
-				return batchSubRequest{}, err
-			}
-			return batchSubRequest{
-				Method:       http.MethodPatch,
-				PathAndQuery: d.fileBatchPath(req.FileID, query),
-				ContentType:  "application/json",
-				Body:         payload,
-			}, nil
-		},
-		func(batch []storage.RenameRequest, parts []batchSubResponse, partErrors map[int]*fault.Error, _ int, canRetry, canRefresh bool) (batchStepResult[storage.RenameRequest], error) {
-			var step batchStepResult[storage.RenameRequest]
-			for i, req := range batch {
-				part := parts[i]
-				if part.IsSuccess() {
-					results[req.FileID] = confirmBatchRename(req, part.Body, sources[req.FileID], root, cache)
-					continue
-				}
-				partErr := partErrors[i]
-				if part.StatusCode == http.StatusRequestTimeout || part.StatusCode >= 500 {
-					results[req.FileID] = storage.RenameOutcome{
-						Err: &fault.Error{
-							Code:    fault.RenameOutcomeUnknown,
-							Message: "Google Drive write outcome is unknown",
-							Details: partErr.Details,
-						},
-					}
-					continue
-				}
-				if part.StatusCode == http.StatusUnauthorized && canRefresh {
-					step.needRefresh = true
-				} else if !(partErr.Code == fault.RateLimit && canRetry) {
-					results[req.FileID] = storage.RenameOutcome{Err: partErr}
-					continue
-				}
-				// Preserve the real refusal error in case an unknown part aborts retries.
-				results[req.FileID] = storage.RenameOutcome{Err: partErr}
-				step.retry = append(step.retry, req)
-			}
-			step.stop = cloud.HasUnknownOutcome(results)
-			return step, nil
-		},
-		func(batch []storage.RenameRequest, err error, isParseErr bool) {
-			if isParseErr {
-				// An incomplete envelope can include committed writes; reconcile by ID, never replay.
-				err = &fault.Error{
+	_, err = d.client.Do(ctx, cloud.Request{
+		Method: http.MethodPatch, URL: d.fileURL(fileID), Writing: true,
+		Headers: map[string]string{"Content-Type": "application/json"}, Body: body,
+		Accept: func(body []byte) error {
+			current, parseErr := parseFile(body, fileID)
+			if parseErr != nil {
+				return &fault.Error{
 					Code:    fault.RenameOutcomeUnknown,
-					Message: "Google Drive returned an incomplete write batch response",
-					Cause:   err,
+					Message: "Google Drive returned invalid write metadata", Cause: parseErr,
 				}
 			}
-			failAll(batch, err)
+			return accept(current)
 		},
-	)
-	return results
-}
-
-func confirmBatchRename(
-	req storage.RenameRequest,
-	body []byte,
-	src, root driveFile,
-	cache map[string]driveFile,
-) storage.RenameOutcome {
-	current, err := parseFile(body, req.FileID)
-	if err != nil {
-		return storage.RenameOutcome{
-			Err: &fault.Error{
-				Code:    fault.RenameOutcomeUnknown,
-				Message: "Google Drive returned invalid write metadata",
-				Cause:   err,
-			},
-		}
-	}
-	if !slices.Equal(current.Parents, src.Parents) ||
-		current.MIMEType != src.MIMEType ||
-		*current.Trashed ||
-		current.DriveID != nil {
-		return storage.RenameOutcome{
-			Err: &fault.Error{
-				Code:    fault.RenameOutcomeUnknown,
-				Message: "Google Drive item changed location or type during the write",
-			},
-		}
-	}
-	if *current.Name != req.NewName {
-		return storage.RenameOutcome{
-			Err: &fault.Error{
-				Code:    fault.Provider,
-				Message: "Google Drive did not confirm the requested name",
-				Details: map[string]any{"actual_name": *current.Name},
-			},
-		}
-	}
-	cache[current.ID] = current
-	chain, chainErr := buildChain(current, root, cache)
-	if chainErr != nil {
-		return storage.RenameOutcome{
-			Err: &fault.Error{
-				Code:    fault.RenameOutcomeUnknown,
-				Message: "Google Drive item changed location or type during the write",
-				Cause:   chainErr,
-			},
-		}
-	}
-	item := fileItemFromChain(chain)
-	return storage.RenameOutcome{File: &item}
+	})
+	return err
 }
 
 func (d *Driver) loadFilesWithAncestors(ctx context.Context, fileIDs []string) (driveFile, map[string]driveFile, []driveFile, error) {
@@ -856,163 +671,32 @@ func (d *Driver) getFile(ctx context.Context, fileID string) (driveFile, error) 
 
 func (d *Driver) loadFiles(ctx context.Context, fileIDs []string, cache map[string]driveFile) error {
 	missing := uniqueMissingIDs(fileIDs, cache)
-	if len(missing) == 0 {
-		return nil
-	}
-	if len(missing) == 1 {
-		id := missing[0]
-		file, err := d.getFile(ctx, id)
-		if err != nil {
-			return err
-		}
-		cache[id] = file
-		return nil
-	}
-	// One batch at a time bounds both HTTP requests and Google's inner metadata calls.
-	for offset := 0; offset < len(missing); offset += ReadBatchSize {
-		end := min(offset+ReadBatchSize, len(missing))
-		loaded, err := d.metadataBatch(ctx, missing[offset:end])
-		if err != nil {
-			return err
-		}
-		maps.Copy(cache, loaded)
-	}
-	return nil
-}
-
-func (d *Driver) metadataBatch(ctx context.Context, fileIDs []string) (map[string]driveFile, error) {
-	results := make(map[string]driveFile, len(fileIDs))
-	query := fileQueryString()
-	err := runBatch(
-		ctx,
-		d.client,
-		d.batchURL,
-		false,
-		fileIDs,
-		func(id string) (batchSubRequest, error) {
-			return batchSubRequest{
-				Method:       http.MethodGet,
-				PathAndQuery: d.fileBatchPath(id, query),
-			}, nil
-		},
-		func(batch []string, parts []batchSubResponse, partErrors map[int]*fault.Error, attempt int, canRetry, canRefresh bool) (batchStepResult[string], error) {
-			var step batchStepResult[string]
-			for i, id := range batch {
-				part := parts[i]
-				if part.IsSuccess() {
-					file, parseErr := parseFile(part.Body, id)
-					if parseErr != nil {
-						return step, parseErr
-					}
-					results[id] = file
-					continue
+	loaded := make([]driveFile, len(missing))
+	errs := make([]error, len(missing))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(len(missing), ReadConcurrency) {
+		wg.Go(func() {
+			for ctx.Err() == nil {
+				index := int(next.Add(1)) - 1
+				if index >= len(missing) {
+					return
 				}
-				partErr := partErrors[i]
-				if part.StatusCode == http.StatusUnauthorized && canRefresh {
-					step.needRefresh = true
-				} else if IsRetryableStatus(part.StatusCode, partErr) && canRetry {
-					if partErr.Code != fault.RateLimit {
-						step.retryDelay = max(step.retryDelay, d.client.RetryDelay(part.Header.Get("Retry-After"), attempt))
-					}
-				} else {
-					return step, partErr
-				}
-				step.retry = append(step.retry, id)
+				loaded[index], errs[index] = d.getFile(ctx, missing[index])
 			}
-			return step, nil
-		},
-		nil,
-	)
-	if err != nil {
-		return nil, err
-	}
-	return results, nil
-}
-
-type batchStepResult[T any] struct {
-	retry       []T
-	needRefresh bool
-	retryDelay  time.Duration
-	stop        bool
-}
-
-// runBatch executes a Drive v3 multipart/mixed batch with shared RetryBudget,
-// pre-inspection ClassifyBatchErrors cooldown recording, and single 401 refresh handling.
-func runBatch[T any](
-	ctx context.Context,
-	client *Client,
-	batchURL string,
-	writing bool,
-	items []T,
-	buildReq func(T) (batchSubRequest, error),
-	handleParts func(pending []T, parts []batchSubResponse, partErrors map[int]*fault.Error, attempt int, canRetry, canRefresh bool) (batchStepResult[T], error),
-	onBatchError func(pending []T, err error, isParseErr bool),
-) error {
-	fail := func(batch []T, err error, isParseErr bool) error {
-		if onBatchError != nil {
-			onBatchError(batch, err, isParseErr)
-		}
-		return err
-	}
-	pending := items
-	budget := &cloud.RetryBudget{}
-	refreshed := false
-
-	for len(pending) > 0 {
-		subReqs := make([]batchSubRequest, len(pending))
-		for i, item := range pending {
-			subReq, err := buildReq(item)
-			if err != nil {
-				return fail(pending, err, false)
-			}
-			subReqs[i] = subReq
-		}
-		contentType, body, err := buildBatchRequest(subReqs)
-		if err != nil {
-			return fail(pending, err, false)
-		}
-		resp, err := client.Do(ctx, cloud.Request{
-			Method:  http.MethodPost,
-			URL:     batchURL,
-			Headers: map[string]string{"Content-Type": contentType},
-			Body:    body,
-			Writing: writing,
-			Budget:  budget,
 		})
+	}
+	wg.Wait()
+	if int(next.Load()) < len(missing) {
+		return ctx.Err()
+	}
+	for _, err := range errs {
 		if err != nil {
-			return fail(pending, err, false)
-		}
-		parts, parseErr := parseBatchResponse(resp.Header.Get("Content-Type"), resp.Body, len(pending))
-		if parseErr != nil {
-			return fail(pending, parseErr, true)
-		}
-
-		attempt := budget.Used - 1
-		// Classify all non-2xx parts before inspecting bodies so an earlier malformed
-		// 200 part never prevents a later 429 part from extending connection cooldown.
-		partErrors := client.ClassifyBatchErrors(parts, attempt)
-		step, err := handleParts(pending, parts, partErrors, attempt, budget.Available(), !refreshed && budget.Available())
-		if err != nil || step.stop || len(step.retry) == 0 {
 			return err
 		}
-		if step.needRefresh {
-			if _, err := client.Auth().AccessToken(ctx, true); err != nil {
-				return fail(step.retry, err, false)
-			}
-			refreshed = true
-		}
-		if step.retryDelay > 0 {
-			if err := client.Clock().Sleep(ctx, step.retryDelay); err != nil {
-				return fail(step.retry, err, false)
-			}
-		}
-		if writing {
-			client.Log(slog.LevelDebug, "Retrying explicitly refused provider writes item_count=%d", len(step.retry))
-		} else {
-			client.Log(slog.LevelDebug, "Retrying provider metadata group item_count=%d retry_after_ms=%.0f",
-				len(step.retry), float64(step.retryDelay)/float64(time.Millisecond))
-		}
-		pending = step.retry
+	}
+	for i, id := range missing {
+		cache[id] = loaded[i]
 	}
 	return nil
 }
@@ -1064,10 +748,6 @@ func (d *Driver) loadAncestors(
 
 func (d *Driver) fileURL(fileID string) string {
 	return d.driveRoot + "/files/" + cloud.PercentEncodeSegment(fileID) + "?" + fileQueryString()
-}
-
-func (d *Driver) fileBatchPath(fileID, query string) string {
-	return d.drivePathPrefix + "/files/" + cloud.PercentEncodeSegment(fileID) + "?" + query
 }
 
 func fileQueryString() string {
@@ -1255,7 +935,13 @@ func toFileItem(
 		canList = item.canListChildren()
 	}
 	locCopy := loc
+	var renameParent storage.RenameResource
+	if len(item.Parents) == 1 {
+		renameParent.ID = item.Parents[0]
+	}
 	return storage.FileItem{
+		RenameResource:  storage.RenameResource{ID: item.ID},
+		RenameParent:    renameParent,
 		ID:              item.ID,
 		Name:            *item.Name,
 		Path:            path,

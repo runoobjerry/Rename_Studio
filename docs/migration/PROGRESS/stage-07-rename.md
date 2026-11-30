@@ -31,3 +31,9 @@ HTTP 校验文案使用 JSON 对象、位置字段 `kind` 和 UUID 字符串来�
 - [`ExecuteService`](../../../backend/internal/rename/execute.go) 与 [`SingleRenameService`](../../../backend/internal/rename/single.go) 在 `Execute` 入口通过 `activeWG` 与 `context.WithoutCancel` 将任务生命周期与调用方断开信号分离：调用方断开时立即返回 `ctx.Err()`，后台继续完成排队等待、复核、全部分组或单项写入、未知核对及目录缓存修补，并移除 `renameInBatches` 与 `SingleRenameService` 中围绕客户端中断的冗余取消分支。
 - [`httpapi.Server`](../../../backend/internal/httpapi/server.go) 在客户端断开导致 `context.Canceled` 时返回状态 `499` 并跳过内部错误 500 编码与 `ERROR [API]` 日志。
 - 更新 [`internal/rename/execute_test.go`](../../../backend/internal/rename/execute_test.go)、[`internal/rename/single_test.go`](../../../backend/internal/rename/single_test.go) 与 [`internal/httpapi/rename_test.go`](../../../backend/internal/httpapi/rename_test.go)，覆盖调用方取消/HTTP 断连后后台继续完成批量与单项重命名、维持 `STORAGE_BUSY` 互斥、完成进度推进及修补目录缓存。用户已于 2026 年 11 月 29 日确认测试通过并批准提交。
+
+## 多连接重命名并发
+
+单项和多文件改名共用进程内写入调度器。同一 Provider 的连接共用并发额度和最小发出间隔，OneDrive 与 Google Drive 逐文件写入。运行机制和配置见[重命名业务服务](../../ARCHITECTURE.md#重命名业务服务)及 [Provider 写入配置](../../DEVELOPMENT.md#provider-写入配置)。设计参考了 rclone 的并发与限频配置，以及 OpenList 的 worker 配置。[rclone 文档](https://rclone.org/docs/#max-connections-int) · [OpenList 文档](https://doc.oplist.org/configuration/configuration#tasks)
+
+用户于 2026 年 11 月 30 日确认当前 Go 工作区的新并发模块测试已完成并批准提交。具体命令、平台和云盘场景未逐项报告。验收入口见[重命名业务服务与前后端集成验收](../../DEVELOPMENT.md#重命名业务服务与前后端集成验收)。

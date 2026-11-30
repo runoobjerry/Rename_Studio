@@ -50,17 +50,6 @@ func defaultClock(c Clock) Clock {
 	return RealClock{}
 }
 
-// RetryBudget tracks total attempts (1 initial + up to MaxRetries retries) across
-// outer HTTP requests and batch sub-request retries.
-type RetryBudget struct {
-	Used int
-}
-
-// Available reports whether another attempt is permitted under the budget.
-func (b *RetryBudget) Available() bool {
-	return b.Used < MaxRetries+1
-}
-
 // ConnectionCooldown coordinates throttling across all concurrent requests sharing
 // one cached cloud driver. Concurrent responses can only extend the deadline.
 type ConnectionCooldown struct {
@@ -89,15 +78,19 @@ func (c *ConnectionCooldown) Defer(delay time.Duration) {
 	c.mu.Unlock()
 }
 
+// Until returns the current connection cooldown deadline.
+func (c *ConnectionCooldown) Until() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.until
+}
+
 // Wait blocks until the current cooldown deadline has passed or ctx is canceled.
 // If another in-flight response extends the deadline while waiting, Wait loops and
 // waits for the extended deadline.
 func (c *ConnectionCooldown) Wait(ctx context.Context) error {
 	for {
-		c.mu.Lock()
-		until := c.until
-		c.mu.Unlock()
-		remaining := until.Sub(c.clock.Now())
+		remaining := c.Until().Sub(c.clock.Now())
 		if remaining <= 0 {
 			return nil
 		}

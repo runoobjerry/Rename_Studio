@@ -18,6 +18,7 @@ func Definition(info storage.ProviderInfo) storage.ProviderDefinition {
 	return storage.ProviderDefinition{
 		Info:           info,
 		ValidateConfig: validateConfig,
+		RenameScope:    renameScope,
 		DriverFactory: func(record storage.Record, _ storage.AuthService) (storage.Driver, error) {
 			root, ok := record.Config["root_path"].(string)
 			if !ok || root == "" {
@@ -29,6 +30,33 @@ func Definition(info storage.ProviderInfo) storage.ProviderDefinition {
 			}
 			return NewDriver(root)
 		},
+	}
+}
+
+// renameScope compares filesystem identities, including aliases and nested roots.
+func renameScope(record storage.Record, _ string, _ []storage.FileItem) storage.RenameScope {
+	root, _ := record.Config["root_path"].(string)
+	path, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return storage.RenameScope{Exclusive: true}
+	}
+	var chain []os.FileInfo
+	for {
+		dir, err := os.Open(path)
+		if err != nil {
+			return storage.RenameScope{Exclusive: true}
+		}
+		info, err := dir.Stat()
+		_ = dir.Close()
+		if err != nil || !info.IsDir() {
+			return storage.RenameScope{Exclusive: true}
+		}
+		chain = append(chain, info)
+		parent := filepath.Dir(path)
+		if parent == path {
+			return storage.RenameScope{LocalRoot: chain}
+		}
+		path = parent
 	}
 }
 

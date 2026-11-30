@@ -17,6 +17,7 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/directory"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider/local"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
@@ -118,6 +119,7 @@ type testEnv struct {
 }
 
 type testEnvOptions struct {
+	writes           *scheduler.Scheduler
 	storageID        string
 	providerType     string
 	canRename        bool
@@ -200,8 +202,12 @@ func newTestEnv(t *testing.T, driver storage.Driver, opts testEnvOptions) *testE
 	}
 
 	previewSvc := NewPreviewService(mgr, dirs, engine, store, ServiceOptions{})
-	executeSvc := NewExecuteService(mgr, dirs, store, previewSvc, opts.execOpts)
-	singleSvc := NewSingleRenameService(mgr, dirs, opts.singleOpts)
+	writes := opts.writes
+	if writes == nil {
+		writes = scheduler.New(nil)
+	}
+	executeSvc := NewExecuteService(mgr, dirs, store, previewSvc, writes, opts.execOpts)
+	singleSvc := NewSingleRenameService(mgr, dirs, writes, opts.singleOpts)
 
 	return &testEnv{
 		manager:     mgr,

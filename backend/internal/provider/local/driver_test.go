@@ -461,39 +461,11 @@ func TestRenameRejectsDanglingSymlinkTarget(t *testing.T) {
 	}
 }
 
-func TestRenameManyProcessesEachItemIndependently(t *testing.T) {
-	root := t.TempDir()
-	for _, name := range []string{"a.txt", "b.txt", "taken.txt"} {
-		if err := os.WriteFile(filepath.Join(root, name), []byte(name), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	driver := mustNewDriver(t, root)
-	limits := driver.ExecutionLimits()
-	if limits.BatchSize != 20 || limits.Concurrency != 1 {
-		t.Fatalf("unexpected execution limits: %+v", limits)
-	}
-
-	outcomes := driver.RenameMany(context.Background(), []storage.RenameRequest{
-		{FileID: "a.txt", NewName: "a-new.txt"},
-		{FileID: "b.txt", NewName: "taken.txt"},
-		{FileID: "missing.txt", NewName: "x.txt"},
-	})
-	if len(outcomes) != 3 {
-		t.Fatalf("expected 3 outcomes, got %d", len(outcomes))
-	}
-	if outcomes["a.txt"].Err != nil || outcomes["a.txt"].File == nil || outcomes["a.txt"].File.ID != "a-new.txt" {
-		t.Fatalf("expected a.txt to succeed, got %+v", outcomes["a.txt"])
-	}
-	assertFaultCode(t, outcomes["b.txt"].Err, fault.RenameConflict)
-	assertFaultCode(t, outcomes["missing.txt"].Err, fault.NotFound)
-}
-
 type hookFSOps struct {
-	base       fsOps
-	listFn     func(rootPath string, relParts []string) ([]entryStat, error)
-	statFn     func(rootPath string, relParts []string) (entryStat, error)
-	renameFn   func(rootPath string, parentParts []string, oldName, newName string, validateName func(string) *storage.NameValidationIssue) (entryStat, bool, error)
+	base     fsOps
+	listFn   func(rootPath string, relParts []string) ([]entryStat, error)
+	statFn   func(rootPath string, relParts []string) (entryStat, error)
+	renameFn func(rootPath string, parentParts []string, oldName, newName string, validateName func(string) *storage.NameValidationIssue) (entryStat, bool, error)
 }
 
 func (h hookFSOps) listDir(rootPath string, relParts []string) ([]entryStat, error) {

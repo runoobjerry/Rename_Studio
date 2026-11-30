@@ -365,6 +365,46 @@ func (c *Cache) InvalidateConnection(storageID string) {
 	c.log(slog.LevelDebug, "Connection directory cache invalidated scope=connection storage_id=%s", storageID)
 }
 
+// InvalidateRenameResources removes cached views of shared resources. Fence
+// reads even when no cached listing has seen the shared item yet.
+func (c *Cache) InvalidateRenameResources(storageID string, resources map[storage.RenameResource]struct{}) {
+	ids := make(map[string]struct{}, len(resources))
+	for resource := range resources {
+		ids[resource.ID] = struct{}{}
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.advanceGenerationLocked(storageID)
+	entries := c.store.entriesForStorage(storageID, c.now())
+	for _, entry := range entries {
+		for _, item := range entry.listing.Items {
+			if _, match := ids[item.RenameResource.ID]; match {
+				ids[item.ID] = struct{}{}
+			}
+		}
+	}
+	for _, entry := range entries {
+		_, affected := ids[entry.directoryID]
+		if !affected && entry.ancestry != nil {
+			affected = slices.ContainsFunc(entry.ancestry.Chain, func(node storage.DirectoryAncestryNode) bool {
+				_, match := ids[node.ID]
+				return match
+			})
+		}
+		if !affected {
+			affected = slices.ContainsFunc(entry.listing.Items, func(item storage.FileItem) bool {
+				_, match := ids[item.ID]
+				_, parent := ids[item.RenameParent.ID]
+				return match || parent
+			})
+		}
+		if affected {
+			c.store.deleteEntry(entry)
+		}
+	}
+}
+
 // InvalidateAll removes all cached listings across all connections and advances every
 // known connection's generation so in-flight reads cannot repopulate invalidated state.
 func (c *Cache) InvalidateAll() {

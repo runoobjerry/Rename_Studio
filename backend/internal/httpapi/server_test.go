@@ -21,6 +21,7 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/statefile"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
@@ -60,8 +61,9 @@ func newTestServerWithPicker(t *testing.T, log io.Writer, debug bool, choose fol
 	}
 	directories := directory.NewService(mgr, dirCache, directory.ServiceOptions{Logger: logger})
 	previewSvc := rename.NewPreviewService(mgr, directories, rename.RegistryEngine{Registry: ruleRegistry}, previews, rename.ServiceOptions{Logger: logger})
-	executeSvc := rename.NewExecuteService(mgr, directories, previews, previewSvc, rename.ExecuteOptions{Logger: logger})
-	singleSvc := rename.NewSingleRenameService(mgr, directories, rename.SingleOptions{Logger: logger})
+	writes := scheduler.New(nil)
+	executeSvc := rename.NewExecuteService(mgr, directories, previews, previewSvc, writes, rename.ExecuteOptions{Logger: logger})
+	singleSvc := rename.NewSingleRenameService(mgr, directories, writes, rename.SingleOptions{Logger: logger})
 	picker := folderpicker.NewService(mgr, localRoot, choose)
 	renameDeps := RenameServices{
 		Store:   previews,

@@ -6,7 +6,7 @@
 
 ## 后端基础设施
 
-[进程入口](../backend/cmd/rename-studio/main.go)接收日志参数和系统信号。[应用装配](../backend/internal/app/app.go)读取配置，注册 Provider，初始化 `directory.Cache` 与 `rename.PreviewStore` 并注入 `storage.Manager`（含缓存失效与工厂重置清理回调），随后装配目录服务、重命名服务与目录选择服务，在 `127.0.0.1:8000` 接收请求。根路径和 `/api` 共用同一组服务实例。收到关闭信号后，服务停止接收新请求，给在途 HTTP 请求留出 10 秒，随后等待已提交重命名操作收尾、等待在用驱动租约关闭、关闭日志文件并标记会话结束。
+[进程入口](../backend/cmd/rename-studio/main.go)接收日志参数和系统信号。[应用装配](../backend/internal/app/app.go)读取配置，注册 Provider，初始化 `directory.Cache` 与 `rename.PreviewStore` 并注入 `storage.Manager`（含缓存失效与工厂重置清理回调），随后装配目录服务、重命名服务与目录选择服务，在 `127.0.0.1:8000` 接收请求。根路径和 `/api` 共用同一组服务实例。收到关闭信号后，服务停止接收新执行，给在途 HTTP 请求和已接受执行留出 10 秒。到期后停止派发后续写入，已发出的写入继续完成确认与缓存收尾。执行释放租约后关闭驱动。
 
 [HTTP 层](../backend/internal/httpapi/)负责请求 ID、CORS、JSON 编解码和状态映射。[业务错误](../backend/internal/fault/error.go)区分公开诊断与内部原因。意外错误返回 HTTP 500，响应携带可关联日志的请求 ID。请求日志只记录已注册的路由模板、受限的方法名、状态和耗时。Debug 模式附加请求 ID，发生 panic 时记录应用函数及行号。
 
@@ -16,11 +16,11 @@
 
 [状态文件仓储](../backend/internal/statefile/repository.go)读写 `schema_version: 3` 的 `settings.json`，严格校验字段、偏好和凭据类型并保留连接顺序。写入通过同目录临时文件、`Sync`、`0600` 权限与平台原子替换完成，失败时清理临时文件且保留既有状态。
 
-[存储管理器](../backend/internal/storage/manager.go)拥有连接配置、凭据、`revision`、应用偏好、OAuth 会话、驱动实例和单连接执行占用。持久化提交由 `commitMu` 串行化，内存态由 `mu` 保护，磁盘 I/O 与配置路径检查在 `mu` 外执行，持久化成功后才发布新状态。`AcquireExecution` 原子核对连接版本并排他占用连接，提交期间与配置变更和重置严格同步；`AcquireDriver` 通过引用计数租约延迟关闭已淘汰驱动。统一驱动接口与文件元数据、名称校验及 Unicode 大小写折叠定义在[`internal/storage`](../backend/internal/storage/files.go)。参见[存储连接契约](api/storages/index.md)和[应用设置契约](api/settings/index.md)。
+[存储管理器](../backend/internal/storage/manager.go)拥有连接配置、凭据、`revision`、应用偏好、OAuth 会话、驱动实例和重命名资源占用。持久化提交由 `commitMu` 串行化，内存态由 `mu` 保护，磁盘 I/O 与配置路径检查在 `mu` 外执行，持久化成功后才发布新状态。`AcquireExecutionContext` 原子核对连接版本并排他占用连接，与配置变更和重置同步。`AcquireDriver` 通过引用计数租约延迟关闭已淘汰驱动。统一驱动接口与文件元数据、名称校验及 Unicode 大小写折叠定义在[`internal/storage`](../backend/internal/storage/files.go)。参见[存储连接契约](api/storages/index.md)和[应用设置契约](api/settings/index.md)。
 
 ## 本地 Provider 与目录选择
 
-[本地 Provider](../backend/internal/provider/local/driver.go)实现统一 `storage.Driver` 接口，负责目录读取、单条与批量元数据读取、目标名称校验、单项与批量重命名（默认批次 20、并发 1）。共享接口要求单项和批量重命名能力。基础列表读取、单次文件系统改名和通用名称校验由本地驱动内部调用。
+[本地 Provider](../backend/internal/provider/local/driver.go)实现统一 `storage.Driver` 接口，负责目录读取、单条与批量元数据读取、目标名称校验和单次文件系统改名。
 
 - **访问边界与链接策略**。项目定位为轻量、单机本地、用户自身权限运行，路径检查按非对抗性的本地访问设计。配置根目录下的路径逐分量检查，拒绝 `..`、盘符或 UNC 前缀、NUL 字符、符号链接及 Windows 目录联接（Junction）。Windows 检查重解析标签以区分符号链接、Junction 与 OneDrive 云占位文件。目录列表保留受限链接的占位项（`is_directory: false`、`can_rename: false`），禁止直接读取、进入或改名。
 - **本地目录枚举**。Windows 通过 Go 标准库的 `File.Readdir` 获取目录项及元数据，仅对重解析点查询标签。macOS 和 Linux 通过 `File.Readdirnames` 枚举，再以已打开目录的文件描述符为基准查询子项元数据，全程不跟随子项符号链接。列表先排目录，再按 Unicode 大小写折叠键排序。
@@ -32,19 +32,18 @@
 [云盘共享请求包](../backend/internal/provider/cloud/)为云端 Provider 提供统一的网络传输与策略基础，避免与具体云盘实现产生循环依赖：
 
 - **HTTP 客户端与安全边界**。[cloud/oauth.go](../backend/internal/provider/cloud/oauth.go) 与 [cloud/client.go](../backend/internal/provider/cloud/client.go) 默认使用 HTTP/1.1（通过 `http.Transport.Protocols` 仅启用 HTTP/1），禁用自动重定向（`http.ErrUseLastResponse`）并限制响应体读取上限，防止凭据跨源转发、HTTP/2 单连接阻塞或异常响应耗尽内存。OAuth Token 交换、刷新与账号信息读取单次执行不自动重试，并在 `TokenSet` 中显式区分响应省略 `scope` 与返回具体权限串；业务请求按读写区分故障边界，写操作遇到传输错误、超时（408）或 5xx 立即返回 `RENAME_OUTCOME_UNKNOWN` 交由上层按 ID 核对，读操作在预算内按指数退避重试。
-- **共用 OAuth 状态机与云盘辅助**。[cloud/auth_service.go](../backend/internal/provider/cloud/auth_service.go) 提供 `OAuthService`，统一实现单槽 PKCE `state` 管理、`refreshMu` → `commitMu` → `mu` 锁分层、代次围栏、先落盘后发布内存状态以及并发单飞刷新，并按配置支持可选 `client_secret` 隔离与必选 `scope` 校验。[cloud/helpers.go](../backend/internal/provider/cloud/helpers.go) 集中提供 `client_id` 配置校验（`ValidateClientIDConfig`）、严格单 JSON 对象解码（`DecodeJSONObject`）、批处理未知结果判定（`HasUnknownOutcome`）与祖先路径摘要（`SummarizeAncestry`）。`onedrive` 与 `googledrive` 均通过嵌入 `*cloud.OAuthService` 与 `*cloud.Client` 复用上述基础能力，仅保留各自端点、账号信息解析与远端协议实现。
-- **重试预算、限流冷却、编码与脱敏日志**。[cloud/policy.go](../backend/internal/provider/cloud/policy.go) 提供每组最多 1 次初次尝试加 3 次重试的 `RetryBudget`、连接级只延不缩的 `ConnectionCooldown`、`Retry-After`（数值秒与 HTTP 日期）解析与 RFC 3986 路径段编码（`PercentEncodeSegment`）。请求与限流日志仅记录方法、读写标记、尝试序号、状态码、错误码与耗时，不记录令牌、请求头、查询串或上游原始报错文本。
+- **共用 OAuth 状态机与云盘辅助**。[cloud/auth_service.go](../backend/internal/provider/cloud/auth_service.go) 提供 `OAuthService`，统一实现单槽 PKCE `state` 管理、`refreshMu` → `commitMu` → `mu` 锁分层、代次围栏、先落盘后发布内存状态以及并发单飞刷新，并按配置支持可选 `client_secret` 隔离与必选 `scope` 校验。[cloud/helpers.go](../backend/internal/provider/cloud/helpers.go) 集中提供 `client_id` 配置校验（`ValidateClientIDConfig`）、严格单 JSON 对象解码（`DecodeJSONObject`）与祖先路径摘要（`SummarizeAncestry`）。`onedrive` 与 `googledrive` 均通过嵌入 `*cloud.OAuthService` 与 `*cloud.Client` 复用上述基础能力，仅保留各自端点、账号信息解析与远端协议实现。
+- **重试预算、限流冷却、编码与脱敏日志**。[云盘客户端](../backend/internal/provider/cloud/client.go)为每个请求单独计数，允许 1 次初次尝试和最多 3 次重试。[请求策略](../backend/internal/provider/cloud/policy.go)提供连接级冷却、`Retry-After`（数值秒与 HTTP 日期）解析和 RFC 3986 路径段编码。请求与限流日志仅记录方法、读写标记、尝试序号、状态码、错误码与耗时，不记录令牌、请求头、查询串或上游原始报错文本。
 
 [OneDrive Provider](../backend/internal/provider/onedrive/)与[授权 HTTP 处理层](../backend/internal/httpapi/auth_handlers.go)实现个人 Microsoft 账号的 OAuth 2.0 PKCE 授权与 Microsoft Graph v1.0 目录和重命名协议：
 
 - **Microsoft OAuth 与令牌刷新**。[onedrive/auth.go](../backend/internal/provider/onedrive/auth.go) 使用 `consumers` 租户与 S256 PKCE，强制显示账号选择器（`prompt=select_account`），通过 Graph `/v1.0/me` 的响应结构校验稳定用户 ID。授权服务串行处理会话代次检查、凭据保存和内存状态发布。网络读取在提交锁外执行，`access_token` 只保存在内存中。并发请求共用一次刷新，同账号轮换 `refresh_token` 时保留连接 `revision`。刷新遭明确拒绝时清除失效会话，临时限流或网络异常时保留既有授权。
-- **Graph 目录、批次读写与名称校验**。[onedrive/driver.go](../backend/internal/provider/onedrive/driver.go) 采用写单批上限 20、写并发 2 的 Graph `$batch` 与读并发 3 的直接元数据读取策略，严格校验 `@odata.nextLink` 同源路径与循环/重复 ID，支持 `verify`、父提示、缓存目标与实时祖先解析四种目录读取路径；`$batch` 写子响应仅对明确拒绝的 429/401 项选择性重试，批次内一旦出现不确定子项立即停止补发交由核对流程。名称校验在通用规则基础上叠加 OneDrive 保留名、前缀、根级 `forms` 与 400 字符解码路径限制。参见[授权契约](api/authorization/index.md)与[OneDrive 验收](DEVELOPMENT.md#onedrive-provider-与-oauth-验收)。
-- **批次调度**。空闲 worker 领取下一组请求。上下文取消后停止领取，已经分派的批次完成后汇总结果。
+- [OneDrive 驱动](../backend/internal/provider/onedrive/driver.go)逐文件调用 Graph `PATCH`，直接元数据读取并发为 3。目录读取校验 `@odata.nextLink` 的同源路径、循环和重复 ID，支持实时复核、父提示、缓存目标与实时祖先解析。名称规则见 [OneDrive 验收](DEVELOPMENT.md#onedrive-provider-与-oauth-验收)。
 
-[Google Drive Provider](../backend/internal/provider/googledrive/)复用 `internal/provider/cloud/` 与 `internal/httpapi/auth_handlers.go`，实现 Google OAuth 2.0 PKCE 机密客户端授权与 Google Drive v3（My Drive）目录和批处理协议：
+[Google Drive Provider](../backend/internal/provider/googledrive/)复用 `internal/provider/cloud/` 与 `internal/httpapi/auth_handlers.go`，实现 Google OAuth 2.0 PKCE 机密客户端授权和 Google Drive v3（My Drive）文件操作。
 
 - **Google OAuth、密钥隔离与权限校验**。[googledrive/auth.go](../backend/internal/provider/googledrive/auth.go) 要求同时配置 `client_id` 与隔离保存的 `client_secret`，授权请求附加 `access_type=offline` 与 `prompt=consent select_account`，通过 Drive `/about` 校验稳定 `user.permissionId`。初次授权强制校验返回 `scope` 包含 `https://www.googleapis.com/auth/drive.metadata`，令牌刷新在响应省略 `scope` 时沿用已有权限、在返回降权或明确 400/401/403 拒绝时吊销会话并保留 `client_secret`。串行代次检查确保旧刷新失败无法覆盖或断开新登录。
-- **Drive v3 分页、`multipart/mixed` 批处理与 My Drive 边界**。[googledrive/client.go](../backend/internal/provider/googledrive/client.go)、[googledrive/batch.go](../backend/internal/provider/googledrive/batch.go) 与 [googledrive/driver.go](../backend/internal/provider/googledrive/driver.go) 基于标准库 `mime/multipart` 与 `net/http` 实现 `/batch/drive/v3` 读写批处理（元数据单批上限 100，执行写入单批上限 40、写并发 2），解析 `error.errors[].reason` 区分 403 限流（`rateLimitExceeded` / `userRateLimitExceeded`）与权限拒绝，单次请求 401 最多触发一次强制刷新。目录读取强制校验 My Drive 归属（拒绝 Shared Drive、回收站项、快捷方式及祖先环）、`incompleteSearch` 与不透明 `pageToken` 去重，并在缓存提示或缓存目标读到空列表时实时核验文件夹权限与父级关系；名称规范化保持大小写敏感，单项执行直接调用 `PATCH /drive/v3/files/{id}` 且不解析显示路径。参见[Google Drive 验收](DEVELOPMENT.md#google-drive-provider-与-oauth-验收)。
+- [Google Drive 驱动](../backend/internal/provider/googledrive/driver.go)逐 ID 读取元数据，每次多 ID 读取最多并发 3 个 GET，并复用同一次读取中已加载的祖先目录。单项和多文件重命名都逐文件调用 `PATCH /drive/v3/files/{id}`。多文件写入利用复核确认的父目录 ID 和已解析的父目录路径构建返回元数据。目录读取继续校验 My Drive 归属、分页完整性和父级关系。参见 [Google Drive 验收](DEVELOPMENT.md#google-drive-provider-与-oauth-验收)。
 
 ## 目录服务与缓存
 
@@ -62,11 +61,14 @@
 
 ## 重命名业务服务
 
-[重命名业务包](../backend/internal/rename/)协调只读预览、快照存储、写前复核、批量并发调度、单项直接执行、不确定写入核对与目录缓存更新，通过窄接口复用 `storage.Manager`、`directory.Service` 与 `rules.Registry`。参见[预览契约](api/previews/index.md)、[执行契约](api/executions/index.md)和[重命名验收](DEVELOPMENT.md#重命名业务服务与前后端集成验收)。
+[重命名业务包](../backend/internal/rename/)协调只读预览、快照存储、写前复核、多文件执行、单项直接执行、不确定写入核对与目录缓存更新，通过窄接口复用 `storage.Manager`、`directory.Service` 与 `rules.Registry`。参见[预览契约](api/previews/index.md)、[执行契约](api/executions/index.md)和[重命名验收](DEVELOPMENT.md#重命名业务服务与前后端集成验收)。
 
 - **预览与快照隔离**。[预览存储](../backend/internal/rename/store.go)按 10 分钟 TTL 保存深拷贝快照，惰性清理过期条目，并维护 `epoch` 重置代数，与工厂重置回调 `PreviewStore.Clear` 配合阻断重置前的并发预览发布。[预览服务](../backend/internal/rename/preview.go)按请求顺序评估规则或 `target_name`，已知父目录时通过单次缓存目录读取同时获取源项与全部兄弟项，按 Provider 规范化与权限校验检测重复目标和目录占用，仅在新快照保存成功后释放 `previous_preview_id`。
-- **批量复核、并发调度与收尾**。[批量执行服务](../backend/internal/rename/execute.go)通过进程级串行信号量与单连接 `AcquireExecution` 保护入场，在写前使用 `ModeVerify` 实时读取目录复核源项和逐项预览（失败返回 `execution_started: false` 并失效父目录缓存），通过后消费快照并按 `B` / `C` 规则切分派发（`B < N ≤ 2B` 且 `C ≥ 2` 时均分两批）。[写后核对](../backend/internal/rename/outcome.go)在遇到 `RENAME_OUTCOME_UNKNOWN` 时先通知调度器暂停补组，再按资源 ID 读取元数据核对真实名称，绝不重放写入；仍无法确认时停止派发后续组，将未提交项标记为 `skipped`（`RENAME_NOT_ATTEMPTED`）。执行过程与 HTTP 客户端断开解耦：关闭前端页面时请求上下文提前返回（HTTP 层记录状态 `499`），后端任务继续使用有界写入上下文完成后续分组与目录缓存修补，再更新终态进度（保留 10 分钟）并释放连接占用；仅在组异常、panic 或写入超时时排空在途分组并保守失效缓存。
-- **单项直接执行**。[单项执行服务](../backend/internal/rename/single.go)共享同一连接的执行占用，不读取目录列表也不消费既有预览，按 `file_id` 直接调用 `Driver.RenameSingle`，强制确认返回名称；与批量执行一致，关闭前端页面后后端仍继续完成写入、结果核对与目录缓存更新，完成后再释放占用。
+- [多文件执行](../backend/internal/rename/execute.go)持有执行占用，使用 `ModeVerify` 实时复核，在写入前消费预览。执行按有限数量的文件推进，结果按预览顺序返回。进度以定案项计数，终态保留 10 分钟。
+- [单项直接执行](../backend/internal/rename/single.go)按文件 ID 发起改名，确认返回的目标名。它有独立的请求与响应契约，与多文件执行共用连接占用和写入调度。
+- [执行占用](../backend/internal/storage/rename_scope.go)覆盖同一连接、相同或嵌套的本地根，以及云盘可识别的共享资源。OneDrive 资源归属不明时按 Provider 排他占用。共享资源的其他缓存视图按身份失效，同时推进读发布代数。
+- [写入调度器](../backend/internal/rename/scheduler/scheduler.go)按 Provider 共用并发额度与发出间隔。调度器在可发出的连接间轮转，云盘每次 `PATCH` 尝试、本地每次文件系统重命名都在写入边界申请额度。读请求和 OAuth 使用各自的策略。参数见 [Provider 写入配置](DEVELOPMENT.md#provider-写入配置)。
+- 写响应不确定时，[写后核对](../backend/internal/rename/outcome.go)先暂停该执行的待发写入，再按文件 ID 核对。仍未知时停止派发，保留已发请求的结果，未发项按执行契约标记。客户端断开后，已接受的执行继续处理。调度期限到达后，已发出的写入与状态核对使用各自的时限完成，然后发布缓存并释放占用。
 
 ## 核心流程
 

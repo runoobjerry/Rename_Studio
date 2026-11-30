@@ -3,15 +3,22 @@ package rename
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
-const defaultWriteTimeout = 5 * time.Minute
+const (
+	defaultWriteTimeout = 5 * time.Minute
+	reconcileTimeout    = 30 * time.Second
+	writeDeadline       = "RENAME_WRITE_DEADLINE"
+	writeStopped        = "RENAME_DISPATCH_STOPPED"
+)
 
 func asFault(err error, target **fault.Error) bool {
 	return errors.As(err, target)
@@ -31,15 +38,80 @@ func failureStatus(fe *fault.Error) ItemStatus {
 	return StatusFailed
 }
 
-func notAttemptedError() *fault.Error {
+func notAttemptedError(reason string) *fault.Error {
 	return &fault.Error{
 		Code:    fault.Provider,
-		Message: "Rename was not attempted after an unknown write outcome",
+		Message: "Rename was not attempted before dispatch stopped",
 		Details: map[string]any{
 			"reason":      "RENAME_NOT_ATTEMPTED",
-			"stop_reason": string(fault.RenameOutcomeUnknown),
+			"stop_reason": reason,
 		},
 	}
+}
+
+func writeNotStarted(err error) error {
+	return &fault.Error{
+		Code: fault.Provider, Message: "Rename dispatch stopped before any write started",
+		Details: map[string]any{"execution_started": false}, Cause: err,
+	}
+}
+
+func dispatchInterrupted(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, scheduler.ErrStopped)
+}
+
+type itemWriteResult[T any] struct {
+	file      *T
+	fault     *fault.Error
+	err       error
+	attempted bool
+}
+
+func callProvider[T any](call func() (T, error)) (value T, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("rename provider panicked: %v", recovered)
+		}
+	}()
+	return call()
+}
+
+func runItemWrite[T any](
+	op *scheduler.Operation,
+	req storage.RenameRequest,
+	write func(context.Context) (T, error),
+	read func(context.Context, string) (T, error),
+	nameOf func(T) string,
+	observe func(string, *T, *fault.Error, bool),
+	logger *logging.Logger,
+) itemWriteResult[T] {
+	ctx, work := op.Work()
+	value, err := callProvider(func() (T, error) { return write(ctx) })
+	out := itemWriteResult[T]{attempted: work.Attempted()}
+	if err == nil {
+		out.file = &value
+	} else if !asFault(err, &out.fault) {
+		if !out.attempted {
+			out.err = err
+			return out
+		}
+		out.fault = &fault.Error{
+			Code:    fault.RenameOutcomeUnknown,
+			Message: "Provider could not confirm the write outcome",
+			Cause:   err,
+		}
+	}
+	if isUnknownFault(out.fault) {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), reconcileTimeout)
+		defer cancel()
+	}
+	out.file, out.fault = resolveOutcome(ctx, func(ctx context.Context, fileID string) (T, error) {
+		return callProvider(func() (T, error) { return read(ctx, fileID) })
+	}, nameOf, req, out.file, out.fault, observe, logger)
+	work.Resolve(isUnknownFault(out.fault))
+	return out
 }
 
 func nonEmptyDetails(src map[string]any) map[string]any {
@@ -59,7 +131,7 @@ func extractActualName(details map[string]any) *string {
 
 // resolveOutcome reconciles uncertain writes by reading current metadata by ID
 // (never replaying the write), notifies the cache observer, and enforces target
-// confirmation when reconciling an unknown write or executing a single rename.
+// confirmation for both paths.
 func resolveOutcome[T any](
 	ctx context.Context,
 	readMetadata func(context.Context, string) (T, error),
@@ -68,7 +140,6 @@ func resolveOutcome[T any](
 	file *T,
 	fe *fault.Error,
 	observe func(fileID string, file *T, err *fault.Error, targetConfirmed bool),
-	requireDirectTarget bool,
 	logger *logging.Logger,
 ) (*T, *fault.Error) {
 	var unknown *fault.Error
@@ -97,12 +168,9 @@ func resolveOutcome[T any](
 		}
 	}
 
-	targetConfirmed := fe == nil && file != nil && nameOf(*file) == req.NewName
-	if observe != nil {
-		observe(req.FileID, file, fe, targetConfirmed)
-	}
-	// Direct batch responses keep the Provider's outcome, while cache updates require a confirmed name.
-	if fe != nil || targetConfirmed || (unknown == nil && !requireDirectTarget) {
+	targetConfirmed := fe == nil && nameOf(*file) == req.NewName
+	observe(req.FileID, file, fe, targetConfirmed)
+	if fe != nil || targetConfirmed {
 		return file, fe
 	}
 

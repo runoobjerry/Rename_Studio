@@ -21,6 +21,7 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider/local"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider/onedrive"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/statefile"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
@@ -60,7 +61,6 @@ func newAuthTestServer(t *testing.T, frontendOrigin, redirectURI string, mockOAu
 			TokenURL:     mockOAuth.URL + "/google/token",
 			AboutURL:     mockOAuth.URL + "/google/about",
 			DriveRoot:    mockOAuth.URL + "/drive/v3",
-			BatchURL:     mockOAuth.URL + "/batch/drive/v3",
 			HTTPClient:   mockOAuth.Client(),
 		}),
 	}
@@ -86,8 +86,9 @@ func newAuthTestServer(t *testing.T, frontendOrigin, redirectURI string, mockOAu
 	}
 	dirs := directory.NewService(mgr, dirCache, directory.ServiceOptions{Logger: logger})
 	previewSvc := rename.NewPreviewService(mgr, dirs, rename.RegistryEngine{Registry: ruleReg}, previews, rename.ServiceOptions{Logger: logger})
-	executeSvc := rename.NewExecuteService(mgr, dirs, previews, previewSvc, rename.ExecuteOptions{Logger: logger})
-	singleSvc := rename.NewSingleRenameService(mgr, dirs, rename.SingleOptions{Logger: logger})
+	writes := scheduler.New(nil)
+	executeSvc := rename.NewExecuteService(mgr, dirs, previews, previewSvc, writes, rename.ExecuteOptions{Logger: logger})
+	singleSvc := rename.NewSingleRenameService(mgr, dirs, writes, rename.SingleOptions{Logger: logger})
 	picker := folderpicker.NewService(mgr, filepath.Join(tmp, "files"), nil)
 	srv := New(frontendOrigin, mgr, dirs, ruleReg, picker, RenameServices{
 		Store:   previews,
@@ -279,18 +280,6 @@ func TestGoogleDriveHTTPOAuthSecretIsolationAndRenameFlow(t *testing.T) {
 				setName("new.txt")
 			}
 			_, _ = w.Write([]byte(`{"id":"file-1","name":"` + getName() + `","mimeType":"text/plain","parents":["root-id"],"trashed":false,"modifiedTime":"2026-10-18T02:00:00Z","capabilities":{"canRename":true}}`))
-		case "/batch/drive/v3":
-			body, _ := io.ReadAll(r.Body)
-			if strings.Contains(string(body), "PATCH ") {
-				setName("new.txt")
-			}
-			w.Header().Set("Content-Type", "multipart/mixed; boundary=google-batch")
-			_, _ = w.Write([]byte(
-				"--google-batch\r\nContent-Type: application/http\r\nContent-ID: <response-0>\r\n\r\n" +
-					"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" +
-					`{"id":"file-1","name":"` + getName() + `","mimeType":"text/plain","parents":["root-id"],"trashed":false,"modifiedTime":"2026-10-18T02:00:00Z","capabilities":{"canRename":true}}` + "\r\n" +
-					"--google-batch--\r\n",
-			))
 		default:
 			http.NotFound(w, r)
 		}

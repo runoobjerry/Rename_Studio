@@ -9,25 +9,23 @@ import (
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/directory"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
 type directDriver struct {
-	mu              sync.Mutex
-	renameErr       error
-	confirmedName   *string
-	directName      *string
-	writes          int
-	reads           int
-	started         chan struct{}
-	release         chan struct{}
-	noDisplayPaths  bool
+	mu             sync.Mutex
+	renameErr      error
+	confirmedName  *string
+	directName     *string
+	writes         int
+	reads          int
+	started        chan struct{}
+	release        chan struct{}
+	noDisplayPaths bool
 }
 
 func (d *directDriver) ProviderType() string { return "custom-direct" }
-func (d *directDriver) ExecutionLimits() storage.ExecutionLimits {
-	return storage.ExecutionLimits{BatchSize: 1, Concurrency: 1}
-}
 func (d *directDriver) ReadDirectory(context.Context, storage.Location, storage.DirectoryReadOptions) (storage.DirectoryListing, error) {
 	return storage.DirectoryListing{}, errors.New("single rename must not list directory")
 }
@@ -72,6 +70,16 @@ func (d *directDriver) Rename(context.Context, string, string) (storage.FileItem
 	return storage.FileItem{}, errors.New("not used by single rename")
 }
 func (d *directDriver) RenameSingle(ctx context.Context, fileID, newName string) (storage.RenameFile, error) {
+	var result storage.RenameFile
+	err := scheduler.Attempt(ctx, nil, func(context.Context) error {
+		var err error
+		result, err = d.rename(fileID, newName)
+		return err
+	})
+	return result, err
+}
+
+func (d *directDriver) rename(fileID, newName string) (storage.RenameFile, error) {
 	if fileID != "opaque-id" {
 		return storage.RenameFile{}, errors.New("unexpected file_id")
 	}
@@ -97,13 +105,15 @@ func (d *directDriver) RenameSingle(ctx context.Context, fileID, newName string)
 	}
 	return d.renameFile(newName), nil
 }
-func (d *directDriver) RenameMany(context.Context, []storage.RenameRequest) map[string]storage.RenameOutcome {
+func (d *directDriver) RenameItem(context.Context, storage.FileItem, string) (storage.FileItem, error) {
+	return storage.FileItem{}, errors.New("not used by single rename")
+}
+func (d *directDriver) ValidateName(string) *storage.NameValidationIssue { return nil }
+func (d *directDriver) ValidateTargetName(storage.FileItem, string) *storage.NameValidationIssue {
 	return nil
 }
-func (d *directDriver) ValidateName(string) *storage.NameValidationIssue                     { return nil }
-func (d *directDriver) ValidateTargetName(storage.FileItem, string) *storage.NameValidationIssue { return nil }
-func (d *directDriver) NormalizeName(name string) string                                     { return name }
-func (d *directDriver) Close() error                                                         { return nil }
+func (d *directDriver) NormalizeName(name string) string { return name }
+func (d *directDriver) Close() error                     { return nil }
 
 func singleReq() SingleExecuteRequest {
 	return SingleExecuteRequest{
@@ -367,7 +377,6 @@ func TestCancelledSingleWritePatchesDirectoryCache(t *testing.T) {
 
 func TestSingleAndBatchMutualExclusionAndCachePatching(t *testing.T) {
 	drv := newStableDriver(map[string]string{"1": "alpha.txt", "2": "beta.txt"})
-	drv.batchSize = 20
 	env := newTestEnv(t, drv, testEnvOptions{
 		storageID:        "stable",
 		canRename:        true,
