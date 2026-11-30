@@ -188,7 +188,7 @@ func (d *Driver) readDirectoryFromHint(
 	if parentPath == "" && len(hint.ParentBreadcrumbs) > 1 {
 		parts := make([]string, 0, len(hint.ParentBreadcrumbs)-1)
 		for _, crumb := range hint.ParentBreadcrumbs[1:] {
-			parts = append(parts, percentEncodeSegment(crumb.Name))
+			parts = append(parts, cloud.PercentEncodeSegment(crumb.Name))
 		}
 		parentPath = strings.Join(parts, "/")
 	}
@@ -221,35 +221,24 @@ func (d *Driver) readDirectoryFromTarget(
 	ctx context.Context,
 	target *storage.DirectoryAncestry,
 ) (storage.DirectoryListing, error) {
-	dirID := target.Chain[len(target.Chain)-1].ID
-	items, err := d.children(ctx, dirID)
+	summary := cloud.SummarizeAncestry(target.Chain, cloud.PercentEncodeSegment)
+	items, err := d.children(ctx, summary.DirID)
 	if err != nil {
 		return storage.DirectoryListing{}, err
 	}
-	if err := checkAncestryChain(items, target.Chain); err != nil {
+	if err := checkDirectoryItems(items, summary.AncestorIDs); err != nil {
 		return storage.DirectoryListing{}, err
 	}
 
-	canonical := storage.RootLocation()
-	var parentLoc *storage.Location
-	var parentPathPtr *string
-	if len(target.Chain) > 1 {
-		canonical = storage.IDLocation(dirID)
-		pPath := encodeAncestryNames(target.Chain[1 : len(target.Chain)-1])
-		parentPathPtr = &pPath
-		pLoc := storage.RootLocation()
-		if len(target.Chain) > 2 {
-			pLoc = storage.IDLocation(target.Chain[len(target.Chain)-2].ID)
-		}
-		parentLoc = &pLoc
-	}
+	dirID := summary.DirID
+	canonical := summary.Canonical
 	return storage.DirectoryListing{
-		RootID:         target.Chain[0].ID,
+		RootID:         summary.RootID,
 		Provider:       ProviderType,
-		Path:           encodeAncestryNames(target.Chain[1:]),
-		ParentPath:     parentPathPtr,
+		Path:           summary.DisplayPath,
+		ParentPath:     summary.ParentPath,
 		Location:       &canonical,
-		ParentLocation: parentLoc,
+		ParentLocation: summary.ParentLocation,
 		DirectoryID:    &dirID,
 		DriveID:        storage.ClonePtr(target.DriveID),
 		Breadcrumbs:    target.Breadcrumbs(),
@@ -289,19 +278,6 @@ func (d *Driver) readDirectoryLive(
 		}
 	}
 
-	canonical := storage.RootLocation()
-	if dir.ID != root.ID {
-		canonical = storage.IDLocation(dir.ID)
-	}
-	var parentLoc *storage.Location
-	if dir.ParentID != nil {
-		p := storage.RootLocation()
-		if *dir.ParentID != root.ID {
-			p = storage.IDLocation(*dir.ParentID)
-		}
-		parentLoc = &p
-	}
-
 	ancestry, err := storage.ResolveAncestry(
 		ctx,
 		dir,
@@ -315,27 +291,29 @@ func (d *Driver) readDirectoryLive(
 		return storage.DirectoryListing{}, err
 	}
 
-	displayParent := dir.ParentPath
-	if displayParent == "" && len(ancestry.Chain) > 2 {
-		displayParent = encodeAncestryNames(ancestry.Chain[1 : len(ancestry.Chain)-1])
-	}
+	summary := cloud.SummarizeAncestry(ancestry.Chain, cloud.PercentEncodeSegment)
 	var displayPath string
 	var parentPathPtr *string
-	if parentLoc != nil {
+	if summary.ParentLocation != nil {
+		displayParent := dir.ParentPath
+		if displayParent == "" && summary.ParentPath != nil {
+			displayParent = *summary.ParentPath
+		}
+		// Live Graph reads prefer Graph's parentReference.path and join the raw folder name.
 		displayPath = strings.Trim(displayParent+"/"+dir.Name, "/")
-		p := displayParent
-		parentPathPtr = &p
+		parentPathPtr = &displayParent
 	}
 
 	items, err := d.children(ctx, dir.ID)
 	if err != nil {
 		return storage.DirectoryListing{}, err
 	}
-	if err := checkAncestryChain(items, ancestry.Chain); err != nil {
+	if err := checkDirectoryItems(items, summary.AncestorIDs); err != nil {
 		return storage.DirectoryListing{}, err
 	}
 
 	dirID := dir.ID
+	canonical := summary.Canonical
 	return storage.DirectoryListing{
 		RootID:         root.ID,
 		Provider:       ProviderType,
@@ -344,7 +322,7 @@ func (d *Driver) readDirectoryLive(
 		Location:       &canonical,
 		DirectoryID:    &dirID,
 		DriveID:        storage.ClonePtr(root.DriveID),
-		ParentLocation: parentLoc,
+		ParentLocation: summary.ParentLocation,
 		Items:          items,
 		Breadcrumbs:    ancestry.Breadcrumbs(),
 	}, nil
@@ -388,7 +366,7 @@ func (d *Driver) readRoot(ctx context.Context) (storage.DirectoryMetadata, error
 }
 
 func (d *Driver) loadFolder(ctx context.Context, directoryID string, ancestor bool) (storage.DirectoryMetadata, error) {
-	endpoint := d.graphRoot + "/me/drive/items/" + percentEncodeSegment(directoryID)
+	endpoint := d.graphRoot + "/me/drive/items/" + cloud.PercentEncodeSegment(directoryID)
 	raw, err := d.getGraphItem(ctx, endpoint)
 	if err != nil {
 		return storage.DirectoryMetadata{}, err
@@ -428,7 +406,7 @@ func (d *Driver) loadFolder(ctx context.Context, directoryID string, ancestor bo
 func (d *Driver) children(ctx context.Context, directoryID string) ([]storage.FileItem, error) {
 	endpoint := "root"
 	if directoryID != "" {
-		endpoint = "items/" + percentEncodeSegment(directoryID)
+		endpoint = "items/" + cloud.PercentEncodeSegment(directoryID)
 	}
 	items, err := d.listURL(ctx, d.graphRoot+"/me/drive/"+endpoint+"/children")
 	if err != nil {
@@ -456,14 +434,6 @@ func (d *Driver) children(ctx context.Context, directoryID string) ([]storage.Fi
 		items[i].ParentLocation = &p
 	}
 	return items, nil
-}
-
-func checkAncestryChain(items []storage.FileItem, chain []storage.DirectoryAncestryNode) error {
-	ancestors := make(map[string]struct{}, len(chain))
-	for _, node := range chain {
-		ancestors[node.ID] = struct{}{}
-	}
-	return checkDirectoryItems(items, ancestors)
 }
 
 func checkDirectoryItems(items []storage.FileItem, ancestorIDs map[string]struct{}) error {
@@ -564,7 +534,7 @@ func (d *Driver) isValidPaginationURL(raw string, visited map[string]struct{}) b
 
 // GetMetadata reads a single drive item's metadata by opaque ID.
 func (d *Driver) GetMetadata(ctx context.Context, fileID string) (storage.FileItem, error) {
-	endpoint := d.graphRoot + "/me/drive/items/" + percentEncodeSegment(fileID)
+	endpoint := d.graphRoot + "/me/drive/items/" + cloud.PercentEncodeSegment(fileID)
 	raw, err := d.getGraphItem(ctx, endpoint)
 	if err != nil {
 		return storage.FileItem{}, err
@@ -661,7 +631,7 @@ func (d *Driver) Rename(ctx context.Context, fileID, newName string) (storage.Fi
 			Details: details,
 		}
 	}
-	endpoint := d.graphRoot + "/me/drive/items/" + percentEncodeSegment(fileID)
+	endpoint := d.graphRoot + "/me/drive/items/" + cloud.PercentEncodeSegment(fileID)
 	var raw graphItem
 	err := d.client.DoJSON(ctx, http.MethodPatch, endpoint, map[string]string{"name": newName}, true, &raw, nil)
 	if err != nil {
@@ -738,7 +708,7 @@ func (d *Driver) renameBatch(
 		subReqs[i] = batchSubRequest{
 			ID:      strconv.Itoa(i),
 			Method:  http.MethodPatch,
-			URL:     "/me/drive/items/" + percentEncodeSegment(req.FileID),
+			URL:     "/me/drive/items/" + cloud.PercentEncodeSegment(req.FileID),
 			Headers: map[string]string{"Content-Type": "application/json"},
 			Body:    map[string]string{"name": req.NewName},
 		}
@@ -795,7 +765,7 @@ func (d *Driver) renameBatch(
 		}
 	}
 
-	if len(retry) > 0 && !hasUnknownOutcome(results) {
+	if len(retry) > 0 && !cloud.HasUnknownOutcome(results) {
 		// An uncertain part goes to reconciliation before any more writes are sent.
 		// Only explicitly refused (429/401) sub-requests are retried; succeeded items are never replayed.
 		if err := d.waitBatchRetry(ctx, "Retrying explicitly refused provider writes", len(retry), retryAfter, retryAuth); err != nil {
@@ -811,7 +781,7 @@ func (d *Driver) renameBatch(
 
 func decodeWriteItemOutcome(body json.RawMessage, expectedName string) storage.RenameOutcome {
 	var raw graphItem
-	if err := decodeJSONObjectInto(body, &raw); err != nil {
+	if err := cloud.DecodeJSONObject(body, &raw); err != nil {
 		return storage.RenameOutcome{
 			Err: &fault.Error{
 				Code:    fault.RenameOutcomeUnknown,
@@ -842,14 +812,9 @@ func decodeWriteItemOutcome(body json.RawMessage, expectedName string) storage.R
 	return storage.RenameOutcome{File: &current}
 }
 
-func hasUnknownOutcome(outcomes map[string]storage.RenameOutcome) bool {
-	for _, out := range outcomes {
-		var fe *fault.Error
-		if out.Err != nil && errors.As(out.Err, &fe) && fe.Code == fault.RenameOutcomeUnknown {
-			return true
-		}
-	}
-	return false
+func isJSONObject(raw []byte) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) > 0 && trimmed[0] == '{'
 }
 
 type graphParentRef struct {
@@ -949,37 +914,6 @@ func indexBatchResponses(rawResponses []*batchSubResponse) map[string]*batchSubR
 		}
 	}
 	return byIndex
-}
-
-// percentEncodeSegment matches Python's urllib.parse.quote(value, safe=""):
-// only RFC 3986 unreserved characters (A-Z, a-z, 0-9, '-', '.', '_', '~') remain unescaped.
-func percentEncodeSegment(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	const hexDigits = "0123456789ABCDEF"
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
-			c == '-' || c == '.' || c == '_' || c == '~' {
-			b.WriteByte(c)
-		} else {
-			b.WriteByte('%')
-			b.WriteByte(hexDigits[c>>4])
-			b.WriteByte(hexDigits[c&0x0F])
-		}
-	}
-	return b.String()
-}
-
-func encodeAncestryNames(nodes []storage.DirectoryAncestryNode) string {
-	if len(nodes) == 0 {
-		return ""
-	}
-	parts := make([]string, len(nodes))
-	for i, node := range nodes {
-		parts[i] = percentEncodeSegment(node.Name)
-	}
-	return strings.Join(parts, "/")
 }
 
 // runBatches dispatches chunks of batchSize to idle workers and waits for every dispatched batch to finish.

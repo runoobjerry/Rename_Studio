@@ -1,0 +1,72 @@
+package googledrive
+
+import (
+	"net/http"
+
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider/cloud"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
+)
+
+const ProviderType = "google_drive"
+
+// DefinitionOptions configures runtime hooks for the Google Drive ProviderDefinition.
+type DefinitionOptions struct {
+	RedirectURI  string
+	AuthorizeURL string
+	TokenURL     string
+	AboutURL     string
+	DriveRoot    string
+	BatchURL     string
+	HTTPClient   *http.Client
+	Clock        cloud.Clock
+	Logger       *logging.Logger
+}
+
+// Definition binds Google Drive configuration validation, OAuth service factory, and Drive v3 driver factory.
+func Definition(info storage.ProviderInfo, opts DefinitionOptions) storage.ProviderDefinition {
+	return storage.ProviderDefinition{
+		Info:                info,
+		CacheDirectories:    true,
+		AcceptsClientSecret: true,
+		ValidateConfig:      ValidateConfig,
+		AuthFactory: func(record storage.Record, persist storage.AuthPersistFunc, guard storage.AuthGuardFunc) (storage.AuthService, error) {
+			return NewAuthService(
+				opts.RedirectURI,
+				cloud.InitialAuthState(record),
+				persist,
+				guard,
+				AuthOptions{
+					AuthorizeURL: opts.AuthorizeURL,
+					TokenURL:     opts.TokenURL,
+					AboutURL:     opts.AboutURL,
+					HTTPClient:   opts.HTTPClient,
+					Clock:        opts.Clock,
+					Logger:       opts.Logger,
+				},
+			), nil
+		},
+		DriverFactory: func(_ storage.Record, auth storage.AuthService) (storage.Driver, error) {
+			if auth == nil {
+				return nil, &fault.Error{
+					Code:    fault.Provider,
+					Message: "Google Drive authentication service is unavailable",
+					Cause:   ErrMissingAuth,
+				}
+			}
+			return NewDriver(auth, DriverOptions{
+				DriveRoot:  opts.DriveRoot,
+				BatchURL:   opts.BatchURL,
+				HTTPClient: opts.HTTPClient,
+				Clock:      opts.Clock,
+				Logger:     opts.Logger,
+			}), nil
+		},
+	}
+}
+
+// ValidateConfig validates and normalizes Google Drive connection configuration.
+func ValidateConfig(config map[string]any) (map[string]any, error) {
+	return cloud.ValidateClientIDConfig(config, "Google OAuth Client ID")
+}

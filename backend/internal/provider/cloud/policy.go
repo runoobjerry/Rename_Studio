@@ -149,3 +149,23 @@ func RetryAfterDelay(value string, fallback time.Duration, now time.Time) time.D
 	}
 	return fallback
 }
+
+// PercentEncodeSegment encodes s matching RFC 3986 unreserved characters only
+// (A-Z, a-z, 0-9, '-', '.', '_', '~'), equivalent to Python's urllib.parse.quote(s, safe="").
+func PercentEncodeSegment(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	const hexDigits = "0123456789ABCDEF"
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+			c == '-' || c == '.' || c == '_' || c == '~' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('%')
+			b.WriteByte(hexDigits[c>>4])
+			b.WriteByte(hexDigits[c&0x0F])
+		}
+	}
+	return b.String()
+}

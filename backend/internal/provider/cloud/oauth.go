@@ -35,6 +35,7 @@ type TokenSet struct {
 	RefreshToken string
 	ExpiresAt    time.Time
 	Scope        string
+	ScopePresent bool
 }
 
 // ExpiresSoon reports whether the token is expired or within skew of expiring.
@@ -152,12 +153,25 @@ func tokenSetFromOAuth2(tok *oauth2.Token, fallbackRefresh string, now time.Time
 			Message: "Identity provider did not return a refresh token",
 		}
 	}
-	scope, _ := tok.Extra("scope").(string)
+	var scope string
+	var scopePresent bool
+	if rawScope := tok.Extra("scope"); rawScope != nil {
+		s, ok := rawScope.(string)
+		if !ok {
+			return TokenSet{}, &fault.Error{
+				Code:    fault.Provider,
+				Message: "Identity provider returned invalid token data",
+			}
+		}
+		scope = s
+		scopePresent = true
+	}
 	return TokenSet{
 		AccessToken:  tok.AccessToken,
 		RefreshToken: refresh,
 		ExpiresAt:    now.Add(tokenTTL(tok)),
 		Scope:        scope,
+		ScopePresent: scopePresent,
 	}, nil
 }
 

@@ -1,6 +1,6 @@
 # 阶段 08：OneDrive Provider 支持
 
-[迁移进度](index.md) · [系统架构](../../ARCHITECTURE.md#云盘请求基础能力与-onedrive-provider) · [Go 后端架构](../ARCHITECTURE.md#provider-与发布) · [OneDrive 验收](../../DEVELOPMENT.md#onedrive-provider-与-oauth-验收)
+[迁移进度](index.md) · [系统架构](../../ARCHITECTURE.md#云盘请求基础能力与云端-provider) · [Go 后端架构](../ARCHITECTURE.md#provider-与发布) · [OneDrive 验收](../../DEVELOPMENT.md#onedrive-provider-与-oauth-验收)
 
 - **日期**：2026-11-29
 - **状态**：已通过用户验收并提交

@@ -36,8 +36,116 @@ func TestBuiltinRegistryCapabilities(t *testing.T) {
 		t.Fatalf("unexpected onedrive definition: %+v %v", oneDriveDef, err)
 	}
 	googleDef, err := reg.Definition("google_drive")
-	if err != nil || !googleDef.CacheDirectories || !googleDef.AcceptsClientSecret || !googleDef.Info.BrowserAuth {
+	if err != nil || !googleDef.CacheDirectories || !googleDef.AcceptsClientSecret || !googleDef.Info.BrowserAuth ||
+		googleDef.AuthFactory == nil || googleDef.DriverFactory == nil {
 		t.Fatalf("unexpected google_drive definition: %+v %v", googleDef, err)
+	}
+}
+
+func TestUnifiedInterfacesAccommodateProviderDifferences(t *testing.T) {
+	reg, err := Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "files")
+	mgr, err := storage.Bootstrap(reg, statefile.New(filepath.Join(tmp, "settings.json"), nil), root, storage.ManagerOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mgr.Close(context.Background()) }()
+
+	// OneDrive rejects client_secret; Google Drive accepts and isolates it.
+	secret := "fixture-client-secret"
+	if _, err := mgr.Create(storage.CreateRequest{
+		ProviderType: "onedrive",
+		Name:         "OneDrive Secret Rejected",
+		Config:       map[string]any{"client_id": "od-client"},
+		ClientSecret: &secret,
+	}); err == nil {
+		t.Fatal("expected OneDrive to reject client_secret")
+	}
+
+	odInfo, err := mgr.Create(storage.CreateRequest{
+		ProviderType: "onedrive",
+		Name:         "OneDrive",
+		Config:       map[string]any{"client_id": "od-client"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gdInfo, err := mgr.Create(storage.CreateRequest{
+		ProviderType: "google_drive",
+		Name:         "Google Drive",
+		Config:       map[string]any{"client_id": "gd-client"},
+		ClientSecret: &secret,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if odInfo.HasClientSecret || !gdInfo.HasClientSecret {
+		t.Fatalf("unexpected secret flags: od=%v gd=%v", odInfo.HasClientSecret, gdInfo.HasClientSecret)
+	}
+
+	// Acquire all three drivers through the same storage.Driver interface and verify provider-specific contracts.
+	localLease, err := mgr.AcquireDriver(storage.DefaultConnectionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer localLease.Release()
+	odLease, err := mgr.AcquireDriver(odInfo.StorageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer odLease.Release()
+	gdLease, err := mgr.AcquireDriver(gdInfo.StorageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gdLease.Release()
+
+	localDrv := localLease.Driver()
+	odDrv := odLease.Driver()
+	gdDrv := gdLease.Driver()
+
+	// Execution limits vary by provider protocol ceilings.
+	if localDrv.ExecutionLimits() != (storage.ExecutionLimits{BatchSize: 20, Concurrency: 1}) {
+		t.Fatalf("unexpected local limits: %+v", localDrv.ExecutionLimits())
+	}
+	if odDrv.ExecutionLimits() != (storage.ExecutionLimits{BatchSize: 20, Concurrency: 2}) {
+		t.Fatalf("unexpected onedrive limits: %+v", odDrv.ExecutionLimits())
+	}
+	if gdDrv.ExecutionLimits() != (storage.ExecutionLimits{BatchSize: 40, Concurrency: 2}) {
+		t.Fatalf("unexpected google_drive limits: %+v", gdDrv.ExecutionLimits())
+	}
+
+	// Name normalization: local and OneDrive fold case, Google Drive preserves case sensitivity.
+	if localDrv.NormalizeName("Report.TXT") != localDrv.NormalizeName("report.txt") {
+		t.Fatal("local should normalize case-insensitively")
+	}
+	if odDrv.NormalizeName("Report.TXT") != odDrv.NormalizeName("report.txt") {
+		t.Fatal("onedrive should normalize case-insensitively")
+	}
+	if gdDrv.NormalizeName("Report.TXT") == gdDrv.NormalizeName("report.txt") {
+		t.Fatal("google_drive should preserve case sensitivity")
+	}
+
+	// Target name policy: Google Drive allows slashes and Windows reserved names; OneDrive/local reject them.
+	sampleFile := storage.FileItem{ID: "item-1", Name: "old.txt"}
+	if localDrv.ValidateTargetName(sampleFile, "CON") == nil || odDrv.ValidateTargetName(sampleFile, "CON") == nil {
+		t.Fatal("local and onedrive should reject reserved name CON")
+	}
+	if gdDrv.ValidateTargetName(sampleFile, "CON") != nil || gdDrv.ValidateTargetName(sampleFile, "a/b") != nil {
+		t.Fatal("google_drive should permit CON and slashes in titles")
+	}
+
+	// Cloud providers reject PathLocation before touching network; local accepts it.
+	for _, drv := range []storage.Driver{odDrv, gdDrv} {
+		_, err := drv.ReadDirectory(context.Background(), storage.PathLocation("folder"), storage.DirectoryReadOptions{})
+		var fe *fault.Error
+		if !errors.As(err, &fe) || fe.Code != fault.Validation {
+			t.Fatalf("%s should reject PathLocation with VALIDATION_ERROR, got %v", drv.ProviderType(), err)
+		}
 	}
 }
 

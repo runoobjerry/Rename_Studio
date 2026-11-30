@@ -446,3 +446,75 @@ func TestNewHTTPClientDefaultsToHTTP1(t *testing.T) {
 		t.Fatalf("expected HTTP/1.1, got server=%q client=%q", got, resp.Proto)
 	}
 }
+
+func TestTokenScopePresenceAndPercentEncodeSegment(t *testing.T) {
+	now := time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC)
+	ep := OAuthTokenEndpoint{
+		ProviderType:   "google_drive",
+		Service:        "google_drive authorization service",
+		UnavailableMsg: "Google authorization service is unavailable",
+	}
+	cfg := NewOAuthConfig("client-id", "client-secret", "http://localhost/cb", "https://example.test/auth", "https://example.test/token", []string{"scope-a"})
+
+	cases := []struct {
+		name        string
+		body        string
+		wantErr     bool
+		wantPresent bool
+		wantScope   string
+	}{
+		{
+			name:        "omitted scope",
+			body:        `{"access_token":"a","refresh_token":"r","expires_in":3600}`,
+			wantPresent: false,
+		},
+		{
+			name:        "explicit empty scope",
+			body:        `{"access_token":"a","refresh_token":"r","expires_in":3600,"scope":""}`,
+			wantPresent: true,
+			wantScope:   "",
+		},
+		{
+			name:        "explicit non-empty scope",
+			body:        `{"access_token":"a","refresh_token":"r","expires_in":3600,"scope":"scope-a"}`,
+			wantPresent: true,
+			wantScope:   "scope-a",
+		},
+		{
+			name:    "non-string scope rejected",
+			body:    `{"access_token":"a","refresh_token":"r","expires_in":3600,"scope":123}`,
+			wantErr: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			httpClient := &http.Client{
+				Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(tc.body)),
+					}, nil
+				}),
+			}
+			tok, err := ExchangeCode(context.Background(), httpClient, cfg, "code-1", "verifier-1", ep, now)
+			if tc.wantErr {
+				var fe *fault.Error
+				if !errors.As(err, &fe) || fe.Code != fault.Provider {
+					t.Fatalf("expected PROVIDER_ERROR, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tok.ScopePresent != tc.wantPresent || tok.Scope != tc.wantScope {
+				t.Fatalf("got present=%v scope=%q, want present=%v scope=%q", tok.ScopePresent, tok.Scope, tc.wantPresent, tc.wantScope)
+			}
+		})
+	}
+
+	if got := PercentEncodeSegment("doc/?a b~-._!"); got != "doc%2F%3Fa%20b~-._%21" {
+		t.Fatalf("PercentEncodeSegment unexpected output: %q", got)
+	}
+}

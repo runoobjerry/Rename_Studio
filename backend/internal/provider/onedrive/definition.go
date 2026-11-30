@@ -1,10 +1,7 @@
 package onedrive
 
 import (
-	"fmt"
 	"net/http"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
@@ -12,10 +9,7 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
-const (
-	ProviderType     = "onedrive"
-	maxClientIDRunes = 200
-)
+const ProviderType = "onedrive"
 
 // DefinitionOptions configures runtime hooks for the OneDrive ProviderDefinition.
 type DefinitionOptions struct {
@@ -38,7 +32,7 @@ func Definition(info storage.ProviderInfo, opts DefinitionOptions) storage.Provi
 		AuthFactory: func(record storage.Record, persist storage.AuthPersistFunc, guard storage.AuthGuardFunc) (storage.AuthService, error) {
 			return NewAuthService(
 				opts.RedirectURI,
-				initialStateFromRecord(record),
+				cloud.InitialAuthState(record),
 				persist,
 				guard,
 				AuthOptions{
@@ -71,25 +65,5 @@ func Definition(info storage.ProviderInfo, opts DefinitionOptions) storage.Provi
 
 // ValidateConfig validates and normalizes OneDrive connection configuration.
 func ValidateConfig(config map[string]any) (map[string]any, error) {
-	for k := range config {
-		if k != "client_id" {
-			return nil, fmt.Errorf("unexpected config field %q", k)
-		}
-	}
-	raw, exists := config["client_id"]
-	if !exists || raw == nil {
-		return map[string]any{"client_id": nil}, nil
-	}
-	clientID, ok := raw.(string)
-	if !ok {
-		return nil, fmt.Errorf("OneDrive App ID must be a string")
-	}
-	if utf8.RuneCountInString(clientID) > maxClientIDRunes {
-		return nil, fmt.Errorf("OneDrive App ID exceeds maximum length")
-	}
-	trimmed := strings.TrimSpace(clientID)
-	if trimmed == "" {
-		return nil, fmt.Errorf("OneDrive App ID cannot be blank")
-	}
-	return map[string]any{"client_id": trimmed}, nil
+	return cloud.ValidateClientIDConfig(config, "OneDrive App ID")
 }

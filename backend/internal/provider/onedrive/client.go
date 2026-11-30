@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -30,42 +29,30 @@ type ClientOptions struct {
 	Logger     *logging.Logger
 }
 
-// Client wraps cloud.Client with Microsoft Graph JSON encoding, error mapping,
+// Client wraps *cloud.Client with Microsoft Graph JSON encoding, error mapping,
 // and batch sub-response throttling diagnostics.
 type Client struct {
-	base *cloud.Client
+	*cloud.Client
 }
 
 // NewClient constructs a Graph API client for OneDrive.
 func NewClient(auth storage.AuthService, opts ClientOptions) *Client {
-	base := cloud.NewClient(cloud.ClientConfig{
-		ProviderType:           ProviderType,
-		LogModule:              "OneDrive",
-		Auth:                   auth,
-		HTTPClient:             opts.HTTPClient,
-		Timeout:                opts.Timeout,
-		Clock:                  opts.Clock,
-		Logger:                 opts.Logger,
-		TransportReadErrorMsg:  "Microsoft Graph request failed",
-		TransportWriteErrorMsg: "Remote write outcome is unknown; metadata must be checked",
-		MapError: func(status int, _ http.Header, body []byte) *fault.Error {
-			return MapGraphError(status, ExtractGraphCodes(body))
-		},
-	})
-	return &Client{base: base}
-}
-
-func (c *Client) Auth() storage.AuthService { return c.base.Auth() }
-func (c *Client) Clock() cloud.Clock        { return c.base.Clock() }
-func (c *Client) Close() error              { return c.base.Close() }
-
-func (c *Client) Log(level slog.Level, format string, args ...any) {
-	c.base.Log(level, format, args...)
-}
-
-// RetryDelay resolves a Retry-After header value with OneDrive's exponential backoff fallback.
-func (c *Client) RetryDelay(value string, attempt int) time.Duration {
-	return c.base.RetryDelay(value, attempt)
+	return &Client{
+		Client: cloud.NewClient(cloud.ClientConfig{
+			ProviderType:           ProviderType,
+			LogModule:              "OneDrive",
+			Auth:                   auth,
+			HTTPClient:             opts.HTTPClient,
+			Timeout:                opts.Timeout,
+			Clock:                  opts.Clock,
+			Logger:                 opts.Logger,
+			TransportReadErrorMsg:  "Microsoft Graph request failed",
+			TransportWriteErrorMsg: "Remote write outcome is unknown; metadata must be checked",
+			MapError: func(status int, _ http.Header, body []byte) *fault.Error {
+				return MapGraphError(status, ExtractGraphCodes(body))
+			},
+		}),
+	}
 }
 
 // DoJSON sends a Microsoft Graph request and decodes the response object directly into out.
@@ -90,7 +77,7 @@ func (c *Client) DoJSON(
 		headers = map[string]string{"Content-Type": "application/json"}
 	}
 
-	resp, err := c.base.Do(ctx, cloud.Request{
+	resp, err := c.Do(ctx, cloud.Request{
 		Method:  method,
 		URL:     endpoint,
 		Headers: headers,
@@ -102,7 +89,7 @@ func (c *Client) DoJSON(
 		return err
 	}
 
-	if err := decodeJSONObjectInto(resp.Body, out); err != nil {
+	if err := cloud.DecodeJSONObject(resp.Body, out); err != nil {
 		if writing {
 			return &fault.Error{
 				Code:    fault.RenameOutcomeUnknown,
@@ -134,7 +121,7 @@ func (c *Client) RecordBatchThrottle(responses []*batchSubResponse, attempt int)
 			continue
 		}
 		delay := c.RetryDelay(sub.retryAfterHeader(), attempt)
-		c.base.Cooldown().Defer(delay)
+		c.Cooldown().Defer(delay)
 		count++
 		if delay > longestDelay {
 			longestDelay = delay
@@ -221,26 +208,6 @@ func MapGraphError(status int, codes []string) *fault.Error {
 		Message: spec.message,
 		Details: details,
 	}
-}
-
-func isJSONObject(raw []byte) bool {
-	trimmed := bytes.TrimSpace(raw)
-	return len(trimmed) > 0 && trimmed[0] == '{'
-}
-
-func decodeJSONObjectInto(raw []byte, out any) error {
-	if !isJSONObject(raw) {
-		return io.ErrUnexpectedEOF
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	if err := dec.Decode(out); err != nil {
-		return err
-	}
-	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
-		return io.ErrUnexpectedEOF
-	}
-	return nil
 }
 
 type batchRequest struct {

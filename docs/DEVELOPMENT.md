@@ -266,6 +266,42 @@ go run ./cmd/rename-studio --debug
 
 验收完成后断开测试账号并删除临时状态文件 `$env:TEMP\rename-studio-onedrive-settings.json`。
 
+### Google Drive Provider 与 OAuth 验收
+
+在 Go 仓库的 `backend/` 运行云盘基础能力、Google Drive 认证与驱动、跨 Provider 注册表及 HTTP 授权与改名接口测试：
+
+```powershell
+go test -v ./internal/provider/cloud ./internal/provider/googledrive ./internal/provider ./internal/httpapi
+go test ./...
+go test -race ./...
+go vet ./...
+```
+
+自动化测试重点覆盖：
+
+- **共用接口跨 Provider 兼容性**：验证 `local`、`onedrive` 与 `google_drive` 通过统一 `storage.Registry`、`storage.Manager`、`storage.Driver` 与 `storage.AuthService` 接口正确容纳差异，包括 `client_secret` 接受策略、执行批次上限（`20/1`、`20/2`、`40/2`）、名称大小写规范化、保留名与斜杠标题策略以及 `PathLocation` 拒绝边界。
+- **Google OAuth 与密钥隔离**：双凭据（`client_id` + `client_secret`）配置门槛、S256 PKCE 与 `access_type=offline` / `prompt=consent select_account`、`/drive/v3/about` 账号校验、必选 `drive.metadata` scope 检查、重启单飞刷新（保留与轮换 `refresh_token`）、吊销与降权清理但保留 `client_secret`、临时故障保留授权、修改凭据使授权失效而仅改连接名保留会话、保存失败回滚、迟到回调与迟到刷新失败保护，以及 422 请求校验与错误响应不回显 `client_secret`。
+- **Drive v3 分页、批处理与 My Drive 边界**：401/403（区分 `rateLimitExceeded`/`userRateLimitExceeded` 与权限拒绝）/404/400/429/503 错误分类与重试上界、空页续翻与不透明 `pageToken`、`incompleteSearch` 与重复 ID 拒绝、同名/含 `/` 目录真实祖先 ID、My Drive 边界校验（拒绝 Shared Drive、回收站项、快捷方式、无父目录与祖先环）、空目录实时权限核验、结构冲突失效提示重试、`GetMetadataMany` 100 项分批与畸形 `multipart/mixed` 截断/缺项/重复 ID 拒绝及后续 429 冷却保留。
+- **读写执行与恢复**：大小写敏感预览冲突策略、写前实时 `ModeVerify` 复核、`RenameSingle` 直接 `PATCH` 无显示路径与 `actual_name` 上报、`RenameMany` 40 项分批与只重试明确拒绝（401/403 限流/429）子项、含未知子项停止重试同批其他被拒项、81 项丢包写入按 ID 核对恢复或停止派发并标记 `RENAME_NOT_ATTEMPTED`。
+
+#### 使用测试账号进行真实 Google Drive 联调
+
+在隔离的临时状态文件下启动 Go 后端与 React 前端（需提前在 Google Cloud OAuth 桌面/Web 客户端配置回调地址 `http://localhost:8000/auth/storage/callback` 并启用 Google Drive API）：
+
+```powershell
+$env:STORAGE_STATE_FILE = Join-Path $env:TEMP "rename-studio-gdrive-settings.json"
+cd Rename_Studio_GO\backend
+go run ./cmd/rename-studio --debug
+```
+
+在浏览器打开 `http://localhost:5173`，依次验证：
+
+1. 新建 Google Drive 连接并填入测试 Client ID 与 Client Secret，确认界面与 `GET /storages` 返回 `has_client_secret: true` 且不泄露密钥；点击连接账号完成弹窗授权，确认 `settings.json` 仅保存 `refresh_token` 而不含 `access_token`。
+2. 浏览 My Drive 根目录、空目录、同名目录及含 `/` 名称的子目录，验证面包屑跳转、手动刷新与重启后端后的自动令牌刷新（保持 `revision` 不变）。
+3. 在专用测试目录中执行规则预览（验证区分大小写与保留已有重名）、批量重命名（含超过 40 项分批）与单项重命名，验证快捷方式与只读项被拦截，断开连接后确认保留 `client_secret` 并清除默认目录记录。
+
+验收完成后断开测试账号并删除临时状态文件 `$env:TEMP\rename-studio-gdrive-settings.json`。
+
 ### React 前端
 
 从仓库根目录打开另一个终端。安装依赖后可执行前端静态检查、测试、构建和 Vite 开发预览。
