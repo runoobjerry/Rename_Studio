@@ -970,4 +970,52 @@ func TestPreferencesSizeLimitCheck(t *testing.T) {
 	if err := storage.ValidatePreferencesSize(big); err == nil {
 		t.Fatal("expected >131072 byte preferences to fail")
 	}
+
+	tooManyPatch := storage.AppSettingsPatch{
+		CloudDefaultLocsSet:   true,
+		CloudDefaultLocations: make(map[string]*storage.CloudDefaultLocation, 101),
+	}
+	for i := range 101 {
+		tooManyPatch.CloudDefaultLocations[fmt.Sprintf("s-%d", i)] = &storage.CloudDefaultLocation{
+			AccountID: "a",
+			Location:  storage.RootLocation(),
+		}
+	}
+	if err := storage.ValidatePreferencesPatchSize(tooManyPatch); err == nil {
+		t.Fatal("expected >100 patch cloud locations to fail")
+	}
+
+	badKeyPatch := storage.AppSettingsPatch{
+		CloudDefaultLocsSet: true,
+		CloudDefaultLocations: map[string]*storage.CloudDefaultLocation{
+			"": nil,
+		},
+	}
+	if err := storage.ValidatePreferencesPatchSize(badKeyPatch); err == nil {
+		t.Fatal("expected empty cloud location key in patch to fail")
+	}
+
+	bigPatch := storage.AppSettingsPatch{
+		CloudDefaultLocsSet:   true,
+		CloudDefaultLocations: make(map[string]*storage.CloudDefaultLocation, 40),
+	}
+	for i := range 40 {
+		bigPatch.CloudDefaultLocations[fmt.Sprintf("s-%d", i)] = &storage.CloudDefaultLocation{
+			AccountID: "a",
+			Location:  storage.IDLocation(strings.Repeat("x", 4000)),
+		}
+	}
+	if err := storage.ValidatePreferencesPatchSize(bigPatch); err == nil {
+		t.Fatal("expected >131072 byte patch preferences to fail")
+	}
+
+	validPatch := storage.AppSettingsPatch{
+		CloudDefaultLocsSet: true,
+		CloudDefaultLocations: map[string]*storage.CloudDefaultLocation{
+			"c1": nil,
+		},
+	}
+	if err := storage.ValidatePreferencesPatchSize(validPatch); err != nil {
+		t.Fatalf("expected nil deletion patch to pass size check: %v", err)
+	}
 }

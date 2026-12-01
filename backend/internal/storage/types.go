@@ -169,24 +169,74 @@ func credPtr(creds map[string]string, key string) *string {
 
 // ValidatePreferencesSize checks connection count, key lengths, and serialized UTF-8 byte size.
 func ValidatePreferencesSize(prefs AppPreferences) error {
-	if len(prefs.CloudDefaultLocations) > MaxCloudDefaultLocations {
-		return errors.New("too many cloud connections")
-	}
-	for storageID := range prefs.CloudDefaultLocations {
-		n := utf8.RuneCountInString(storageID)
-		if n < 1 || n > MaxStorageKeyRunes {
-			return errors.New("invalid cloud connection key")
-		}
+	if err := validateCloudLocationKeys(prefs.CloudDefaultLocations); err != nil {
+		return err
 	}
 	if prefs.CloudDefaultLocations == nil {
 		prefs.CloudDefaultLocations = map[string]CloudDefaultLocation{}
 	}
-	encoded, err := EncodeUnescapedJSON(prefs)
+	return validateEncodedPreferencesSize(prefs)
+}
+
+// ValidatePreferencesPatchSize checks connection count, key lengths, and serialized
+// UTF-8 byte size for a partial preferences update.
+func ValidatePreferencesPatchSize(patch AppSettingsPatch) error {
+	if !patch.CloudDefaultLocsSet {
+		return nil
+	}
+	if err := validateCloudLocationKeys(patch.CloudDefaultLocations); err != nil {
+		return err
+	}
+	defaults := DefaultPreferences()
+	lang := defaults.Language
+	if patch.LanguageSet {
+		lang = patch.Language
+	}
+	theme := defaults.Theme
+	if patch.ThemeSet {
+		theme = patch.Theme
+	}
+	compact := defaults.CompactRuleEditor
+	if patch.CompactRuleEditorSet {
+		compact = patch.CompactRuleEditor
+	}
+	locs := patch.CloudDefaultLocations
+	if locs == nil {
+		locs = map[string]*CloudDefaultLocation{}
+	}
+	return validateEncodedPreferencesSize(struct {
+		Language              string                           `json:"language"`
+		Theme                 string                           `json:"theme"`
+		CompactRuleEditor     bool                             `json:"compact_rule_editor"`
+		CloudDefaultLocations map[string]*CloudDefaultLocation `json:"cloud_default_locations"`
+	}{
+		Language:              lang,
+		Theme:                 theme,
+		CompactRuleEditor:     compact,
+		CloudDefaultLocations: locs,
+	})
+}
+
+func validateCloudLocationKeys[V any](locs map[string]V) error {
+	if len(locs) > MaxCloudDefaultLocations {
+		return errors.New("Too many cloud connections")
+	}
+	for storageID := range locs {
+		n := utf8.RuneCountInString(storageID)
+		if n < 1 || n > MaxStorageKeyRunes {
+			return errors.New("Invalid cloud connection key")
+		}
+	}
+	return nil
+}
+
+func validateEncodedPreferencesSize(v any) error {
+	encoded, err := EncodeUnescapedJSON(v)
 	if err != nil {
 		return err
 	}
 	if len(encoded) > MaxPreferencesBytes {
-		return errors.New("preferences exceed the size limit")
+		return errors.New("Preferences exceed the size limit")
 	}
 	return nil
 }

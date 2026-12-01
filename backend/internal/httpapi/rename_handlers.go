@@ -25,11 +25,11 @@ func (s *Server) releasePreview(r *http.Request) (any, error) {
 }
 
 func (s *Server) executeRename(r *http.Request) (any, error) {
-	req, err := readExecuteRequest(r.Body)
+	previewID, err := readExecuteRequest(r.Body)
 	if err != nil {
 		return nil, err
 	}
-	return s.rename.Execute.Execute(r.Context(), req.PreviewID)
+	return s.rename.Execute.Execute(r.Context(), previewID)
 }
 
 func (s *Server) getRenameProgress(r *http.Request) (any, error) {
@@ -49,20 +49,13 @@ func readPreviewRequest(r io.Reader, storageID string) (rename.PreviewRequest, e
 	if err != nil {
 		return rename.PreviewRequest{}, err
 	}
-	root := storage.RootLocation()
+	loc, err := d.optionalLocation("location", storage.RootLocation())
+	if err != nil {
+		return rename.PreviewRequest{}, err
+	}
 	out := rename.PreviewRequest{
 		StorageID: storageID,
-		Location:  &root,
-	}
-
-	if rawLoc, ok := d.lookup("location"); ok {
-		loc, valid, appErr := d.decodeLocation(rawLoc, "location")
-		if appErr != nil {
-			return rename.PreviewRequest{}, appErr
-		}
-		if valid {
-			out.Location = &loc
-		}
+		Location:  &loc,
 	}
 
 	out.FileIDs, _ = d.requiredStringSlice("file_ids", 1)
@@ -102,9 +95,7 @@ func readSingleExecuteRequest(r io.Reader) (rename.SingleExecuteRequest, error) 
 	if err != nil {
 		return rename.SingleExecuteRequest{}, err
 	}
-	out := rename.SingleExecuteRequest{
-		Location: storage.RootLocation(),
-	}
+	var out rename.SingleExecuteRequest
 
 	out.OperationID, _ = d.requiredUUID("operation_id")
 	out.FileID, _ = d.requiredString("file_id", 1, 0)
@@ -112,14 +103,9 @@ func readSingleExecuteRequest(r io.Reader) (rename.SingleExecuteRequest, error) 
 	out.TargetName, _ = d.requiredString("target_name", 0, 0)
 	out.Revision, _ = d.requiredInt("revision", 1)
 
-	if rawLoc, ok := d.lookup("location"); ok {
-		loc, valid, appErr := d.decodeLocation(rawLoc, "location")
-		if appErr != nil {
-			return rename.SingleExecuteRequest{}, appErr
-		}
-		if valid {
-			out.Location = loc
-		}
+	out.Location, err = d.optionalLocation("location", storage.RootLocation())
+	if err != nil {
+		return rename.SingleExecuteRequest{}, err
 	}
 
 	d.forbidExtra()
@@ -127,4 +113,17 @@ func readSingleExecuteRequest(r io.Reader) (rename.SingleExecuteRequest, error) 
 		return rename.SingleExecuteRequest{}, err
 	}
 	return out, nil
+}
+
+// The execution contract ignores extra properties and requires a nonempty string.
+func readExecuteRequest(r io.Reader) (string, error) {
+	d, err := newBodyDecoder(r)
+	if err != nil {
+		return "", err
+	}
+	id, _ := d.requiredString("preview_id", 1, 0)
+	if err := d.err(); err != nil {
+		return "", err
+	}
+	return id, nil
 }

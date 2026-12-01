@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/directory"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/jsonvalue"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
@@ -40,35 +39,17 @@ func readListFilesRequest(r io.Reader) (listFilesRequest, error) {
 	if err != nil {
 		return listFilesRequest{}, err
 	}
-	out := listFilesRequest{
-		Location: storage.RootLocation(),
+	var out listFilesRequest
+	out.Location, err = d.optionalLocation("location", storage.RootLocation())
+	if err != nil {
+		return listFilesRequest{}, err
 	}
-
-	if rawLoc, ok := d.lookup("location"); ok {
-		loc, valid, appErr := d.decodeLocation(rawLoc, "location")
-		if appErr != nil {
-			return listFilesRequest{}, appErr
-		}
-		if valid {
-			out.Location = loc
-		}
+	out.Refresh, _ = d.optionalBool("refresh")
+	out.ReuseAncestors, _ = d.optionalBool("reuse_ancestors")
+	out.ParentLocation, err = d.optionalNullableLocation("parent_location")
+	if err != nil {
+		return listFilesRequest{}, err
 	}
-	if refresh, ok := d.optionalBool("refresh"); ok {
-		out.Refresh = refresh
-	}
-	if reuse, ok := d.optionalBool("reuse_ancestors"); ok {
-		out.ReuseAncestors = reuse
-	}
-	if rawParent, ok := d.lookup("parent_location"); ok && !jsonvalue.IsNull(rawParent) {
-		loc, valid, appErr := d.decodeLocation(rawParent, "parent_location")
-		if appErr != nil {
-			return listFilesRequest{}, appErr
-		}
-		if valid {
-			out.ParentLocation = &loc
-		}
-	}
-
 	if err := d.err(); err != nil {
 		return listFilesRequest{}, err
 	}

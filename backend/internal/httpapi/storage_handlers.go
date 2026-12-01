@@ -1,11 +1,11 @@
 package httpapi
 
 import (
-	"fmt"
 	"io"
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/jsonvalue"
@@ -80,7 +80,7 @@ func readCreateStorageRequest(r io.Reader) (storage.CreateRequest, error) {
 	out.ProviderType, _ = d.requiredString("provider_type", 0, 0)
 	out.Name, _ = d.requiredString("name", 1, storage.MaxConnectionNameRunes)
 	out.Config, _ = d.requiredMap("config")
-	out.ClientSecret, _ = d.optionalNullableClientSecret("client_secret")
+	out.ClientSecret, _ = readOptionalNullableClientSecret(d, "client_secret")
 	d.forbidExtra()
 	if err := d.err(); err != nil {
 		return storage.CreateRequest{}, err
@@ -96,12 +96,29 @@ func readUpdateStorageRequest(r io.Reader) (storage.UpdateRequest, error) {
 	var out storage.UpdateRequest
 	out.Name, _ = d.optionalNullableString("name", 1, storage.MaxConnectionNameRunes)
 	out.Config, _ = d.optionalNullableMap("config")
-	out.ClientSecret, _ = d.optionalNullableClientSecret("client_secret")
+	out.ClientSecret, _ = readOptionalNullableClientSecret(d, "client_secret")
 	d.forbidExtra()
 	if err := d.err(); err != nil {
 		return storage.UpdateRequest{}, err
 	}
 	return out, nil
+}
+
+func readOptionalNullableClientSecret(d *objectDecoder, name string) (*string, bool) {
+	raw, ok := d.lookup(name)
+	if !ok || jsonvalue.IsNull(raw) {
+		return nil, true
+	}
+	s, valid := d.parseBoundedString(raw, 1, storage.MaxClientSecretRunes, name)
+	if !valid {
+		return nil, false
+	}
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		d.addIssue("value_error", "OAuth client secret cannot be blank", name)
+		return nil, false
+	}
+	return &trimmed, true
 }
 
 func readAppSettingsPatch(r io.Reader) (storage.AppSettingsPatch, error) {
@@ -144,8 +161,7 @@ func readAppSettingsPatch(r io.Reader) (storage.AppSettingsPatch, error) {
 				continue
 			}
 			var entry storage.CloudDefaultLocation
-			accOK := false
-			entry.AccountID, accOK = sub.requiredString("account_id", 1, storage.MaxAccountIDRunes)
+			entry.AccountID, _ = sub.requiredString("account_id", 1, storage.MaxAccountIDRunes)
 			loc, locOK, appErr := sub.requiredLocation("location")
 			if appErr != nil {
 				return storage.AppSettingsPatch{}, appErr
@@ -154,15 +170,12 @@ func readAppSettingsPatch(r io.Reader) (storage.AppSettingsPatch, error) {
 				if (loc.Kind == storage.LocationID || loc.Kind == storage.LocationPath) &&
 					utf8.RuneCountInString(loc.Value) > storage.MaxCloudLocationRunes {
 					sub.addIssue("value_error", "Invalid cloud location length", "location")
-					locOK = false
 				} else {
 					entry.Location = loc
 				}
 			}
 			sub.forbidExtra()
-			if accOK && locOK {
-				patch.CloudDefaultLocations[key] = &entry
-			}
+			patch.CloudDefaultLocations[key] = &entry
 		}
 	}
 
@@ -170,58 +183,8 @@ func readAppSettingsPatch(r io.Reader) (storage.AppSettingsPatch, error) {
 	if err := d.err(); err != nil {
 		return storage.AppSettingsPatch{}, err
 	}
-	if err := validatePatchSize(patch); err != nil {
+	if err := storage.ValidatePreferencesPatchSize(patch); err != nil {
 		return storage.AppSettingsPatch{}, invalidBody("value_error", err.Error())
 	}
 	return patch, nil
-}
-
-func validatePatchSize(patch storage.AppSettingsPatch) error {
-	if !patch.CloudDefaultLocsSet {
-		return nil
-	}
-	if len(patch.CloudDefaultLocations) > storage.MaxCloudDefaultLocations {
-		return fmt.Errorf("Too many cloud connections")
-	}
-	for storageID := range patch.CloudDefaultLocations {
-		n := utf8.RuneCountInString(storageID)
-		if n < 1 || n > storage.MaxStorageKeyRunes {
-			return fmt.Errorf("Invalid cloud connection key")
-		}
-	}
-	defaults := storage.DefaultPreferences()
-	lang := defaults.Language
-	if patch.LanguageSet {
-		lang = patch.Language
-	}
-	theme := defaults.Theme
-	if patch.ThemeSet {
-		theme = patch.Theme
-	}
-	compact := defaults.CompactRuleEditor
-	if patch.CompactRuleEditorSet {
-		compact = patch.CompactRuleEditor
-	}
-	locs := patch.CloudDefaultLocations
-	if locs == nil {
-		locs = map[string]*storage.CloudDefaultLocation{}
-	}
-	encoded, err := storage.EncodeUnescapedJSON(struct {
-		Language              string                                   `json:"language"`
-		Theme                 string                                   `json:"theme"`
-		CompactRuleEditor     bool                                     `json:"compact_rule_editor"`
-		CloudDefaultLocations map[string]*storage.CloudDefaultLocation `json:"cloud_default_locations"`
-	}{
-		Language:              lang,
-		Theme:                 theme,
-		CompactRuleEditor:     compact,
-		CloudDefaultLocations: locs,
-	})
-	if err != nil {
-		return err
-	}
-	if len(encoded) > storage.MaxPreferencesBytes {
-		return fmt.Errorf("Preferences exceed the size limit")
-	}
-	return nil
 }

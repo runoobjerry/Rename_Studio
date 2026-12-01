@@ -22,15 +22,11 @@ const jsonObjectTypeMessage = "Input should be a valid JSON object"
 // Validation issues contain public diagnostics only. In particular, private
 // storage and settings bodies cannot enter the response through input or ctx.
 func invalidBody(kind, message string, location ...any) error {
-	return validationFailure([]fault.ValidationIssue{{
+	return fault.NewValidationError([]fault.ValidationIssue{{
 		Type: kind,
 		Loc:  append([]any{"body"}, location...),
 		Msg:  message,
 	}})
-}
-
-func validationFailure(issues []fault.ValidationIssue) error {
-	return fault.NewValidationError(issues)
 }
 
 // Keep the original field bytes so each DTO can distinguish absence, null,
@@ -51,7 +47,8 @@ func readObject(r io.Reader) (map[string]json.RawMessage, error) {
 	}
 	var syntax *json.SyntaxError
 	if errors.As(err, &syntax) {
-		return nil, invalidBody("json_invalid", "JSON decode error", utf8.RuneCount(raw[:syntax.Offset-1]))
+		offset := int(min(max(syntax.Offset-1, 0), int64(len(raw))))
+		return nil, invalidBody("json_invalid", "JSON decode error", utf8.RuneCount(raw[:offset]))
 	}
 	if extra := bytes.TrimLeft(raw[decoder.InputOffset():], " \t\r\n"); len(extra) != 0 {
 		return nil, invalidBody("json_invalid", "JSON decode error", utf8.RuneCount(raw[:len(raw)-len(extra)]))
@@ -127,7 +124,7 @@ func (d *objectDecoder) err() error {
 	if len(*d.issues) == 0 {
 		return nil
 	}
-	return validationFailure(*d.issues)
+	return fault.NewValidationError(*d.issues)
 }
 
 func (d *objectDecoder) forbidExtra() {
@@ -173,23 +170,6 @@ func (d *objectDecoder) optionalNullableString(name string, minLen, maxLen int) 
 		return nil, false
 	}
 	return &s, true
-}
-
-func (d *objectDecoder) optionalNullableClientSecret(name string) (*string, bool) {
-	raw, ok := d.lookup(name)
-	if !ok || jsonvalue.IsNull(raw) {
-		return nil, true
-	}
-	s, valid := d.parseBoundedString(raw, 1, storage.MaxClientSecretRunes, name)
-	if !valid {
-		return nil, false
-	}
-	trimmed := strings.TrimSpace(s)
-	if trimmed == "" {
-		d.addIssue("value_error", "OAuth client secret cannot be blank", name)
-		return nil, false
-	}
-	return &trimmed, true
 }
 
 func (d *objectDecoder) optionalEnum(name string, valid func(string) bool, message string) (string, bool) {
@@ -270,6 +250,33 @@ func (d *objectDecoder) requiredLocation(name string) (storage.Location, bool, e
 	return d.decodeLocation(raw, name)
 }
 
+func (d *objectDecoder) optionalLocation(name string, fallback storage.Location) (storage.Location, error) {
+	raw, ok := d.lookup(name)
+	if !ok {
+		return fallback, nil
+	}
+	loc, valid, err := d.decodeLocation(raw, name)
+	if err != nil {
+		return storage.Location{}, err
+	}
+	if !valid {
+		return fallback, nil
+	}
+	return loc, nil
+}
+
+func (d *objectDecoder) optionalNullableLocation(name string) (*storage.Location, error) {
+	raw, ok := d.lookup(name)
+	if !ok || jsonvalue.IsNull(raw) {
+		return nil, nil
+	}
+	loc, valid, err := d.decodeLocation(raw, name)
+	if err != nil || !valid {
+		return nil, err
+	}
+	return &loc, nil
+}
+
 func (d *objectDecoder) decodeLocation(raw json.RawMessage, loc ...any) (storage.Location, bool, error) {
 	const kindMessage = "kind must be one of 'root', 'id', or 'path'"
 
@@ -297,9 +304,9 @@ func (d *objectDecoder) decodeLocation(raw json.RawMessage, loc ...any) (storage
 		}
 		return storage.RootLocation(), true, nil
 	case storage.LocationID:
-		val, valid := sub.requiredString("value", 1, 0)
+		val, _ := sub.requiredString("value", 1, 0)
 		sub.forbidExtra()
-		if !valid || len(*d.issues) > beforeIssues {
+		if len(*d.issues) > beforeIssues {
 			return storage.Location{}, false, nil
 		}
 		return storage.IDLocation(val), true, nil
@@ -314,7 +321,7 @@ func (d *objectDecoder) decodeLocation(raw json.RawMessage, loc ...any) (storage
 			}
 		}
 		sub.forbidExtra()
-		if !valid || len(*d.issues) > beforeIssues {
+		if len(*d.issues) > beforeIssues {
 			return storage.Location{}, false, nil
 		}
 		return storage.PathLocation(normalized), true, nil
@@ -355,7 +362,7 @@ func decodeObjectMap[V any](raw json.RawMessage) (map[string]V, bool) {
 		return nil, false
 	}
 	var m map[string]V
-	if err := json.Unmarshal(trimmed, &m); err != nil || m == nil {
+	if err := json.Unmarshal(trimmed, &m); err != nil {
 		return nil, false
 	}
 	return m, true
@@ -373,7 +380,7 @@ func (d *objectDecoder) requiredStringSlice(name string, minItems int) ([]string
 		return nil, false
 	}
 	var entries []json.RawMessage
-	if err := json.Unmarshal(trimmed, &entries); err != nil || entries == nil {
+	if err := json.Unmarshal(trimmed, &entries); err != nil {
 		d.addIssue("list_type", "Input should be a valid list", name)
 		return nil, false
 	}
@@ -467,26 +474,13 @@ func parseUUID(raw string) (string, bool) {
 		return "", false
 	}
 	b, err := hex.DecodeString(hexStr)
-	if err != nil || len(b) != 16 {
+	if err != nil {
 		return "", false
 	}
+	return formatUUID(b), true
+}
+
+func formatUUID(b []byte) string {
 	out := hex.EncodeToString(b)
-	return out[:8] + "-" + out[8:12] + "-" + out[12:16] + "-" + out[16:20] + "-" + out[20:], true
-}
-
-// The execution contract ignores extra properties and requires a nonempty string.
-type executeRequest struct {
-	PreviewID string
-}
-
-func readExecuteRequest(r io.Reader) (executeRequest, error) {
-	d, err := newBodyDecoder(r)
-	if err != nil {
-		return executeRequest{}, err
-	}
-	id, _ := d.requiredString("preview_id", 1, 0)
-	if err := d.err(); err != nil {
-		return executeRequest{}, err
-	}
-	return executeRequest{PreviewID: id}, nil
+	return out[:8] + "-" + out[8:12] + "-" + out[12:16] + "-" + out[16:20] + "-" + out[20:]
 }

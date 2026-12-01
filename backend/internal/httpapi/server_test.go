@@ -119,8 +119,9 @@ func TestBasicRoutes(t *testing.T) {
 		for _, method := range []string{"POST", "HEAD", "OPTIONS"} {
 			res := send(s, method, base+"/health", "", nil)
 			if res.Code != 405 || res.Header().Get("Allow") != "GET" ||
+				(method == "HEAD" && res.Body.Len() != 0) ||
 				(method != "HEAD" && res.Body.String() != `{"detail":"Method Not Allowed"}`) {
-				t.Fatalf("wrong method: %d %s", res.Code, res.Body)
+				t.Fatalf("wrong method %s: %d %q", method, res.Code, res.Body.String())
 			}
 		}
 		res = send(s, "GET", base+"/health/?x=1", "", nil)
@@ -190,8 +191,7 @@ func TestRequestValidation(t *testing.T) {
 	s := newServer(t, io.Discard, false)
 	// Exercise the actual DTO and middleware without publishing a business API.
 	s.route("/fixture", methods{"POST": func(r *http.Request) (any, error) {
-		model, err := readExecuteRequest(r.Body)
-		return model.PreviewID, err
+		return readExecuteRequest(r.Body)
 	}})
 	for _, tc := range []struct{ body, issue string }{
 		{"", "missing"}, {"null", "missing"}, {"[]", "model_attributes_type"},
@@ -302,6 +302,70 @@ func TestRequestLogsAndUnexpectedErrors(t *testing.T) {
 			strings.Contains(log.String(), "request_id="+testID) != debug || strings.Contains(log.String(), "error_stack=") != debug ||
 			!strings.Contains(log.String(), "ERROR [API]") || !strings.Contains(log.String(), "route=unmatched") {
 			t.Fatalf("request metadata: %s", &log)
+		}
+	}
+}
+
+func TestNilLoggerAndAbortHandlerPanic(t *testing.T) {
+	catalog, err := provider.Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ruleReg, err := rules.NewRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	mgr, err := storage.Bootstrap(catalog, statefile.New(filepath.Join(tmp, "settings.json"), nil), filepath.Join(tmp, "files"), storage.ManagerOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mgr.Close(context.Background()) }()
+	s := New(origin, mgr, nil, ruleReg, nil, RenameServices{}, nil)
+
+	if res := send(s, "GET", "/health", "", nil); res.Code != 200 {
+		t.Fatalf("nil-logger health: %d %s", res.Code, res.Body)
+	}
+	if res := send(s, "GET", "/rules", "", nil); res.Code != 200 {
+		t.Fatalf("nil-logger rules: %d %s", res.Code, res.Body)
+	}
+	if res := send(s, "GET", "/storages/default-local/auth/status", "", nil); res.Code != 422 {
+		t.Fatalf("nil-logger error route: %d %s", res.Code, res.Body)
+	}
+
+	s.route("/abort", methods{"GET": func(*http.Request) (any, error) { panic(http.ErrAbortHandler) }})
+	func() {
+		defer func() {
+			if p := recover(); p != http.ErrAbortHandler {
+				t.Fatalf("expected http.ErrAbortHandler passthrough, got %v", p)
+			}
+		}()
+		send(s, "GET", "/abort", "", nil)
+	}()
+}
+
+func TestRequestIDNormalization(t *testing.T) {
+	for _, valid := range []string{
+		testID,
+		strings.ToUpper(testID),
+		"{" + strings.ToUpper(testID) + "}",
+		"URN:UUID:" + strings.ToUpper(testID),
+	} {
+		if got := requestID(valid); got != testID {
+			t.Fatalf("requestID(%q) = %q, want %q", valid, got, testID)
+		}
+	}
+	for _, invalid := range []string{
+		"",
+		"{{" + testID + "}}",
+		"{" + testID,
+		"e590f704-482c47f4-bd78-6f964159cbcb",
+		"not-a-uuid",
+	} {
+		got := requestID(invalid)
+		canonical, ok := parseUUID(got)
+		if !ok || got != canonical || got == testID || got[14] != '4' {
+			t.Fatalf("requestID(%q) = %q, expected fresh UUIDv4", invalid, got)
 		}
 	}
 }

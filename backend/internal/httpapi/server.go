@@ -1,3 +1,5 @@
+// Package httpapi serves the local HTTP API, CORS handling, request validation,
+// and OAuth callback page.
 package httpapi
 
 import (
@@ -5,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -46,6 +49,10 @@ type directoryService interface {
 type folderPickerService interface {
 	PickDraft(ctx context.Context) (folderpicker.PickResponse, error)
 	PickConnection(ctx context.Context, storageID string) (folderpicker.PickResponse, error)
+}
+
+type ruleCatalog interface {
+	Definitions() []rules.Definition
 }
 
 type previewStore interface {
@@ -106,24 +113,31 @@ func WithRedirectURI(uri string) Option {
 	}
 }
 
+// Server dispatches HTTP API endpoints on both root and /api paths.
 type Server struct {
 	mux          *http.ServeMux
 	origin       string
 	redirectURI  string
 	storages     storageService
 	directories  directoryService
+	rules        ruleCatalog
 	folderPicker folderPickerService
 	rename       RenameServices
 	logger       *logging.Logger
 }
 
-func New(origin string, storages storageService, directories directoryService, ruleRegistry *rules.Registry, folderPicker folderPickerService, renameServices RenameServices, logger *logging.Logger, opts ...Option) *Server {
+// New constructs a Server wired to the provided application services.
+func New(origin string, storages storageService, directories directoryService, ruleRegistry ruleCatalog, folderPicker folderPickerService, renameServices RenameServices, logger *logging.Logger, opts ...Option) *Server {
+	if logger == nil {
+		logger = logging.New(io.Discard, false)
+	}
 	s := &Server{
 		mux:          http.NewServeMux(),
 		origin:       origin,
 		redirectURI:  defaultRedirectURI,
 		storages:     storages,
 		directories:  directories,
+		rules:        ruleRegistry,
 		folderPicker: folderPicker,
 		rename:       renameServices,
 		logger:       logger,
@@ -133,15 +147,9 @@ func New(origin string, storages storageService, directories directoryService, r
 			opt(s)
 		}
 	}
-	s.route("/health", methods{"GET": func(*http.Request) (any, error) {
-		return healthResponse{Status: "ok"}, nil
-	}})
-	s.route("/storage-providers", methods{"GET": func(*http.Request) (any, error) {
-		return s.storages.ProviderDefinitions(), nil
-	}})
-	s.route("/rules", methods{"GET": func(*http.Request) (any, error) {
-		return ruleRegistry.Definitions(), nil
-	}})
+	s.route("/health", methods{"GET": s.health})
+	s.route("/storage-providers", methods{"GET": s.listProviders})
+	s.route("/rules", methods{"GET": s.listRules})
 	s.route("/storages", methods{
 		"GET":  s.listStorages,
 		"POST": s.createStorage,
@@ -197,6 +205,18 @@ func New(origin string, storages storageService, directories directoryService, r
 	return s
 }
 
+func (s *Server) health(*http.Request) (any, error) {
+	return healthResponse{Status: "ok"}, nil
+}
+
+func (s *Server) listProviders(*http.Request) (any, error) {
+	return s.storages.ProviderDefinitions(), nil
+}
+
+func (s *Server) listRules(*http.Request) (any, error) {
+	return s.rules.Definitions(), nil
+}
+
 type requestKey struct{}
 
 type requestLog struct {
@@ -214,7 +234,7 @@ func (s *Server) route(path string, handlers methods) {
 		if !ok {
 			w.Header().Set("Allow", allow)
 			event.status = http.StatusMethodNotAllowed
-			writeJSON(w, event.status, []byte(`{"detail":"Method Not Allowed"}`))
+			writeJSON(w, r.Method, event.status, []byte(`{"detail":"Method Not Allowed"}`))
 			return
 		}
 		result, err := handle(r)
@@ -224,7 +244,7 @@ func (s *Server) route(path string, handlers methods) {
 				w.WriteHeader(event.status)
 				return
 			}
-			s.writeError(w, event, err)
+			s.writeError(w, r.Method, event, err)
 			return
 		}
 		if htmlResp, ok := result.(htmlResponse); ok {
@@ -232,7 +252,9 @@ func (s *Server) route(path string, handlers methods) {
 			event.code = htmlResp.code
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(htmlResp.status)
-			_, _ = w.Write(htmlResp.body)
+			if r.Method != http.MethodHead {
+				_, _ = w.Write(htmlResp.body)
+			}
 			return
 		}
 		status := http.StatusOK
@@ -248,11 +270,11 @@ func (s *Server) route(path string, handlers methods) {
 		}
 		data, err := json.Marshal(body)
 		if err != nil {
-			s.writeError(w, event, err)
+			s.writeError(w, r.Method, event, err)
 			return
 		}
 		event.status = status
-		writeJSON(w, event.status, data)
+		writeJSON(w, r.Method, event.status, data)
 	}
 	s.mux.HandleFunc(path, dispatch)
 	s.mux.HandleFunc("/api"+path, dispatch)
@@ -265,6 +287,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Request-ID", event.id)
 	defer func() {
 		if p := recover(); p != nil {
+			if p == http.ErrAbortHandler {
+				panic(p)
+			}
 			event.exceptionType = fmt.Sprintf("%T", p)
 			if s.logger.Debug {
 				event.stack = appFrames()
@@ -272,7 +297,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if event.status != 0 {
 				panic(http.ErrAbortHandler) // Headers have already been sent.
 			}
-			s.writeError(w, event, nil)
+			s.writeError(w, r.Method, event, nil)
 		}
 		s.logRequest(r.Method, event, time.Since(start))
 	}()
@@ -282,6 +307,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	escaped := r.URL.EscapedPath()
+	// Probe with Handler first so unmatched paths skip ServeMux's plain-text 404,
+	// then dispatch via ServeHTTP so Go 1.22+ path wildcards populate r.PathValue.
 	if _, pattern := s.mux.Handler(r); pattern != "" && path.Clean(escaped) == escaped {
 		s.mux.ServeHTTP(w, r)
 		return
@@ -301,10 +328,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	event.status = http.StatusNotFound
-	writeJSON(w, event.status, []byte(`{"detail":"Not Found"}`))
+	writeJSON(w, r.Method, event.status, []byte(`{"detail":"Not Found"}`))
 }
 
-func (s *Server) writeError(w http.ResponseWriter, event *requestLog, err error) {
+func (s *Server) writeError(w http.ResponseWriter, method string, event *requestLog, err error) {
 	status, response := encodeError(err, event.id)
 	data, marshalErr := json.Marshal(response)
 	if marshalErr != nil {
@@ -316,13 +343,15 @@ func (s *Server) writeError(w http.ResponseWriter, event *requestLog, err error)
 		event.exceptionType = fmt.Sprintf("%T", err)
 	}
 	event.status, event.code = status, response.Error.Code
-	writeJSON(w, status, data)
+	writeJSON(w, method, status, data)
 }
 
-func writeJSON(w http.ResponseWriter, status int, data []byte) {
+func writeJSON(w http.ResponseWriter, method string, status int, data []byte) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_, _ = w.Write(data)
+	if method != http.MethodHead {
+		_, _ = w.Write(data)
+	}
 }
 
 func (s *Server) logRequest(method string, event *requestLog, elapsed time.Duration) {
