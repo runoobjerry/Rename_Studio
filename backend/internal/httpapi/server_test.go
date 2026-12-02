@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/config"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/directory"
@@ -367,5 +368,87 @@ func TestRequestIDNormalization(t *testing.T) {
 		if !ok || got != canonical || got == testID || got[14] != '4' {
 			t.Fatalf("requestID(%q) = %q, expected fresh UUIDv4", invalid, got)
 		}
+	}
+}
+
+func TestStaticWebUIAndInstanceMetadata(t *testing.T) {
+	catalog, err := provider.Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ruleReg, err := rules.NewRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	mgr, err := storage.Bootstrap(catalog, statefile.New(filepath.Join(tmp, "settings.json"), nil), filepath.Join(tmp, "files"), storage.ManagerOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mgr.Close(context.Background()) }()
+
+	var log bytes.Buffer
+	static := fstest.MapFS{
+		"index.html":       {Data: []byte("<!doctype html><html><script src=\"/assets/app.js\"></script></html>")},
+		"assets/app.js":    {Data: []byte("console.log('ok');")},
+		"assets/style.css": {Data: []byte("body{color:#000}")},
+	}
+	s := New(
+		"http://localhost:8000",
+		mgr,
+		nil,
+		ruleReg,
+		nil,
+		RenameServices{},
+		logging.New(&log, true),
+		WithStaticFS(static),
+		WithInstanceMetadata("inst-123", "1.0.0-alpha4"),
+	)
+
+	for _, p := range []string{"/", "/index.html"} {
+		res := send(s, "GET", p, "", nil)
+		if res.Code != 200 || res.Body.String() != string(static["index.html"].Data) ||
+			res.Header().Get("Cache-Control") != "no-cache" ||
+			res.Header().Get("X-Rename-Studio-Instance") != "inst-123" ||
+			!strings.HasPrefix(res.Header().Get("Content-Type"), "text/html") {
+			t.Fatalf("GET %s: code=%d headers=%v body=%q", p, res.Code, res.Header(), res.Body.String())
+		}
+	}
+
+	headRoot := send(s, "HEAD", "/", "", nil)
+	if headRoot.Code != 200 || headRoot.Body.Len() != 0 || headRoot.Header().Get("Cache-Control") != "no-cache" {
+		t.Fatalf("HEAD /: code=%d len=%d", headRoot.Code, headRoot.Body.Len())
+	}
+
+	jsRes := send(s, "GET", "/assets/app.js", "", nil)
+	if jsRes.Code != 200 || jsRes.Body.String() != "console.log('ok');" ||
+		!strings.HasPrefix(jsRes.Header().Get("Content-Type"), "text/javascript") {
+		t.Fatalf("GET /assets/app.js: code=%d headers=%v", jsRes.Code, jsRes.Header())
+	}
+
+	cssRes := send(s, "GET", "/assets/style.css", "", nil)
+	if cssRes.Code != 200 || !strings.HasPrefix(cssRes.Header().Get("Content-Type"), "text/css") {
+		t.Fatalf("GET /assets/style.css: code=%d headers=%v", cssRes.Code, cssRes.Header())
+	}
+
+	postRoot := send(s, "POST", "/", "", nil)
+	if postRoot.Code != 405 || postRoot.Header().Get("Allow") != "GET, HEAD" {
+		t.Fatalf("POST /: code=%d allow=%q", postRoot.Code, postRoot.Header().Get("Allow"))
+	}
+
+	for _, missing := range []string{"/assets", "/assets/missing.js", "/api/not-a-real-route", "/api"} {
+		res := send(s, "GET", missing, "", nil)
+		if res.Code != 404 || res.Body.String() != `{"detail":"Not Found"}` {
+			t.Fatalf("GET %s: code=%d body=%q", missing, res.Code, res.Body.String())
+		}
+	}
+
+	health := send(s, "GET", "/api/health", "", nil)
+	if health.Code != 200 || health.Header().Get("X-Rename-Studio-Instance") != "inst-123" ||
+		health.Header().Get("X-Rename-Studio-Version") != "1.0.0-alpha4" {
+		t.Fatalf("GET /api/health: code=%d headers=%v", health.Code, health.Header())
+	}
+	if strings.Contains(log.String(), "/api/not-a-real-route") || strings.Contains(log.String(), "route=/health status=200") {
+		t.Fatalf("quiet or unmatched route leaked into log: %s", log.String())
 	}
 }

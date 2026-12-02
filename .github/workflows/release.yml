@@ -1,0 +1,231 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional semver override for dry-run build (defaults to frontend/package.json; does not publish a GitHub Release)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  frontend:
+    name: Validate version and build WebUI
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      source_date_epoch: ${{ steps.meta.outputs.source_date_epoch }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Resolve and validate release metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" = "push" ]; then
+            raw_version="${REF_NAME#v}"
+          elif [ -n "${INPUT_VERSION}" ]; then
+            raw_version="${INPUT_VERSION#v}"
+          else
+            raw_version="$(node -e 'const pkg = require("./frontend/package.json"); console.log(pkg.version);')"
+          fi
+
+          if [ "$EVENT_NAME" = "push" ] || [ -z "${INPUT_VERSION}" ]; then
+            node scripts/set-version.mjs "$raw_version" --target app --check
+          elif ! [[ "$raw_version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)(0|[1-9][0-9]*))?$ ]]; then
+            echo "::error::Invalid release version '$raw_version' (expected X.Y.Z or X.Y.Z-alphaN/betaN/rcN)"
+            exit 1
+          fi
+
+          is_prerelease="false"
+          if [[ "$raw_version" == *-* ]]; then
+            is_prerelease="true"
+          fi
+
+          source_date_epoch="$(git show -s --format=%ct HEAD)"
+
+          {
+            echo "version=${raw_version}"
+            echo "tag=v${raw_version}"
+            echo "is_prerelease=${is_prerelease}"
+            echo "source_date_epoch=${source_date_epoch}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Resolved release version=${raw_version} prerelease=${is_prerelease} SOURCE_DATE_EPOCH=${source_date_epoch}"
+
+      - name: Install locked frontend dependencies
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: Check translations, run tests, and build WebUI
+        working-directory: frontend
+        run: npm run check
+
+      - name: Upload built WebUI assets
+        uses: actions/upload-artifact@v6
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  build-and-smoke:
+    name: Build and smoke-check (${{ matrix.platform }})
+    needs: frontend
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            runner: windows-latest
+          - platform: macos
+            runner: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Download built WebUI assets
+        uses: actions/download-artifact@v6
+        with:
+          name: frontend-dist
+          path: frontend/dist
+
+      - name: Run Go vet and unit tests
+        shell: bash
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test ./...
+
+      - name: Package single binary and run isolated smoke check
+        shell: bash
+        working-directory: backend
+        env:
+          SOURCE_DATE_EPOCH: ${{ needs.frontend.outputs.source_date_epoch }}
+        run: |
+          set -euo pipefail
+          go run ./cmd/package-release \
+            --platform "${{ matrix.platform }}" \
+            --version "${{ needs.frontend.outputs.version }}" \
+            --skip-frontend \
+            --smoke-check \
+            --overwrite
+
+      - name: Upload platform release archive
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-${{ matrix.platform }}
+          path: |
+            dist/releases/*.zip
+            dist/releases/*.zip.sha256
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Assemble checksums and publish release
+    needs:
+      - frontend
+      - build-and-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download platform archives
+        uses: actions/download-artifact@v6
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify archive checksums and generate unified checksums.txt
+        shell: bash
+        working-directory: release-assets
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          sha_files=(*.zip.sha256)
+          zip_files=(*.zip)
+          if [ "${#zip_files[@]}" -eq 0 ] || [ "${#sha_files[@]}" -ne "${#zip_files[@]}" ]; then
+            echo "::error::Expected matching .zip and .zip.sha256 files in release-assets"
+            ls -la
+            exit 1
+          fi
+
+          for f in "${sha_files[@]}"; do
+            sha256sum -c "$f"
+          done
+
+          LC_ALL=C ls -1 *.zip | xargs sha256sum > checksums.txt
+          cat checksums.txt
+
+      - name: Upload assembled release bundle
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-bundle-${{ needs.frontend.outputs.tag }}
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.frontend.outputs.tag }}
+          IS_PRERELEASE: ${{ needs.frontend.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+          else
+            args=(
+              --title "Rename Studio ${RELEASE_TAG}"
+              --generate-notes
+            )
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              args+=(--prerelease)
+            fi
+            gh release create "$RELEASE_TAG" release-assets/* "${args[@]}"
+          fi

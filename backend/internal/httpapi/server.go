@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -118,6 +119,9 @@ type Server struct {
 	mux          *http.ServeMux
 	origin       string
 	redirectURI  string
+	staticFS     fs.FS
+	instanceID   string
+	version      string
 	storages     storageService
 	directories  directoryService
 	rules        ruleCatalog
@@ -274,6 +278,9 @@ func (s *Server) route(path string, handlers methods) {
 			return
 		}
 		event.status = status
+		if path == "/health" && status == http.StatusOK && s.instanceID != "" && s.version != "" {
+			w.Header().Set("X-Rename-Studio-Version", s.version)
+		}
 		writeJSON(w, r.Method, event.status, data)
 	}
 	s.mux.HandleFunc(path, dispatch)
@@ -285,6 +292,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	event := &requestLog{id: requestID(r.Header.Get("X-Request-ID")), route: "unmatched"}
 	r = r.WithContext(context.WithValue(r.Context(), requestKey{}, event))
 	w.Header().Set("X-Request-ID", event.id)
+	if s.instanceID != "" {
+		w.Header().Set("X-Rename-Studio-Instance", s.instanceID)
+	}
 	defer func() {
 		if p := recover(); p != nil {
 			if p == http.ErrAbortHandler {
@@ -326,6 +336,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(event.status)
 			return
 		}
+	}
+	if s.serveStatic(w, r, event) {
+		return
 	}
 	event.status = http.StatusNotFound
 	writeJSON(w, r.Method, event.status, []byte(`{"detail":"Not Found"}`))

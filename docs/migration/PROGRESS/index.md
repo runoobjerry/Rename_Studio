@@ -25,12 +25,13 @@
 | 阶段 07：重命名业务服务 | 已通过用户验收并提交 | — | [阶段 07 交付与验收](stage-07-rename.md) |
 | 阶段 08：OneDrive Provider 支持 | 已通过用户验收并提交 | — | [阶段 08 交付与验收](stage-08-onedrive-provider.md) |
 | 阶段 09：Google Drive Provider 支持 | 已通过用户验收 | `0ab06df` | [阶段 09 交付与验收](stage-09-google-drive-provider.md) |
+| 阶段 10：单二进制发布与启动器 | 已完成代码与静态核对，待用户运行验收 | — | [阶段 10 交付与验收](stage-10-release-launcher.md) |
 
 用户于 2026 年 11 月 30 日确认 [Google Drive 接入](stage-09-google-drive-provider.md#运行验收)与[多连接重命名并发](stage-07-rename.md#多连接重命名并发)的本地测试通过。
 
 ## 下一项可独立开展的任务
 
-阶段 09 已通过用户验收。下一阶段可推进发布入口、前端与浏览器扩展全链路联调。
+阶段 10 的 Go 单二进制发布、内嵌 WebUI、交互式启动器与打包工具已完成编码与静态核对，待用户运行验收（Go 测试、打包冒烟检查、Windows/macOS 实机启动与浏览器扩展/OAuth 联调）。
 
 [本地 Provider 的 M1 后续调整](stage-05-local-provider.md#m1-后续调整)包括共享接口精简及标准库目录枚举，与[重命名服务的 M1 后续调整](stage-07-rename.md#m1-后续调整)（简化执行流程并支持关闭前端页面后后台继续改名）均已通过用户运行测试并验收完毕。
 

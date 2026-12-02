@@ -1,0 +1,131 @@
+name: Release Browser Extension
+run-name: Browser extension · ${{ github.ref_name }}
+
+on:
+  push:
+    tags: ["browser-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Check version and package extension
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: extensions/browser/package-lock.json
+      - name: Check independent extension version
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" = "tag" ]; then
+            version="${REF_NAME#browser-v}"
+          else
+            version="$(node -e 'console.log(require("./extensions/browser/manifest.json").version)')"
+          fi
+          node scripts/set-version.mjs "$version" --target browser --check
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Install locked extension dependencies
+        working-directory: extensions/browser
+        run: npm ci --no-audit --no-fund
+      - name: Build production extension
+        working-directory: extensions/browser
+        run: npm run build
+      - name: Check output and create ZIP
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          node - <<'EOF'
+          const fs = require("node:fs");
+          const path = require("node:path");
+
+          const source = path.resolve("extensions/browser/dist/production");
+          const origin = JSON.parse(fs.readFileSync(path.join(source, "workspace-origin.json"), "utf8")).origin;
+          if (origin !== "http://localhost:8000") {
+            throw new Error(`Release must use the production workspace origin, got ${origin}`);
+          }
+          const manifest = JSON.parse(fs.readFileSync(path.join(source, "manifest.json"), "utf8"));
+          const required = [
+            manifest.background.service_worker,
+            `_locales/${manifest.default_locale}/messages.json`,
+            "_locales/zh_CN/messages.json",
+            ...Object.values(manifest.icons),
+            ...Object.values(manifest.action.default_icon),
+            ...manifest.content_scripts.flatMap((script) => script.js),
+          ];
+          for (const relative of required) {
+            if (!fs.statSync(path.join(source, relative)).isFile()) {
+              throw new Error(`Missing extension resource: ${relative}`);
+            }
+          }
+          EOF
+
+          mkdir -p dist/browser-release
+          archive="Rename_Studio-Browser-v${VERSION}.zip"
+          (cd extensions/browser/dist/production && zip -r -q "../../../../dist/browser-release/${archive}" .)
+          (cd dist/browser-release && sha256sum "${archive}" > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v6
+        with:
+          name: browser-package-v${{ steps.version.outputs.version }}
+          path: dist/browser-release/*
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  draft:
+    name: Create extension release draft
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/browser-v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: browser-package-v${{ needs.build.outputs.version }}
+          path: release/
+      - name: Verify checksum and create draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum --check SHA256SUMS.txt
+          tag="browser-v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; drafts and published assets will not be overwritten."
+            exit 1
+          fi
+          cat > notes.md <<EOF
+          Rename Studio Browser v$VERSION
+
+          Browser extension only; download the Rename Studio application separately.
+
+          - [Install and update instructions](https://github.com/$GH_REPO/blob/$tag/docs/browser-extensions/README.md#快速开始)
+          - [Release and verification guide](https://github.com/$GH_REPO/blob/$tag/docs/browser-extensions/DEVELOPMENT.md#发布)
+
+          Before publishing, add the changes and the application version verified with this extension.
+          EOF
+          gh release create "$tag" "Rename_Studio-Browser-v$VERSION.zip" SHA256SUMS.txt \
+            --draft --verify-tag --latest=false --title "Rename Studio Browser v$VERSION" --notes-file notes.md

@@ -28,13 +28,38 @@ type CacheSettings struct {
 	MaxEntries    int
 }
 
+const (
+	StandaloneOrigin      = "http://localhost:8000"
+	StandaloneRedirectURI = "http://localhost:8000/auth/storage/callback"
+)
+
 func Load(backendDir string, writeDefaults map[string]scheduler.Limits) (Settings, error) {
-	root, err := filepath.Abs(backendDir)
+	return load(backendDir, true, writeDefaults)
+}
+
+// LoadStandalone loads configuration rooted at dataDir without reading parent
+// directories, and pins FrontendOrigin and StorageRedirectURI to the local release host.
+func LoadStandalone(dataDir string, writeDefaults map[string]scheduler.Limits) (Settings, error) {
+	settings, err := load(dataDir, false, writeDefaults)
 	if err != nil {
 		return Settings{}, err
 	}
+	settings.FrontendOrigin = StandaloneOrigin
+	settings.StorageRedirectURI = StandaloneRedirectURI
+	return settings, nil
+}
+
+func load(baseDir string, includeParentEnv bool, writeDefaults map[string]scheduler.Limits) (Settings, error) {
+	root, err := filepath.Abs(baseDir)
+	if err != nil {
+		return Settings{}, err
+	}
+	envDirs := []string{root}
+	if includeParentEnv {
+		envDirs = []string{filepath.Dir(root), root}
+	}
 	env := make(map[string]string)
-	for _, dir := range []string{filepath.Dir(root), root} {
+	for _, dir := range envDirs {
 		values, err := readEnv(filepath.Join(dir, ".env"))
 		if err != nil {
 			return Settings{}, err

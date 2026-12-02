@@ -10,12 +10,8 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
 )
 
-func TestSettings(t *testing.T) {
-	parent := t.TempDir()
-	backend := filepath.Join(parent, "backend")
-	if err := os.Mkdir(backend, 0700); err != nil {
-		t.Fatal(err)
-	}
+func clearConfigEnv(t *testing.T) {
+	t.Helper()
 	// Isolate the five supported settings, including Windows case aliases.
 	for _, entry := range os.Environ() {
 		key, value, _ := strings.Cut(entry, "=")
@@ -27,6 +23,15 @@ func TestSettings(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestSettings(t *testing.T) {
+	parent := t.TempDir()
+	backend := filepath.Join(parent, "backend")
+	if err := os.Mkdir(backend, 0700); err != nil {
+		t.Fatal(err)
+	}
+	clearConfigEnv(t)
 	t.Setenv("LOCAL_STORAGE_ROOT", "missing")
 	writeDefaults := map[string]scheduler.Limits{
 		"local":        {MaxConcurrency: 10},
@@ -84,6 +89,41 @@ func TestSettings(t *testing.T) {
 	if _, err := Load(backend, writeDefaults); err == nil || !strings.Contains(err.Error(), "onedrive.toml") ||
 		!strings.Contains(err.Error(), "rename.min_interval") {
 		t.Fatalf("expected provider and field in config error, got %v", err)
+	}
+}
+
+func TestLoadStandalone(t *testing.T) {
+	clearConfigEnv(t)
+	parent := t.TempDir()
+	dataDir := filepath.Join(parent, "release")
+	if err := os.Mkdir(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	localRoot := filepath.Join(dataDir, "files")
+	if err := os.Mkdir(localRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(parent, ".env"), "APP_NAME=parent-ignored\nLOCAL_STORAGE_ROOT=parent-ignored\n")
+	write(filepath.Join(dataDir, ".env"), "APP_NAME=ReleaseApp\nFRONTEND_ORIGIN=http://localhost:5173\nSTORAGE_REDIRECT_URI=http://other.test/cb\nLOCAL_STORAGE_ROOT="+localRoot+"\n")
+
+	cfg, err := LoadStandalone(dataDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(localRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AppName != "ReleaseApp" || cfg.LocalStorageRoot != resolvedRoot ||
+		cfg.StorageStateFile != filepath.Join(dataDir, "settings.json") ||
+		cfg.FrontendOrigin != StandaloneOrigin || cfg.StorageRedirectURI != StandaloneRedirectURI {
+		t.Fatalf("standalone config: %+v", cfg)
 	}
 }
 

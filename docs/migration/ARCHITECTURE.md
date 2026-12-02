@@ -72,7 +72,7 @@ flowchart TB
 
 云 Provider 的客户端及批处理共享请求预算规则，每份预算允许初次尝试及最多 3 次重试。同连接的读写共享冷却窗口，较晚到达的限流响应可以延长窗口。显式授权拒绝或限流按各自协议恢复，写入的传输错误、超时、服务端错误及无法解析的结果进入不确定分支。准确的重试条件与错误对应关系以各自 `client.py`、`driver.py` 和 `providers/shared/request_policy.py` 为准。
 
-发布版在单进程提供根路径 API、`/api` 与静态 WebUI。启动器等待服务就绪并负责停止，服务先停止接收新请求，再完成已提交写入并释放资源。预览、进度、缓存和执行占用由当前进程持有。
+发布版在单进程内提供根路径 API、`/api` 与内嵌静态 WebUI（`-tags release` 通过 `internal/webui` 打包）。启动器探活端口与同目录实例后等待服务就绪并自动打开默认浏览器，关闭时先停止接收新请求，再完成已提交写入并释放资源。预览、进度、缓存和执行占用由当前进程持有。
 
 ## Go 目录与模块边界
 
@@ -80,9 +80,11 @@ flowchart TB
 
 | Go 目录 | 职责与依赖 |
 | --- | --- |
-| `cmd/rename-studio/` | 进程入口、参数、退出码及信号处理，调用 `internal/app`。 |
-| `internal/app/` | 显式装配各服务和 Provider、管理启动和关闭，协调跨服务操作如工厂重置。 |
-| `internal/httpapi/` | 路由、HTTP DTO、按对象解码校验、错误响应、CORS 与 OAuth 回调 HTML。通过实际用例接口调用业务层。 |
+| `cmd/rename-studio/` | 进程入口、CLI 参数、系统信号（`Ctrl+C` / `SIGTERM`）控停、数据目录与发布模式判定，调用 `internal/app`。 |
+| `cmd/package-release/` | 跨平台单二进制构建、ZIP 打包（含 Unix 可执行权限与 `.sha256`）及隔离冒烟验证入口。 |
+| `internal/webui/` | `-tags release` 下通过 `//go:embed` 打包 `frontend/dist`，并在启动前校验 `index.html` 与资产引用完整。 |
+| `internal/app/` | 显式装配各服务和 Provider、单实例探活复用、打开浏览器及优雅关闭收尾，协调跨服务操作如工厂重置。 |
+| `internal/httpapi/` | 路由、HTTP DTO、按对象解码校验、错误响应、CORS、OAuth 回调 HTML、静态 WebUI 托管与实例标识头。通过实际用例接口调用业务层。 |
 | `internal/config/`、`internal/statefile/` | 分别读取配置及实现 `storage` 所需的状态加载和替换接口。持久化结构和公开 DTO 独立编码。 |
 | `internal/storage/` | 连接及偏好状态、Provider 定义与共享存储业务类型，拥有 revision、账号会话、驱动引用与执行占用。接受 Repository 与缓存失效边界，由装配层注入实现。 |
 | `internal/provider/{cloud,local,onedrive,googledrive}/` | 各 Provider 实现，使用 `storage` 的业务类型。云端共用 HTTP 客户端、重试预算、限流冷却、OAuth 辅助与脱敏日志放在 `internal/provider/cloud/`；名称规则、文件系统操作、具体 OAuth 与远端协议留在对应包。公开标识继续使用 `google_drive`。 |
