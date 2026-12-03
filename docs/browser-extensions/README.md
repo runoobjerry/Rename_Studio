@@ -2,9 +2,7 @@
 
 从 OneDrive 或 Google Drive 网页一键打开 Rename Studio 中对应账号的当前目录，省去手动查找。
 
-以下使用说明对应已发布的 Python 版及配套扩展。Go 版联调进展见[迁移进度](../migration/PROGRESS/index.md)。
-
-[项目主页](../../README.md) · [原项目 Releases](https://github.com/runoobjerry/Rename_Studio/releases) · [扩展架构](ARCHITECTURE.md) · [扩展开发](DEVELOPMENT.md) · [开发知识库](../README.md)
+[项目主页](../../README.md) · [扩展架构](ARCHITECTURE.md) · [扩展开发](DEVELOPMENT.md) · [开发文档索引](../README.md)
 
 章节：[特性](#特性) · [兼容性](#兼容性) · [快速开始](#快速开始) · [常见问题](#常见问题) · [许可与隐私](#许可与隐私)
 
@@ -19,7 +17,7 @@
 
 | 项目 | 支持范围 |
 | --- | --- |
-| 浏览器 | 桌面 Chrome 117+、Edge 121+，同时满足[Python 版要求](https://github.com/runoobjerry/Rename_Studio/blob/e3cffab2054219c19fdf1cea7cf5a0191e6a505e/README.md#兼容性)。支持范围限于 Chrome 和 Edge |
+| 浏览器 | 桌面 Chrome 117+、Edge 121+，同时满足[本体兼容性要求](../../README.md#兼容性)。支持范围限于 Chrome 和 Edge |
 | 系统与窗口 | Windows、macOS；扩展、云盘和本体位于同一浏览器配置文件的普通窗口 |
 | OneDrive | `https://onedrive.live.com` 个人版“我的文件”根目录及普通子目录 |
 | Google Drive | `https://drive.google.com`“我的云端硬盘”根目录及普通子目录 |
@@ -41,7 +39,7 @@
 
 ### 打开云盘目录
 
-1. 启动已发布的 Python 版，在同一浏览器配置文件中打开 `http://localhost:8000`，只保留一个可用的本体标签页。在本体中添加并授权对应账号的连接。[Python 版启动说明](https://github.com/runoobjerry/Rename_Studio/blob/e3cffab2054219c19fdf1cea7cf5a0191e6a505e/README.md#快速开始)
+1. 启动 Rename Studio 本体，在同一浏览器配置文件中打开 `http://localhost:8000`，只保留一个可用的本体标签页。在本体中添加并授权对应账号的连接。启动方式见[快速开始](../../README.md#快速开始)与[启动与日志说明](../LAUNCHER.md)。
 2. 在 [OneDrive](https://onedrive.live.com/) 进入“我的文件”，或在 [Google Drive](https://drive.google.com/) 进入“我的云端硬盘”，打开根目录或普通子目录。首次安装或重新加载扩展后，刷新已打开的云盘网页。
 3. 点击云盘网页右侧的悬浮按钮“在 Rename Studio 中打开”。本体接收请求后激活其标签页，目标目录显示后提示“跳转成功”。
 

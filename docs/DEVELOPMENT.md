@@ -1,10 +1,10 @@
 # 开发与发布
 
-[文档索引](README.md) · [系统架构](ARCHITECTURE.md) · [前端测试](frontend/TEST.md) · [启动说明](LAUNCHER.md)
+[文档索引](README.md) · [系统架构](ARCHITECTURE.md) · [后端架构](backend/ARCHITECTURE.md) · [后端测试](backend/TEST.md) · [前端测试](frontend/TEST.md) · [启动说明](LAUNCHER.md)
 
-本页维护 Rename Studio 的源码开发环境、版本管理、自动发布、本地组包及故障处理流程，面向参与开发和发布的开发者与维护者。模块职责和代码边界见[系统架构](ARCHITECTURE.md)与[Go 后端架构](migration/ARCHITECTURE.md)，前端测试说明见[前端测试](frontend/TEST.md)，发布版启动与运行参数见[启动说明](LAUNCHER.md)。以下依赖安装、测试、构建与启动命令由用户执行，AI 权限边界见[根级指令](../AGENTS.md#验证与交付)。
+本页维护 Rename Studio 的源码开发环境、前后端测试与检查方法、版本管理、自动发布、本地组包及故障处理流程，面向参与开发和发布的开发者与维护者。模块职责和代码边界见[系统架构](ARCHITECTURE.md)与[后端架构](backend/ARCHITECTURE.md)，前后端测试入口定位与编写约定见[前端测试](frontend/TEST.md)与[后端测试](backend/TEST.md)，发布版启动与运行参数见[启动说明](LAUNCHER.md)。以下依赖安装、测试、构建与启动命令由用户执行，AI 权限边界见[根级指令](../AGENTS.md#验证与交付)。
 
-章节：[环境与开发启动](#环境与开发启动) · [版本管理](#版本管理) · [发布流程](#发布流程) · [本地组包与检查](#本地组包与检查) · [失败与重跑](#失败与重跑)
+章节：[环境与开发启动](#环境与开发启动) · [测试与检查](#测试与检查) · [版本管理](#版本管理) · [发布流程](#发布流程) · [本地组包与检查](#本地组包与检查) · [失败与重跑](#失败与重跑)
 
 ## 环境与开发启动
 
@@ -19,18 +19,10 @@ Go 1.26 是最后支持 macOS 12 的 Go 版本；目标系统支持情况以实�
 
 ### Go 后端
 
-在仓库的 `backend/` 目录执行静态检查与测试：
+在仓库的 `backend/` 目录启动开发服务：
 
 ```powershell
 cd backend
-go vet ./...
-go test ./...
-go test -race ./...
-```
-
-Windows 运行竞态检测（`-race`）需要 `windows/amd64` 工具链、启用 cgo 并具备兼容的 C 编译器。在 `backend/` 目录启动开发服务：
-
-```powershell
 go run ./cmd/rename-studio
 ```
 
@@ -53,16 +45,43 @@ go run ./cmd/rename-studio --no-log
 
 ### React 前端
 
-在仓库的 `frontend/` 目录安装锁定依赖、执行前端检查并启动开发服务器：
+在仓库的 `frontend/` 目录安装锁定依赖并启动开发服务器：
 
 ```powershell
 cd frontend
 npm ci
-npm run check
 npm run dev
 ```
 
-访问 [开发页面](http://localhost:5173)。Vite 将 `/api` 代理至 `http://127.0.0.1:8000` 并移除 `/api` 前缀；开发模式无需提前生成 `frontend/dist`。业务联调需要后端服务处于运行状态，具体前端测试项见[前端测试](frontend/TEST.md)。
+访问 [开发页面](http://localhost:5173)。Vite 将 `/api` 代理至 `http://127.0.0.1:8000` 并移除 `/api` 前缀；开发模式无需提前生成 `frontend/dist`。业务联调需要后端服务处于运行状态。
+
+## 测试与检查
+
+### 后端测试
+
+日常 `go test` 默认使用 `!release` 构建标签，不依赖提前构建 `frontend/dist`。在仓库的 `backend/` 目录执行静态检查、单元测试与竞态检测：
+
+```powershell
+cd backend
+go vet ./...
+go test ./...
+go test -race ./...
+```
+
+将 `./...` 替换为目标包路径（如 `./internal/rename/...`）并配合 `-run <模式>` 可缩小验证范围。Windows 运行竞态检测（`-race`）需要 `windows/amd64` 工具链、启用 cgo 并具备兼容的 C 编译器。涉及单二进制发布、内嵌静态资源或启动器变更时，按[本地组包与检查](#本地组包与检查)执行 `--smoke-check` 隔离冒烟检查。测试文件定位、编写约定与真实环境验收见[后端测试](backend/TEST.md)。
+
+### 前端测试与 CI
+
+在仓库的 `frontend/` 目录执行前端全量检查（覆盖翻译静态检查、Vitest、TypeScript 与 Vite 构建），或按需运行单个测试文件与纯翻译检查：
+
+```powershell
+cd frontend
+npm run check
+npm test -- <测试文件>
+npm run i18n:check
+```
+
+脚本定义以 [package.json](../frontend/package.json) 为准。[Frontend CI](../.github/workflows/frontend-ci.yml) 在 PR 与手动触发时运行同一检查，由 [ci-scope](../frontend/scripts/ci-scope.mjs) 区分无关变更、纯翻译变更与完整检查。i18n 检查从后端的 [Provider 定义](../backend/internal/provider/builtin.json)与[规则定义](../backend/internal/rules/builtin.json)读取翻译键，并在 `backend/` 发生 PR 变更时执行完整前端检查。测试文件定位与编写约定见[前端测试](frontend/TEST.md)。
 
 ## 版本管理
 

@@ -57,7 +57,7 @@ flowchart LR
 
 OneDrive 的 CID 只按明确的 16 位十六进制身份比较，忽略字母大小写并保留前导零；提取器不猜测纯数字 `userCid` 的进制。邮箱、姓名和目录名称不用于替代 CID 匹配，不从 CID 构造 `storage_id` 或 `drive_id`。
 
-Google Drive 的 `/u/{数字}` 标识网页路径。前端使用网站界面中的邮箱匹配已有授权连接，目录类型、权限及 My Drive 归属仍由后端核验。[基线 Google Drive Provider](https://github.com/runoobjerry/Rename_Studio/blob/e3cffab2054219c19fdf1cea7cf5a0191e6a505e/backend/app/providers/google_drive/driver.py)
+Google Drive 的 `/u/{数字}` 标识网页路径。前端使用网站界面中的邮箱匹配已有授权连接，目录类型、权限及 My Drive 归属仍由后端核验，详见 [Google Drive Provider](../../backend/internal/provider/googledrive/driver.go)。
 
 两侧适配器和精确输入限制分别位于扩展的 [OneDrive](../../extensions/browser/src/adapters/onedrive.js)、[Google Drive](../../extensions/browser/src/adapters/google-drive.js)，以及本体的 [OneDrive](../../frontend/src/integrations/browser/adapters/onedrive.ts)、[Google Drive](../../frontend/src/integrations/browser/adapters/googleDrive.ts)。网页提取细节见 [OneDrive 提取器](../../extensions/browser/src/adapters/onedrive-page.js)与 [Google Drive 提取器](../../extensions/browser/src/adapters/google-drive-page.js)；它们依赖第三方页面结构，网站升级可能要求适配。
 

@@ -1,8 +1,8 @@
 # API Reference
 
-[开发文档索引](../README.md) · [系统架构](../ARCHITECTURE.md) · [前端架构](../frontend/ARCHITECTURE.md) · [Go 后端架构](../migration/ARCHITECTURE.md)
+[开发文档索引](../README.md) · [系统架构](../ARCHITECTURE.md) · [前端架构](../frontend/ARCHITECTURE.md) · [后端架构](../backend/ARCHITECTURE.md)
 
-本文记录 Python 基线与 React 前端之间的 HTTP 契约，供 Go 后端按资源实现和验收。各页维护接口路径、字段、枚举值和错误码。已迁移范围见[迁移进度](../migration/PROGRESS/index.md)。
+本文维护 Go 后端与 React 前端之间的 HTTP 契约。各子页按资源定义接口路径、字段约束、枚举值、错误码与执行结果。
 
 ## 全局说明
 
@@ -53,6 +53,6 @@
 
 ## 契约依据
 
-后端契约依据为 Python 基线中的路由、Schema、服务、Provider 和规则源码，前端调用见 [API 客户端](../../frontend/src/api/client.ts)。[Python 基线源码](https://github.com/runoobjerry/Rename_Studio/tree/e3cffab2054219c19fdf1cea7cf5a0191e6a505e/backend/app)
+后端契约依据为当前 Go 后端的 [HTTP 路由与编解码](../../backend/internal/httpapi)、[存储管理](../../backend/internal/storage)、[目录服务](../../backend/internal/directory)、[重命名服务](../../backend/internal/rename)、[规则引擎](../../backend/internal/rules)与 [Provider 实现](../../backend/internal/provider)；前端调用见 [API 客户端](../../frontend/src/api/client.ts)与[跨端类型](../../frontend/src/types/index.ts)。
 
 文档组织形式参考 Stripe 的[对象定义](https://docs.stripe.com/api/customers/object)和[接口条目](https://docs.stripe.com/api/customers/create)。

@@ -1,8 +1,8 @@
 # 前端测试
 
-[文档索引](../README.md) · [前端架构](ARCHITECTURE.md) · [前端 Agent 指令](../../frontend/AGENTS.md) · [后端验收入口](../DEVELOPMENT.md#go-后端)
+[文档索引](../README.md) · [前端架构](ARCHITECTURE.md) · [前端 Agent 指令](../../frontend/AGENTS.md) · [另一端测试](../backend/TEST.md)
 
-本文件面向人类开发者与 AI Agents，维护测试入口、编写约定、检查命令与 CI 范围，不记录具体版本的通过状态。**本地安装、测试、编译、构建由用户执行**；Agent 的权限见[根级指令](../../AGENTS.md#验证与交付)。
+本文件面向人类开发者与 AI Agents，维护前端测试文件定位与编写约定，不记录具体版本的通过状态。测试命令与 CI 规则统一见[开发与发布](../DEVELOPMENT.md#前端测试与-ci)；**本地安装、测试、编译、构建由用户执行**，Agent 权限见[根级指令](../../AGENTS.md#验证与交付)。
 
 章节：[测试定位与验证](#测试定位与验证) · [测试编写约定](#测试编写约定)；响应丢失模拟见 [TEST_MANUAL.MD](TEST_MANUAL.MD)。
 
@@ -21,11 +21,7 @@
 | API、错误、通知与外部导航 | [API client](../../frontend/src/api/client.test.ts)、[错误展示](../../frontend/src/i18n/errorPresentation.test.ts)、[通知](../../frontend/src/components/NotificationProvider.test.tsx)、[消息桥](../../frontend/src/integrations/browser/browserBridge.test.ts)、[能力匹配](../../frontend/src/integrations/browser/navigation.test.ts)、[导航接线](../../frontend/src/WorkspaceApp.externalNavigation.test.tsx) |
 | 翻译检查器与 CI 分流 | [检查器测试](../../frontend/scripts/check-i18n.test.mjs)、[分流测试](../../frontend/scripts/ci-scope.test.mjs) |
 
-数据工厂、可控异步响应和接线工具位于 [src/test](../../frontend/src/test)。Hook 场景保留真实 QueryClient 与 Store，组件测试验证用户入口，工作台测试承接跨模块关系；可变场景显式安装/清理生命周期，不并发共享。异步断言等待目标 DOM 状态更新。
-
-用户在 `frontend/` 执行 `npm run check`，覆盖翻译静态检查、Vitest、TypeScript 与 Vite 构建。单个测试文件可用 `npm test -- <测试文件>` 执行。安装与开发环境见[开发环境](../DEVELOPMENT.md#环境与开发启动)，脚本以 [package.json](../../frontend/package.json) 为准。迁移阶段的验证结果见[迁移进度](../migration/PROGRESS/index.md)。
-
-[Frontend CI](../../.github/workflows/frontend-ci.yml) 在 PR 与手动触发时上报同一检查，由 [ci-scope](../../frontend/scripts/ci-scope.mjs) 区分无关变更、纯翻译和完整检查。规则和 Provider 翻译键的检查依据见[迁移决策](../migration/DECISIONS.md#前端开发检查)。本地运行权限见[根级指令](../../AGENTS.md#验证与交付)。
+数据工厂、可控异步响应和接线工具位于 [src/test](../../frontend/src/test)。Hook 场景保留真实 QueryClient 与 Store，组件测试验证用户入口，工作台测试承接跨模块关系；可变场景显式安装/清理生命周期，不并发共享。异步断言等待目标 DOM 状态更新。测试执行命令、单测筛选与 Frontend CI 分流规则见[开发与发布](../DEVELOPMENT.md#前端测试与-ci)。
 
 ## 测试编写约定
 

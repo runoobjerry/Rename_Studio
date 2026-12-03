@@ -44,7 +44,7 @@ node ./node_modules/vitest/vitest.mjs run --config ../extensions/browser/vitest.
 npm test -- src/integrations/browser/browserBridge.test.ts src/integrations/browser/navigation.test.ts src/WorkspaceApp.externalNavigation.test.tsx
 ```
 
-[扩展测试](../../extensions/browser/tests)覆盖网页提取、边界校验、消息传输、内容脚本与按钮行为；本体前端测试覆盖消息桥、连接匹配与工作区导航。涉及目录 HTTP 契约或 Provider 变更时，一并执行[前端测试](../frontend/TEST.md)与[Go 后端检查](../DEVELOPMENT.md#go-后端)。完成代码变更后，运行对应构建命令并从产物目录加载扩展，在真实浏览器中核对网页按钮、账号匹配与目标目录打开流程。
+[扩展测试](../../extensions/browser/tests)覆盖网页提取、边界校验、消息传输、内容脚本与按钮行为；本体前端测试覆盖消息桥、连接匹配与工作区导航。涉及目录 HTTP 契约或 Provider 变更时，一并执行[前端测试](../frontend/TEST.md)与[后端测试与验收](../backend/TEST.md)。完成代码变更后，运行对应构建命令并从产物目录加载扩展，在真实浏览器中核对网页按钮、账号匹配与目标目录打开流程。
 
 ## 版本管理
 
