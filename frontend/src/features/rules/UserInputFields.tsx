@@ -13,7 +13,7 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import type { Theme } from "@mui/material/styles";
 
-import rightPanelIcon from "../../assets/icon/right_panel.svg";
+import rightPanelIcon from "../../assets/icons/ui/right_panel.svg";
 import type { RuleSpec } from "../../types";
 
 const positions = [

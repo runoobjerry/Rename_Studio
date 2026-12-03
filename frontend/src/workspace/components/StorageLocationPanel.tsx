@@ -2,7 +2,7 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { errorMessage } from "../../i18n/messages";
 import { Alert, Box, Button, IconButton } from "@mui/material";
-import sidebarIcon from "../../assets/icon/sidebar.svg";
+import sidebarIcon from "../../assets/icons/ui/sidebar.svg";
 import { PanelActionGroup } from "../../components/PanelHeadingControls";
 import { LocationBreadcrumbs } from "../../features/files/LocationBreadcrumbs";
 import type { DirectoryListing, StorageLocation } from "../../types";

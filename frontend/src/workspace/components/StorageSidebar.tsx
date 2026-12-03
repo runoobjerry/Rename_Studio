@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import brandMark from "../../assets/brand-mark.svg";
+import brandMark from "../../assets/icons/brand/brand-mark.svg";
 import CloudQueueRoundedIcon from "@mui/icons-material/CloudQueueRounded";
 import ComputerRoundedIcon from "@mui/icons-material/ComputerRounded";
 import StorageRoundedIcon from "@mui/icons-material/StorageRounded";

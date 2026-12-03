@@ -30,7 +30,7 @@ import { PanelIconButton } from "../../components/PanelIconButton";
 import { TableColumnResizeHandle, type ResizedTableColumns } from "../../components/TableColumnResizeHandle";
 import { useVirtualTable } from "../../hooks/useVirtualTable";
 import { VirtualTableSpacer } from "../../components/VirtualTableSpacer";
-import selectInverseIcon from "../../assets/icon/select-inverse.svg";
+import selectInverseIcon from "../../assets/icons/ui/select-inverse.svg";
 import type { FileSort } from "./fileSort";
 import { FileFilterMenu, type FileFilterType } from "./FileFilterMenu";
 

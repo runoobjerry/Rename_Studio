@@ -6,7 +6,7 @@ import { formatDate } from "../../i18n/format";
 import { useNotification } from "../../components/NotificationProvider";
 import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
 import KeyboardArrowRightIcon from "@mui/icons-material/KeyboardArrowRight";
-import brandMark from "../../assets/brand-mark.svg";
+import brandMark from "../../assets/icons/brand/brand-mark.svg";
 import GitHubIcon from "@mui/icons-material/GitHub";
 import { version } from "../../../package.json";
 import { Box, Button, Card, Divider, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, MenuItem, Stack, Switch, TextField, Typography } from "@mui/material";
