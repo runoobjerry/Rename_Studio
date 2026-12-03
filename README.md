@@ -1,5 +1,9 @@
 # Rename Studio
 
+> [!WARNING]
+> **此分支（`legacy`，原 Python 后端版本）已不再维护。**
+> 当前活跃开发与后续版本已迁移至 [`main`](https://github.com/runoobjerry/Rename_Studio/tree/main) 分支（Go 后端版本）。如需最新功能与维护支持，请前往 [`main`](https://github.com/runoobjerry/Rename_Studio/tree/main) 分支。
+
 一款文件重命名 WebUI 程序，帮助您整理本地和云盘里混乱的文件名。
 
 章节：[特性](#特性) · [兼容性](#兼容性) · [快速开始](#快速开始) · [许可与免责声明](#许可与免责声明)
@@ -50,7 +54,7 @@ bash "/项目完整路径/Start.sh"
 
 保持终端打开，按 **Q** 或 **Ctrl+C** 安全退出。
 
-调试命令和后端日志位置见[发布包启动与日志](https://github.com/runoobjerry/Rename_Studio/blob/main/docs/LAUNCHER.md)。
+调试命令和后端日志位置见[发布包启动与日志](https://github.com/runoobjerry/Rename_Studio/blob/legacy/docs/LAUNCHER.md)。
 
 > 脚本创建独立的 `.runtime/venv` 并按需安装依赖，随后打开 [本地页面](http://localhost:8000)。服务仅监听 `127.0.0.1:8000`，关闭浏览器不会停止后端。其他问题见[常见问题](https://github.com/runoobjerry/Rename_Studio/wiki/FAQ)。
 
@@ -74,6 +78,6 @@ bash "/项目完整路径/Start.sh"
 ## 文档导航
 
 - 日常使用、配置云盘或排查问题，请查阅[用户文档](https://github.com/runoobjerry/Rename_Studio/wiki/Home)。
-- 使用网页跳转浏览器扩展，请查阅[浏览器扩展使用说明](https://github.com/runoobjerry/Rename_Studio/blob/main/docs/browser-extensions/README.md)。
-- 参与项目开发，请从[开发文档索引](https://github.com/runoobjerry/Rename_Studio/blob/main/docs/README.md)开始。
-- 使用 AI Agent 协作，请查阅[项目协作规则](https://github.com/runoobjerry/Rename_Studio/blob/main/AGENTS.md)。
+- 使用网页跳转浏览器扩展，请查阅[浏览器扩展使用说明](https://github.com/runoobjerry/Rename_Studio/blob/legacy/docs/browser-extensions/README.md)。
+- 参与项目开发，请从[开发文档索引](https://github.com/runoobjerry/Rename_Studio/blob/legacy/docs/README.md)开始。
+- 使用 AI Agent 协作，请查阅[项目协作规则](https://github.com/runoobjerry/Rename_Studio/blob/legacy/AGENTS.md)。
