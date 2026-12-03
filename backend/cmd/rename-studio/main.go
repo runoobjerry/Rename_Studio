@@ -5,9 +5,11 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/app"
@@ -15,10 +17,11 @@ import (
 )
 
 type cliFlags struct {
-	debug     bool
-	noLog     bool
-	noBrowser bool
-	dataDir   string
+	debug          bool
+	noLog          bool
+	noBrowser      bool
+	exitOnStdinEOF bool
+	dataDir        string
 }
 
 type launchPlan struct {
@@ -33,18 +36,9 @@ func main() {
 	debug := flag.Bool("debug", false, "include debug messages in the log file")
 	noLog := flag.Bool("no-log", false, "disable file log output")
 	noBrowser := flag.Bool("no-browser", false, "do not automatically open the WebUI in a browser")
+	exitOnStdinEOF := flag.Bool("exit-on-stdin-eof", false, "shut down cleanly when standard input reaches EOF")
 	dataDir := flag.String("data-dir", "", "directory for settings.json, optional .env/cache/provider overrides, and .runtime")
-	showVersion := flag.Bool("version", false, "print Rename Studio version and exit")
 	flag.Parse()
-
-	if *showVersion {
-		if (*debug || *noLog || *noBrowser || *dataDir != "") || flag.NArg() != 0 {
-			flag.Usage()
-			os.Exit(2)
-		}
-		fmt.Println(app.VersionSummary())
-		return
-	}
 
 	if (*debug && *noLog) || flag.NArg() != 0 {
 		flag.Usage()
@@ -52,10 +46,11 @@ func main() {
 	}
 
 	flags := cliFlags{
-		debug:     *debug,
-		noLog:     *noLog,
-		noBrowser: *noBrowser,
-		dataDir:   *dataDir,
+		debug:          *debug,
+		noLog:          *noLog,
+		noBrowser:      *noBrowser,
+		exitOnStdinEOF: *exitOnStdinEOF,
+		dataDir:        *dataDir,
 	}
 
 	standalone, err := run(flags)
@@ -77,6 +72,12 @@ func run(flags cliFlags) (bool, error) {
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 
+	if flags.exitOnStdinEOF {
+		var cancelStdin context.CancelFunc
+		ctx, cancelStdin = withStdinEOF(ctx, os.Stdin)
+		defer cancelStdin()
+	}
+
 	err = app.RunWithOptions(ctx, app.Options{
 		DataDir:     plan.dataDir,
 		RuntimeDir:  plan.runtimeDir,
@@ -86,6 +87,15 @@ func run(flags cliFlags) (bool, error) {
 		OpenBrowser: plan.openBrowser,
 	})
 	return plan.standalone, err
+}
+
+func withStdinEOF(parent context.Context, stdin io.Reader) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	go func() {
+		_, _ = io.Copy(io.Discard, stdin)
+		cancel()
+	}()
+	return ctx, cancel
 }
 
 func resolveLaunchPlan(flags cliFlags, isRelease bool) (launchPlan, error) {
@@ -111,11 +121,19 @@ func resolveLaunchPlan(flags cliFlags, isRelease bool) (launchPlan, error) {
 		}
 		dataDir = abs
 	} else if isRelease {
-		exe, err := os.Executable()
-		if err != nil {
-			return launchPlan{}, err
+		if runtime.GOOS == "darwin" {
+			configDir, err := os.UserConfigDir()
+			if err != nil {
+				return launchPlan{}, err
+			}
+			dataDir = filepath.Join(configDir, "Rename Studio")
+		} else {
+			exe, err := os.Executable()
+			if err != nil {
+				return launchPlan{}, err
+			}
+			dataDir = filepath.Dir(exe)
 		}
-		dataDir = filepath.Dir(exe)
 	} else {
 		cwd, err := os.Getwd()
 		if err != nil {

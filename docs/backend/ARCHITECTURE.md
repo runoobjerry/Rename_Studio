@@ -9,7 +9,7 @@
 | 入口 | 职责 |
 | --- | --- |
 | [`cmd/rename-studio/main.go`](../../backend/cmd/rename-studio/main.go) | 进程入口、命令行参数解析、数据与日志目录判定、信号监听与安全退出 |
-| [`cmd/package-release/`](../../backend/cmd/package-release) | 跨平台单二进制编译、ZIP 打包（含校验和）及隔离冒烟检查 |
+| [`cmd/package-release/`](../../backend/cmd/package-release) | 跨平台单二进制编译、Windows/Linux ZIP 与 macOS `.app`/`.dmg` 打包（含校验和）及隔离冒烟检查 |
 | [`internal/app/app.go`](../../backend/internal/app/app.go) | 单进程服务显式装配、配置加载、单实例探活复用、打开浏览器与优雅关闭收尾 |
 | [`internal/webui/`](../../backend/internal/webui) | 发布版内嵌 WebUI，并在启动前校验入口与静态资源 |
 | [`internal/httpapi/`](../../backend/internal/httpapi) | 根路径与 `/api` 双路由分发、请求 ID、实例标识头、CORS、JSON 严格编解码、错误映射、OAuth 回调页与静态资源托管 |

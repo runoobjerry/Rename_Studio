@@ -28,6 +28,10 @@ type targetSpec struct {
 	goarch string
 }
 
+func (t targetSpec) isMacOS() bool {
+	return t.goos == "darwin"
+}
+
 func (t targetSpec) binaryName() string {
 	if t.goos == "windows" {
 		return "rename-studio.exe"
@@ -36,7 +40,11 @@ func (t targetSpec) binaryName() string {
 }
 
 func (t targetSpec) archiveName(version string) string {
-	return fmt.Sprintf("Rename_Studio-v%s-%s-%s.zip", version, t.goos, t.goarch)
+	ext := "zip"
+	if t.isMacOS() {
+		ext = "dmg"
+	}
+	return fmt.Sprintf("Rename_Studio-v%s-%s-%s.%s", version, t.goos, t.goarch, ext)
 }
 
 const appPkgPath = "github.com/runoobjerry/Rename_Studio_Go/backend/internal/app"
@@ -64,7 +72,7 @@ func main() {
 	versionFlag := flag.String("version", "", "release version (defaults to frontend/package.json)")
 	outDirFlag := flag.String("output", "", "release output directory (defaults to <repo>/dist)")
 	skipFrontend := flag.Bool("skip-frontend", false, "reuse existing frontend/dist without running npm run build")
-	binaryOnly := flag.Bool("binary-only", false, "build only the standalone executable(s) without creating ZIP archives")
+	binaryOnly := flag.Bool("binary-only", false, "build only the standalone executable(s) without creating release archives")
 	smokeCheck := flag.Bool("smoke-check", false, "run an isolated smoke test against the host release binary")
 	overwrite := flag.Bool("overwrite", false, "overwrite existing release binary or archive files")
 	flag.Parse()
@@ -156,7 +164,21 @@ func run(platform, rawVersion, rawOutDir string, skipFrontend, binaryOnly, smoke
 		}
 
 		if !binaryOnly {
-			archivePath, sumPath, digest, err := packageZip(repoRoot, target, version, binPath, releaseDir, meta.archiveModTime, overwrite)
+			var (
+				archivePath string
+				sumPath     string
+				digest      string
+				err         error
+			)
+			if target.isMacOS() {
+				var appDir string
+				appDir, archivePath, sumPath, digest, err = packageMacOSDMG(repoRoot, target, version, binPath, outRoot, releaseDir, overwrite)
+				if err == nil && target.goos == runtime.GOOS && target.goarch == runtime.GOARCH {
+					hostBinary = filepath.Join(appDir, "Contents", "MacOS", target.binaryName())
+				}
+			} else {
+				archivePath, sumPath, digest, err = packageZip(repoRoot, target, version, binPath, releaseDir, meta.archiveModTime, overwrite)
+			}
 			if err != nil {
 				return err
 			}

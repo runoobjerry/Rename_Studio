@@ -102,8 +102,8 @@ node scripts/set-version.mjs v1.0.0 --check
 1. 在开发分支准备版本号与更新说明，运行 Go 后端检查与[前端测试](frontend/TEST.md)，确认通过后经审查合入 `main`。
 2. 如需在打标签前试跑构建与冒烟检查，在 GitHub 仓库的 **Actions → Release → Run workflow** 手动触发 `workflow_dispatch`（可选填写试跑版本号）。手动运行仅上传 Workflow Artifact，不创建 GitHub Release。
 3. 确认工作区干净、目标提交与 `node scripts/set-version.mjs vX.Y.Z --check` 结果一致后，为目标提交创建 `vX.Y.Z` 标签并推送标签，触发 [Release](../.github/workflows/release.yml)。普通分支推送不触发发布。
-4. 工作流在 `ubuntu-latest` 校验语义化版本、提取 `HEAD` 提交时间戳作为统一 `SOURCE_DATE_EPOCH` 并构建前端，随后在 `windows-latest`（`windows/amd64`）与 `macos-latest`（`darwin/arm64`）原生 Runner 上运行 `go vet ./...`、`go test ./...` 与隔离冒烟打包，最后汇总校验全部 `.zip.sha256`、生成统一 `checksums.txt` 并发布 GitHub Release（含 `-alpha`、`-beta`、`-rc` 后缀的版本自动标记为 **Pre-release**）。
-5. 下载目标平台发布 ZIP 与 `checksums.txt`，核对 SHA-256 校验和后，按[启动说明](LAUNCHER.md)在目标系统完成启动与业务验证。GitHub 自动附带的 Source code ZIP 不包含内嵌前端构建产物，最终用户应下载带平台名称的发布附件。
+4. 工作流在 `ubuntu-latest` 校验语义化版本、提取 `HEAD` 提交时间戳作为统一 `SOURCE_DATE_EPOCH` 并构建前端，随后在 `windows-latest`（`windows/amd64` 产出 `.zip`）与 `macos-latest`（`darwin/arm64` 产出 `.app` 与 `.dmg`）原生 Runner 上运行 `go vet ./...`、`go test ./...` 与隔离冒烟打包，最后汇总校验全部 `.zip.sha256` / `.dmg.sha256`、生成统一 `checksums.txt` 并发布 GitHub Release（含 `-alpha`、`-beta`、`-rc` 后缀的版本自动标记为 **Pre-release**）。
+5. 下载目标平台发布包（Windows `.zip` 或 macOS `.dmg`）与 `checksums.txt`，核对 SHA-256 校验和后，按[启动说明](LAUNCHER.md)在目标系统完成启动与业务验证。GitHub 自动附带的 Source code ZIP 不包含内嵌前端构建产物，最终用户应下载带平台名称的发布附件。
 
 自动发布覆盖 Windows x64 与 macOS ARM64 两个目标平台；真实浏览器交互、OAuth 授权与本地文件改名仍由维护者在目标系统验证。浏览器扩展不随本体工作流发布，详见[扩展开发](browser-extensions/DEVELOPMENT.md#发布)。
 
@@ -131,12 +131,12 @@ go run ./cmd/package-release --skip-frontend --smoke-check --overwrite
 | 场景 | 命令 | 说明 |
 | --- | --- | --- |
 | 仅构建本机二进制 | `go run ./cmd/package-release --skip-frontend --binary-only --overwrite` | 输出至 `dist/bin/rename-studio(.exe)` |
-| 跨平台打包 Windows 与 macOS | `go run ./cmd/package-release --skip-frontend --platform all --overwrite` | 使用 `CGO_ENABLED=0` 交叉编译，注入 `Version`、`BuiltAt` 与 `GoVersion`，生成固定时间戳 ZIP、单包 `.sha256` 与汇总 `checksums.txt` |
+| 打包本机平台发布包 | `go run ./cmd/package-release --skip-frontend --smoke-check --overwrite` | 使用 `CGO_ENABLED=0` 编译 Go 二进制并注入 `Version`、`BuiltAt` 与 `GoVersion`；Windows 产出固定时间戳 `.zip`，macOS 宿主机通过 `swiftc`（macOS 12.0+）、`codesign` 与 `hdiutil` 产出 `Rename Studio.app` 与 `.dmg` |
 | 手动编译单二进制 | 先复制 `frontend/dist` 至 `backend/internal/webui/dist`，再执行 `go build -tags release -trimpath -o rename-studio.exe ./cmd/rename-studio` | 构建完成后可删除 `backend/internal/webui/dist` 暂存目录 |
 
-发布归档默认输出至 `dist/releases/`，包含平台 ZIP、单包 `.zip.sha256` 与汇总 `checksums.txt`；未传入 `--overwrite` 时拒绝覆盖已有产物。设置 `SOURCE_DATE_EPOCH` 环境变量可将构建时间与 ZIP 条目时间统一固定为指定 Unix 秒数。发布 ZIP 仅包含可执行文件、根目录 `LICENSE` 与 `README.md`，不包含本地凭据、状态文件、运行日志或开发文档。
+发布归档默认输出至 `dist/releases/`，包含平台归档（Windows `.zip`、macOS `.dmg`）、单包 `.sha256` 与汇总 `checksums.txt`；未传入 `--overwrite` 时拒绝覆盖已有产物。macOS `.app` 与 `.dmg` 组包必须在 macOS 宿主机运行（非 macOS 机器仅可使用 `--binary-only` 交叉编译纯 Go 二进制）。设置 `SOURCE_DATE_EPOCH` 环境变量可将构建时间与 ZIP 条目时间统一固定为指定 Unix 秒数。发布包不包含本地凭据、状态文件、运行日志或开发文档。
 
-执行 `--smoke-check` 会以临时 `--data-dir` 与临时本地根目录启动独立进程，自动核对 `--version` 构建元信息、`/health`、`/api/health`、`X-Rename-Studio-Instance`、`X-Rename-Studio-Version`、`Cache-Control: no-cache`、`/`、`/index.html`、全部内嵌 `frontend/dist` 静态资源、`/api/rules`、`/api/storages`、`/api/app-settings`、未知路径 JSON 404、`app.log` 会话日志及信号优雅退出。跨平台组包后，仍须在目标平台验证实际启动与业务流程。
+执行 `--smoke-check` 会以临时 `--data-dir` 与临时本地根目录启动独立进程（macOS 下直接运行 `Rename Studio.app/Contents/MacOS/rename-studio`），自动核对 `/health`、`/api/health`、`X-Rename-Studio-Instance`、`X-Rename-Studio-Version`、`Cache-Control: no-cache`、`/`、`/index.html`、`/api/rules`、`/api/storages`、`/api/app-settings`、未知路径 JSON 404、`app.log` 构建元信息与生命周期日志及信号优雅退出。跨平台组包后，仍须在目标平台验证实际启动与业务流程。
 
 ## 失败与重跑
 

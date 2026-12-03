@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -34,7 +35,7 @@ func TestPackageZipPermissionsAndDeterminism(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	target := targetSpec{goos: "darwin", goarch: "arm64"}
+	target := targetSpec{goos: "linux", goarch: "amd64"}
 	archive, _, digest1, err := packageZip(repo, target, "1.0.0-alpha4", bin, filepath.Join(t.TempDir(), "r1"), defaultArchiveModTime, false)
 	if err != nil {
 		t.Fatal(err)
@@ -68,5 +69,45 @@ func TestPackageZipPermissionsAndDeterminism(t *testing.T) {
 	}
 	if digest1 != digest2 {
 		t.Fatalf("expected identical ZIP digest despite source mtime changes: %s != %s", digest1, digest2)
+	}
+}
+
+func TestTargetArchiveName(t *testing.T) {
+	if got := (targetSpec{goos: "windows", goarch: "amd64"}).archiveName("1.0.0"); got != "Rename_Studio-v1.0.0-windows-amd64.zip" {
+		t.Fatalf("windows archiveName = %q", got)
+	}
+	if got := (targetSpec{goos: "darwin", goarch: "arm64"}).archiveName("1.0.0-alpha4"); got != "Rename_Studio-v1.0.0-alpha4-darwin-arm64.dmg" {
+		t.Fatalf("macos archiveName = %q", got)
+	}
+}
+
+func TestSplitMacOSBundleVersion(t *testing.T) {
+	short, bundle := splitMacOSBundleVersion("1.2.3")
+	if short != "1.2.3" || bundle != "1.2.3" {
+		t.Fatalf("release split = (%q, %q), want (1.2.3, 1.2.3)", short, bundle)
+	}
+	short, bundle = splitMacOSBundleVersion("1.2.3-alpha4")
+	if short != "1.2.3" || bundle != "1.2.3-alpha4" {
+		t.Fatalf("prerelease split = (%q, %q), want (1.2.3, 1.2.3-alpha4)", short, bundle)
+	}
+}
+
+func TestRenderMacOSInfoPlist(t *testing.T) {
+	plist, err := renderMacOSInfoPlist("1.0.0-alpha4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"<key>CFBundleExecutable</key>\n\t<string>RenameStudio</string>",
+		"<key>CFBundleIconFile</key>\n\t<string>AppIcon</string>",
+		"<key>CFBundleIdentifier</key>\n\t<string>io.github.runoobjerry.renamestudio</string>",
+		"<key>CFBundleShortVersionString</key>\n\t<string>1.0.0</string>",
+		"<key>CFBundleVersion</key>\n\t<string>1.0.0-alpha4</string>",
+		"<key>LSMinimumSystemVersion</key>\n\t<string>12.0</string>",
+		"<key>LSUIElement</key>\n\t<true/>",
+	} {
+		if !strings.Contains(plist, want) {
+			t.Fatalf("Info.plist missing expected fragment:\n%s\n\ngot:\n%s", want, plist)
+		}
 	}
 }

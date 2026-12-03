@@ -16,16 +16,6 @@ import (
 )
 
 func runSmokeCheck(binPath, distDir string, meta buildMetadata) error {
-	verOut, err := exec.Command(binPath, "--version").CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("--version failed: %w (%s)", err, strings.TrimSpace(string(verOut)))
-	}
-	verLine := strings.TrimSpace(string(verOut))
-	wantVer := fmt.Sprintf("Rename Studio %s (go=%s, built=%s)", meta.version, meta.goVersion, meta.builtAt)
-	if verLine != wantVer {
-		return fmt.Errorf("--version output = %q, want %q", verLine, wantVer)
-	}
-
 	probe, err := net.Listen("tcp4", "127.0.0.1:8000")
 	if err != nil {
 		return fmt.Errorf("port 127.0.0.1:8000 must be free before smoke check: %w", err)
@@ -100,7 +90,7 @@ func runSmokeCheck(binPath, distDir string, meta buildMetadata) error {
 		return fmt.Errorf("release binary exited with error: %w (stderr: %s)", waitErr, stderr.String())
 	}
 
-	return verifySmokeLogs(filepath.Join(dataDir, ".runtime", "logs"))
+	return verifySmokeLogs(filepath.Join(dataDir, ".runtime", "logs"), meta)
 }
 
 func waitForSmokeHealth(client *http.Client, exited <-chan error) (string, error) {
@@ -172,11 +162,12 @@ func checkSmokeEndpoints(client *http.Client, distDir, instanceID, expectedVersi
 	return nil
 }
 
-func verifySmokeLogs(logsRoot string) error {
+func verifySmokeLogs(logsRoot string, meta buildMetadata) error {
 	entries, err := os.ReadDir(logsRoot)
 	if err != nil {
 		return err
 	}
+	wantStart := fmt.Sprintf("Application started version=%s go=%s built=%s", meta.version, meta.goVersion, meta.builtAt)
 	for _, entry := range entries {
 		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "session-") {
 			continue
@@ -190,7 +181,7 @@ func verifySmokeLogs(logsRoot string) error {
 			return err
 		}
 		text := string(raw)
-		if !strings.Contains(text, "Application started") || !strings.Contains(text, "Application stopped") {
+		if !strings.Contains(text, wantStart) || !strings.Contains(text, "Application stopped") {
 			return fmt.Errorf("missing lifecycle entries in %s", sessionDir)
 		}
 		return nil

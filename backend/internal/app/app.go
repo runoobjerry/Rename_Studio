@@ -1,7 +1,6 @@
 package app
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -50,12 +49,6 @@ func BuildGoVersion() string {
 		return s
 	}
 	return runtime.Version()
-}
-
-// VersionSummary formats the human-readable version line for CLI output.
-func VersionSummary() string {
-	builtAt := cmp.Or(strings.TrimSpace(BuiltAt), "unknown")
-	return fmt.Sprintf("Rename Studio %s (go=%s, built=%s)", Version, BuildGoVersion(), builtAt)
 }
 
 // Options configures application startup, data directories, and standalone

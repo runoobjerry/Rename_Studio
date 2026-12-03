@@ -155,6 +155,8 @@ jobs:
           path: |
             dist/releases/*.zip
             dist/releases/*.zip.sha256
+            dist/releases/*.dmg
+            dist/releases/*.dmg.sha256
           if-no-files-found: error
           retention-days: 1
 
@@ -183,10 +185,10 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
 
-          sha_files=(*.zip.sha256)
-          zip_files=(*.zip)
-          if [ "${#zip_files[@]}" -eq 0 ] || [ "${#sha_files[@]}" -ne "${#zip_files[@]}" ]; then
-            echo "::error::Expected matching .zip and .zip.sha256 files in release-assets"
+          sha_files=(*.zip.sha256 *.dmg.sha256)
+          archive_files=(*.zip *.dmg)
+          if [ "${#archive_files[@]}" -eq 0 ] || [ "${#sha_files[@]}" -ne "${#archive_files[@]}" ]; then
+            echo "::error::Expected matching release archives (.zip/.dmg) and .sha256 files in release-assets"
             ls -la
             exit 1
           fi
@@ -195,7 +197,7 @@ jobs:
             sha256sum -c "$f"
           done
 
-          LC_ALL=C ls -1 *.zip | xargs sha256sum > checksums.txt
+          printf '%s\n' "${archive_files[@]}" | LC_ALL=C sort | xargs sha256sum > checksums.txt
           cat checksums.txt
 
       - name: Upload assembled release bundle
