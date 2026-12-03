@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ncruces/zenity"
@@ -35,9 +36,7 @@ func ChooseLocalDirectory(ctx context.Context, initialDir string) (string, bool,
 	}
 
 	selected, err := runWithNativePicker(ctx, func(extraOpts ...zenity.Option) (string, error) {
-		allOpts := make([]zenity.Option, 0, len(opts)+len(extraOpts))
-		allOpts = append(allOpts, opts...)
-		allOpts = append(allOpts, extraOpts...)
+		allOpts := slices.Concat(opts, extraOpts)
 		return zenity.SelectFile(allOpts...)
 	})
 	if err != nil {

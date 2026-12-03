@@ -346,12 +346,22 @@ func TestExpiryBasedOnReadTimeAndHitsAreIsolated(t *testing.T) {
 			drv.empty = tc.empty
 			_, svc := storageServicesFor(t, map[string]*mockCloudDriver{"cloud": drv}, true, cache)
 
+			wantLen := 1
+			if tc.empty {
+				wantLen = 0
+			}
 			first, err := svc.ListDirectory(context.Background(), "cloud", storage.RootLocation(), ListOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Mutate returned copy to verify cache isolation.
-			first.Items = nil
+			if len(first.Items) != wantLen {
+				t.Fatalf("first read returned %d items, want %d", len(first.Items), wantLen)
+			}
+			var originalName string
+			if !tc.empty {
+				originalName = first.Items[0].Name
+				first.Items[0].Name += "-mutated"
+			}
 
 			clock.Advance(tc.ttl - time.Second)
 			// Explicit root ID shares canonical root entry.
@@ -359,12 +369,11 @@ func TestExpiryBasedOnReadTimeAndHitsAreIsolated(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantLen := 1
-			if tc.empty {
-				wantLen = 0
-			}
 			if len(hit.Items) != wantLen {
 				t.Fatalf("expected %d items, got %d", wantLen, len(hit.Items))
+			}
+			if !tc.empty && hit.Items[0].Name != originalName {
+				t.Fatalf("cached item name = %q, want %q", hit.Items[0].Name, originalName)
 			}
 			if drv.Calls() != 1 {
 				t.Fatalf("expected 1 driver call, got %d", drv.Calls())

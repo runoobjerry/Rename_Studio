@@ -20,10 +20,6 @@ const (
 	writeStopped        = "RENAME_DISPATCH_STOPPED"
 )
 
-func asFault(err error, target **fault.Error) bool {
-	return errors.As(err, target)
-}
-
 func isUnknownFault(fe *fault.Error) bool {
 	return fe != nil && fe.Code == fault.RenameOutcomeUnknown
 }
@@ -91,7 +87,9 @@ func runItemWrite[T any](
 	out := itemWriteResult[T]{attempted: work.Attempted()}
 	if err == nil {
 		out.file = &value
-	} else if !asFault(err, &out.fault) {
+	} else if fe, ok := errors.AsType[*fault.Error](err); ok {
+		out.fault = fe
+	} else {
 		if !out.attempted {
 			out.err = err
 			return out
@@ -161,9 +159,8 @@ func resolveOutcome[T any](
 			}
 		}
 		if metaErr != nil {
-			var metaFault *fault.Error
 			if logger != nil {
-				if asFault(metaErr, &metaFault) {
+				if metaFault, ok := errors.AsType[*fault.Error](metaErr); ok {
 					logger.Printf(slog.LevelDebug, "Rename", "Write metadata could not be verified error_code=%s", metaFault.Code)
 				} else {
 					logger.Printf(slog.LevelDebug, "Rename", "Write metadata could not be verified")

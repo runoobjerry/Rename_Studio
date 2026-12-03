@@ -433,7 +433,6 @@ func BenchmarkChainApply(b *testing.B) {
 		}
 		b.Run(bm.name, func(b *testing.B) {
 			b.ReportAllocs()
-			b.ResetTimer()
 			for b.Loop() {
 				out, err := chain.Apply(items)
 				if err != nil || len(out) != len(items) {

@@ -109,13 +109,11 @@ func mappingEngine(mapping map[string]string) RuleEngine {
 
 type testEnv struct {
 	manager     *storage.Manager
-	cache       *directory.Cache
 	directories *directory.Service
 	store       *PreviewStore
 	preview     *PreviewService
 	execute     *ExecuteService
 	single      *SingleRenameService
-	clock       *fakeClock
 }
 
 type testEnvOptions struct {
@@ -211,13 +209,11 @@ func newTestEnv(t *testing.T, driver storage.Driver, opts testEnvOptions) *testE
 
 	return &testEnv{
 		manager:     mgr,
-		cache:       dirCache,
 		directories: dirs,
 		store:       store,
 		preview:     previewSvc,
 		execute:     executeSvc,
 		single:      singleSvc,
-		clock:       clock,
 	}
 }
 

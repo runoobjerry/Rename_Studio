@@ -102,10 +102,7 @@ func (c *ConnectionCooldown) Wait(ctx context.Context) error {
 
 // BackoffDelay computes the deterministic exponential backoff min(2^attempt, 8) seconds.
 func BackoffDelay(attempt int) time.Duration {
-	if attempt < 0 {
-		attempt = 0
-	}
-	shift := min(attempt, 3)
+	shift := min(max(attempt, 0), 3)
 	return time.Duration(1<<shift) * time.Second
 }
 
@@ -120,25 +117,13 @@ func RetryAfterDelay(value string, fallback time.Duration, now time.Time) time.D
 		if math.IsNaN(secs) || math.IsInf(secs, 0) {
 			return fallback
 		}
-		if secs <= 0 {
-			return 0
-		}
-		if secs > maxRetryAfterSeconds {
-			secs = maxRetryAfterSeconds
-		}
-		return time.Duration(secs * float64(time.Second))
+		return time.Duration(min(max(secs, 0), maxRetryAfterSeconds) * float64(time.Second))
 	}
 	if parsed, err := http.ParseTime(trimmed); err == nil {
-		if delay := parsed.Sub(now); delay > 0 {
-			return delay
-		}
-		return 0
+		return max(parsed.Sub(now), 0)
 	}
 	if parsed, err := time.Parse(time.RFC1123Z, trimmed); err == nil {
-		if delay := parsed.Sub(now); delay > 0 {
-			return delay
-		}
-		return 0
+		return max(parsed.Sub(now), 0)
 	}
 	return fallback
 }
@@ -149,7 +134,7 @@ func PercentEncodeSegment(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	const hexDigits = "0123456789ABCDEF"
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		c := s[i]
 		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
 			c == '-' || c == '.' || c == '_' || c == '~' {

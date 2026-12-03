@@ -62,11 +62,9 @@ func (r *Repository) Save(state storage.State) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return saveStateError(err)
 	}
-	suffix, err := randomHex(16)
-	if err != nil {
-		return saveStateError(err)
-	}
-	tmpPath := fmt.Sprintf("%s.%s.tmp", r.path, suffix)
+	var suffix [16]byte
+	rand.Read(suffix[:])
+	tmpPath := fmt.Sprintf("%s.%s.tmp", r.path, hex.EncodeToString(suffix[:]))
 
 	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -120,14 +118,6 @@ func saveStateError(cause error) error {
 		Message: "Could not save storage state",
 		Cause:   cause,
 	}
-}
-
-func randomHex(n int) (string, error) {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
 }
 
 // EncodeState formats a v3 state document matching Python's 2-space indented JSON

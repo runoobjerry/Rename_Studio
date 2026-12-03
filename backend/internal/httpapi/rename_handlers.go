@@ -58,7 +58,7 @@ func readPreviewRequest(r io.Reader, storageID string) (rename.PreviewRequest, e
 		Location:  &loc,
 	}
 
-	out.FileIDs, _ = d.requiredStringSlice("file_ids", 1)
+	out.FileIDs = d.requiredStringSlice("file_ids", 1)
 
 	var rulesErr error
 	if rawRules, ok := d.lookup("rules"); ok {
@@ -69,8 +69,8 @@ func readPreviewRequest(r io.Reader, storageID string) (rename.PreviewRequest, e
 		}
 	}
 
-	out.TargetName, _ = d.optionalNullableString("target_name", 0, 0)
-	out.PreviousPreviewID, _ = d.optionalNullableString("previous_preview_id", 1, 0)
+	out.TargetName = d.optionalNullableString("target_name", 0, 0)
+	out.PreviousPreviewID = d.optionalNullableString("previous_preview_id", 1, 0)
 
 	if err := d.err(); err != nil {
 		return rename.PreviewRequest{}, err
@@ -97,11 +97,11 @@ func readSingleExecuteRequest(r io.Reader) (rename.SingleExecuteRequest, error) 
 	}
 	var out rename.SingleExecuteRequest
 
-	out.OperationID, _ = d.requiredUUID("operation_id")
+	out.OperationID = d.requiredUUID("operation_id")
 	out.FileID, _ = d.requiredString("file_id", 1, 0)
 	out.OriginalName, _ = d.requiredString("original_name", 0, 0)
 	out.TargetName, _ = d.requiredString("target_name", 0, 0)
-	out.Revision, _ = d.requiredInt("revision", 1)
+	out.Revision = d.requiredInt("revision", 1)
 
 	out.Location, err = d.optionalLocation("location", storage.RootLocation())
 	if err != nil {

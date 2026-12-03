@@ -361,14 +361,12 @@ func normalizeOrder(order []string, conns map[string]Record) []string {
 	return append(out, missing...)
 }
 
-func newStorageID() (string, error) {
+func newStorageID() string {
 	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
+	rand.Read(b[:])
 	b[6] = (b[6] & 0x0f) | 0x40 // UUID version 4
 	b[8] = (b[8] & 0x3f) | 0x80 // RFC 4122 variant
-	return hex.EncodeToString(b[:]), nil
+	return hex.EncodeToString(b[:])
 }
 
 func notFoundError() error {

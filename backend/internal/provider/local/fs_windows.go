@@ -297,8 +297,8 @@ func toExtendedLengthPath(p string) string {
 	if strings.HasPrefix(p, `\\?\`) || strings.HasPrefix(p, `\\.\`) {
 		return p
 	}
-	if strings.HasPrefix(p, `\\`) {
-		return `\\?\UNC\` + strings.TrimPrefix(p, `\\`)
+	if rest, ok := strings.CutPrefix(p, `\\`); ok {
+		return `\\?\UNC\` + rest
 	}
 	if len(p) >= 240 {
 		return `\\?\` + p

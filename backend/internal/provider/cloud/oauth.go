@@ -51,12 +51,10 @@ type OAuthTokenEndpoint struct {
 }
 
 // GenerateState returns a cryptographically random URL-safe OAuth state string.
-func GenerateState() (string, error) {
+func GenerateState() string {
 	var raw [32]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(raw[:]), nil
+	rand.Read(raw[:])
+	return base64.RawURLEncoding.EncodeToString(raw[:])
 }
 
 // NewOAuthConfig constructs an oauth2.Config pinned to AuthStyleInParams so
@@ -123,8 +121,7 @@ func RefreshToken(
 }
 
 func classifyOAuthError(err error, ep OAuthTokenEndpoint) *fault.Error {
-	var rErr *oauth2.RetrieveError
-	if errors.As(err, &rErr) && rErr.Response != nil {
+	if rErr, ok := errors.AsType[*oauth2.RetrieveError](err); ok && rErr.Response != nil {
 		// Never expose rErr.Body or rErr.Error(), which may contain upstream secrets.
 		return AuthResponseError(ep.ProviderType, rErr.Response.StatusCode, ep.Service, true)
 	}
@@ -185,10 +182,7 @@ func tokenTTL(tok *oauth2.Token) time.Duration {
 		}
 	}
 	if !tok.Expiry.IsZero() {
-		if d := time.Until(tok.Expiry); d > 0 {
-			return d
-		}
-		return 0
+		return max(time.Until(tok.Expiry), 0)
 	}
 	return time.Duration(defaultTokenTTLSeconds) * time.Second
 }

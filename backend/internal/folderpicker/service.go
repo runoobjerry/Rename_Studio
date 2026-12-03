@@ -93,8 +93,7 @@ func (s *Service) PickConnection(ctx context.Context, storageID string) (PickRes
 	if !ok {
 		curRev, revErr := s.manager.Revision(storageID)
 		if revErr != nil {
-			var fe *fault.Error
-			if errors.As(revErr, &fe) && fe.Code == fault.NotFound {
+			if fe, ok := errors.AsType[*fault.Error](revErr); ok && fe.Code == fault.NotFound {
 				return PickResponse{}, &fault.Error{
 					Code:    fault.StorageChanged,
 					Message: "Storage changed while choosing a directory",

@@ -111,8 +111,8 @@ func (s *RenameCacheScope) ObserveError(fileID string, parent storage.Location, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	var fe *fault.Error
-	if !errors.As(err, &fe) || fe.Code == fault.RenameOutcomeUnknown {
+	fe, ok := errors.AsType[*fault.Error](err)
+	if !ok || fe.Code == fault.RenameOutcomeUnknown {
 		s.outcomeUnknown = true
 		return
 	}

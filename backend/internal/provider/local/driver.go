@@ -305,8 +305,7 @@ func (d *Driver) NormalizeName(name string) string {
 }
 
 func (d *Driver) mapError(err error, extra map[string]any) error {
-	var fe *fault.Error
-	if errors.As(err, &fe) {
+	if fe, ok := errors.AsType[*fault.Error](err); ok {
 		return fe
 	}
 	if errors.Is(err, errSymbolicLink) {
@@ -332,8 +331,7 @@ func (d *Driver) mapError(err error, extra map[string]any) error {
 			Cause:   err,
 		}
 	}
-	var nameErr *nameValidationError
-	if errors.As(err, &nameErr) {
+	if nameErr, ok := errors.AsType[*nameValidationError](err); ok {
 		details := nameErr.issue.Details()
 		details["new_name"] = nameErr.newName
 		return &fault.Error{

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"reflect"
 	"sync"
 	"time"
@@ -244,11 +245,9 @@ func (m *Manager) StartAuthorization(storageID, redirectURI string) (Authorizati
 		m.mu.Unlock()
 		return AuthorizationStart{}, storageBusyError()
 	}
-	for st, sess := range m.authSessions {
-		if sess.storageID == storageID || !sess.expiresAt.After(now) {
-			delete(m.authSessions, st)
-		}
-	}
+	maps.DeleteFunc(m.authSessions, func(_ string, sess authSession) bool {
+		return sess.storageID == storageID || !sess.expiresAt.After(now)
+	})
 	m.authSessions[result.State] = authSession{
 		storageID: storageID,
 		revision:  curRec.Revision,

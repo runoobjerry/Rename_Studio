@@ -2,6 +2,7 @@ package directory
 
 import (
 	"log/slog"
+	"maps"
 	"math"
 	"slices"
 	"sync"
@@ -312,13 +313,6 @@ func (c *Cache) ancestorLocked(
 	}
 }
 
-// Generation returns the current cache generation for storageID, registering it if unseen.
-func (c *Cache) Generation(storageID string) uint64 {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.generationLocked(storageID)
-}
-
 func (c *Cache) generationLocked(storageID string) uint64 {
 	gen, ok := c.generations[storageID]
 	if !ok {
@@ -328,25 +322,10 @@ func (c *Cache) generationLocked(storageID string) uint64 {
 	return gen
 }
 
-// AdvanceGeneration increments and returns the generation counter for storageID.
-func (c *Cache) AdvanceGeneration(storageID string) uint64 {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.advanceGenerationLocked(storageID)
-}
-
 func (c *Cache) advanceGenerationLocked(storageID string) uint64 {
 	gen := c.generations[storageID] + 1
 	c.generations[storageID] = gen
 	return gen
-}
-
-// Invalidate removes cached listings for storageID (or all connections when storageID == "")
-// without advancing generation counters.
-func (c *Cache) Invalidate(storageID string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.invalidateLocked(storageID, c.now())
 }
 
 func (c *Cache) invalidateLocked(storageID string, now time.Time) {
@@ -630,9 +609,7 @@ func (c *Cache) applyRenameLocked(storageID string, snap scopeSnapshot, patchRev
 			if _, hit := snap.staleParents[loc]; hit {
 				staleParentHit = true
 			}
-			for fileID, upd := range updatesByParent[loc] {
-				updates[fileID] = upd
-			}
+			maps.Copy(updates, updatesByParent[loc])
 		}
 
 		_, inSubtree := subtree[key]

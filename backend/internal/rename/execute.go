@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -124,11 +125,9 @@ func (s *ExecuteService) Progress(previewID string) (Progress, error) {
 }
 
 func (s *ExecuteService) purgeProgressLocked(now time.Time) {
-	for id, entry := range s.progress {
-		if !entry.active && !entry.expiresAt.After(now) {
-			delete(s.progress, id)
-		}
-	}
+	maps.DeleteFunc(s.progress, func(_ string, entry progressEntry) bool {
+		return !entry.active && !entry.expiresAt.After(now)
+	})
 }
 
 func (s *ExecuteService) setProgressActive(previewID string, total int) {
@@ -264,11 +263,7 @@ func (s *ExecuteService) run(ctx context.Context, previewID string) (ExecuteResp
 			errorCodeSet[string(*item.ErrorCode)] = struct{}{}
 		}
 	}
-	errorCodes := make([]string, 0, len(errorCodeSet))
-	for code := range errorCodeSet {
-		errorCodes = append(errorCodes, code)
-	}
-	slices.Sort(errorCodes)
+	errorCodes := slices.Sorted(maps.Keys(errorCodeSet))
 	codeSummary := "none"
 	if len(errorCodes) > 0 {
 		codeSummary = strings.Join(errorCodes, ",")
@@ -307,8 +302,7 @@ func (s *ExecuteService) revalidate(ctx context.Context, snapshot PreviewSnapsho
 		Mode: directory.ModeVerify,
 	})
 	if err != nil {
-		var fe *fault.Error
-		if asFault(err, &fe) && fe.Code == fault.NotFound {
+		if fe, ok := errors.AsType[*fault.Error](err); ok && fe.Code == fault.NotFound {
 			s.invalidateParent(storageID, parent)
 			return nil, &fault.Error{
 				Code:    fault.PreviewExpired,
@@ -606,8 +600,7 @@ func buildExecuteResponse(previewID string, items []ExecuteItem) ExecuteResponse
 }
 
 func progressErrorMessage(err error) string {
-	var fe *fault.Error
-	if asFault(err, &fe) && fe.Message != "" {
+	if fe, ok := errors.AsType[*fault.Error](err); ok && fe.Message != "" {
 		return fe.Message
 	}
 	return "Rename execution interrupted"

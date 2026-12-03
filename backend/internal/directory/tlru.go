@@ -29,8 +29,8 @@ type expiryHeap []*cacheEntry
 func (h expiryHeap) Len() int { return len(h) }
 
 func (h expiryHeap) Less(i, j int) bool {
-	if !h[i].expiresAt.Equal(h[j].expiresAt) {
-		return h[i].expiresAt.Before(h[j].expiresAt)
+	if order := h[i].expiresAt.Compare(h[j].expiresAt); order != 0 {
+		return order < 0
 	}
 	return h[i].recordedSeq < h[j].recordedSeq
 }

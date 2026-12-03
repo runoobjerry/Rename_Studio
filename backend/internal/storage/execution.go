@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 
@@ -56,12 +57,6 @@ func (m *Manager) IsBusy(storageID string) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.busy[storageID]
-}
-
-func (m *Manager) AnyBusy() bool {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return len(m.busy) > 0
 }
 
 // AcquireExecution atomically validates the connection revision and reserves exclusive
@@ -222,7 +217,6 @@ func (m *Manager) closeDriverEntry(entry *driverEntry) {
 // Close retires all active drivers and waits for in-flight driver leases to finish closing.
 func (m *Manager) Close(ctx context.Context) error {
 	var immediate []*driverEntry
-	var waitEntries []*driverEntry
 
 	m.mu.Lock()
 	for id := range m.drivers {
@@ -230,9 +224,7 @@ func (m *Manager) Close(ctx context.Context) error {
 			immediate = append(immediate, entry)
 		}
 	}
-	for entry := range m.closingDrivers {
-		waitEntries = append(waitEntries, entry)
-	}
+	waitEntries := slices.Collect(maps.Keys(m.closingDrivers))
 	m.mu.Unlock()
 
 	for _, entry := range immediate {

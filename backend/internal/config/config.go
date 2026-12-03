@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -64,9 +65,7 @@ func load(baseDir string, includeParentEnv bool, writeDefaults map[string]schedu
 		if err != nil {
 			return Settings{}, err
 		}
-		for k, v := range values {
-			env[k] = v
-		}
+		maps.Copy(env, values)
 	}
 	for _, entry := range os.Environ() {
 		key, value, _ := strings.Cut(entry, "=")

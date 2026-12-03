@@ -36,7 +36,7 @@ func cors(w http.ResponseWriter, r *http.Request, allowed string) (int, bool) {
 	}
 	if headers := r.Header.Get("Access-Control-Request-Headers"); headers != "" {
 		allowedHeaders := strings.Split(strings.ToLower(corsHeaders), ", ")
-		for _, header := range strings.Split(strings.ToLower(headers), ",") {
+		for header := range strings.SplitSeq(strings.ToLower(headers), ",") {
 			if !slices.Contains(allowedHeaders, strings.TrimSpace(header)) {
 				failures = append(failures, "headers")
 				break

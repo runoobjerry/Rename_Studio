@@ -41,8 +41,7 @@ func statusFor(code fault.Code) int {
 }
 
 func encodeError(err error, requestID string) (int, errorResponse) {
-	var e *fault.Error
-	if errors.As(err, &e) {
+	if e, ok := errors.AsType[*fault.Error](err); ok {
 		if status := statusFor(e.Code); status != http.StatusInternalServerError {
 			details := e.Details
 			if details == nil {

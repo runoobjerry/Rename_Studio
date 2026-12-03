@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"cmp"
 	"io"
 	"io/fs"
 	"mime"
@@ -35,10 +36,7 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, event *requ
 	if escaped == "/api" || strings.HasPrefix(escaped, "/api/") || path.Clean(escaped) != escaped {
 		return false
 	}
-	rel := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
-	if rel == "" {
-		rel = "index.html"
-	}
+	rel := cmp.Or(strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/"), "index.html")
 	info, err := fs.Stat(s.staticFS, rel)
 	if err != nil || info.IsDir() {
 		return false

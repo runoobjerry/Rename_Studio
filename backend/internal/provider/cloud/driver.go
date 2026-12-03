@@ -23,14 +23,11 @@ func MapBounded[In, Out any](
 	if len(items) == 0 {
 		return []Out{}, nil
 	}
-	if concurrency <= 0 {
-		concurrency = 1
-	}
 	results := make([]Out, len(items))
 	errs := make([]error, len(items))
 	var next atomic.Int64
 	var wg sync.WaitGroup
-	for range min(len(items), concurrency) {
+	for range min(len(items), max(1, concurrency)) {
 		wg.Go(func() {
 			for ctx.Err() == nil {
 				index := int(next.Add(1)) - 1

@@ -45,8 +45,7 @@ func readObject(r io.Reader) (map[string]json.RawMessage, error) {
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return nil, invalidBody("json_invalid", "JSON decode error", utf8.RuneCount(raw))
 	}
-	var syntax *json.SyntaxError
-	if errors.As(err, &syntax) {
+	if syntax, ok := errors.AsType[*json.SyntaxError](err); ok {
 		offset := int(min(max(syntax.Offset-1, 0), int64(len(raw))))
 		return nil, invalidBody("json_invalid", "JSON decode error", utf8.RuneCount(raw[:offset]))
 	}
@@ -100,10 +99,7 @@ func (d *objectDecoder) subObject(raw json.RawMessage, loc ...any) (*objectDecod
 }
 
 func (d *objectDecoder) loc(extra ...any) []any {
-	out := make([]any, 0, len(d.prefix)+len(extra))
-	out = append(out, d.prefix...)
-	out = append(out, extra...)
-	return out
+	return slices.Concat(d.prefix, extra)
 }
 
 func (d *objectDecoder) lookup(name string) (json.RawMessage, bool) {
@@ -160,16 +156,16 @@ func (d *objectDecoder) optionalString(name string, minLen, maxLen int) (string,
 	return d.parseBoundedString(raw, minLen, maxLen, name)
 }
 
-func (d *objectDecoder) optionalNullableString(name string, minLen, maxLen int) (*string, bool) {
+func (d *objectDecoder) optionalNullableString(name string, minLen, maxLen int) *string {
 	raw, ok := d.lookup(name)
 	if !ok || jsonvalue.IsNull(raw) {
-		return nil, true
+		return nil
 	}
 	s, valid := d.parseBoundedString(raw, minLen, maxLen, name)
 	if !valid {
-		return nil, false
+		return nil
 	}
-	return &s, true
+	return &s
 }
 
 func (d *objectDecoder) optionalEnum(name string, valid func(string) bool, message string) (string, bool) {
@@ -198,31 +194,31 @@ func (d *objectDecoder) optionalBool(name string) (bool, bool) {
 	return b, true
 }
 
-func (d *objectDecoder) requiredMap(name string) (map[string]any, bool) {
+func (d *objectDecoder) requiredMap(name string) map[string]any {
 	raw, ok := d.lookup(name)
 	if !ok {
 		d.addIssue("missing", "Field required", name)
-		return nil, false
+		return nil
 	}
 	m, valid := decodeObjectMap[any](raw)
 	if !valid {
 		d.addIssue("dict_type", jsonObjectTypeMessage, name)
-		return nil, false
+		return nil
 	}
-	return m, true
+	return m
 }
 
-func (d *objectDecoder) optionalNullableMap(name string) (map[string]any, bool) {
+func (d *objectDecoder) optionalNullableMap(name string) map[string]any {
 	raw, ok := d.lookup(name)
 	if !ok || jsonvalue.IsNull(raw) {
-		return nil, true
+		return nil
 	}
 	m, valid := decodeObjectMap[any](raw)
 	if !valid {
 		d.addIssue("dict_type", jsonObjectTypeMessage, name)
-		return nil, false
+		return nil
 	}
-	return m, true
+	return m
 }
 
 func (d *objectDecoder) optionalRawMap(name string) (map[string]json.RawMessage, bool) {
@@ -368,25 +364,25 @@ func decodeObjectMap[V any](raw json.RawMessage) (map[string]V, bool) {
 	return m, true
 }
 
-func (d *objectDecoder) requiredStringSlice(name string, minItems int) ([]string, bool) {
+func (d *objectDecoder) requiredStringSlice(name string, minItems int) []string {
 	raw, ok := d.lookup(name)
 	if !ok {
 		d.addIssue("missing", "Field required", name)
-		return nil, false
+		return nil
 	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '[' {
 		d.addIssue("list_type", "Input should be a valid list", name)
-		return nil, false
+		return nil
 	}
 	var entries []json.RawMessage
 	if err := json.Unmarshal(trimmed, &entries); err != nil {
 		d.addIssue("list_type", "Input should be a valid list", name)
-		return nil, false
+		return nil
 	}
 	if len(entries) < minItems {
 		d.addIssue("too_short", fmt.Sprintf("List should have at least %d %s after validation, not %d", minItems, itemUnit(minItems), len(entries)), name)
-		return nil, false
+		return nil
 	}
 	out := make([]string, len(entries))
 	valid := true
@@ -400,9 +396,9 @@ func (d *objectDecoder) requiredStringSlice(name string, minItems int) ([]string
 		out[i] = s
 	}
 	if !valid {
-		return nil, false
+		return nil
 	}
-	return out, true
+	return out
 }
 
 func itemUnit(n int) string {
@@ -412,45 +408,45 @@ func itemUnit(n int) string {
 	return "items"
 }
 
-func (d *objectDecoder) requiredInt(name string, minVal int) (int, bool) {
+func (d *objectDecoder) requiredInt(name string, minVal int) int {
 	raw, ok := d.lookup(name)
 	if !ok {
 		d.addIssue("missing", "Field required", name)
-		return 0, false
+		return 0
 	}
 	n, err := jsonvalue.Int(raw, strconv.IntSize)
 	if err != nil {
 		if errors.Is(err, strconv.ErrRange) && n < 0 {
 			d.addIssue("greater_than_equal", fmt.Sprintf("Input should be greater than or equal to %d", minVal), name)
-			return 0, false
+			return 0
 		}
 		d.addIssue("int_type", "Input should be a valid integer", name)
-		return 0, false
+		return 0
 	}
 	if n < int64(minVal) {
 		d.addIssue("greater_than_equal", fmt.Sprintf("Input should be greater than or equal to %d", minVal), name)
-		return 0, false
+		return 0
 	}
-	return int(n), true
+	return int(n)
 }
 
-func (d *objectDecoder) requiredUUID(name string) (string, bool) {
+func (d *objectDecoder) requiredUUID(name string) string {
 	raw, ok := d.lookup(name)
 	if !ok {
 		d.addIssue("missing", "Field required", name)
-		return "", false
+		return ""
 	}
 	s, isStr := jsonvalue.String(raw)
 	if !isStr {
 		d.addIssue("uuid_type", "UUID input must be a string", name)
-		return "", false
+		return ""
 	}
 	canonical, valid := parseUUID(s)
 	if !valid {
 		d.addIssue("uuid_parsing", "Input should be a valid UUID", name)
-		return "", false
+		return ""
 	}
-	return canonical, true
+	return canonical
 }
 
 func parseUUID(raw string) (string, bool) {

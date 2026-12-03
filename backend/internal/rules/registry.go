@@ -4,6 +4,7 @@ package rules
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -38,7 +39,7 @@ func newRegistryWith(descriptors []descriptor) (*Registry, error) {
 	}
 	for _, d := range descriptors {
 		if d.Definition.Type == "" {
-			return nil, fmt.Errorf("missing rule type")
+			return nil, errors.New("missing rule type")
 		}
 		if _, exists := r.compilers[d.Definition.Type]; exists {
 			return nil, fmt.Errorf("duplicate rule type %q", d.Definition.Type)

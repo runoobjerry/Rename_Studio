@@ -85,8 +85,7 @@ func (s *Server) authCallback(r *http.Request) (any, error) {
 		payload.Status = "failed"
 		displayMessage = "Authorization could not be completed. Return to connection settings, check the configuration, and authorize again."
 
-		var fe *fault.Error
-		if errors.As(err, &fe) {
+		if fe, ok := errors.AsType[*fault.Error](err); ok {
 			logCode = fe.Code
 			payload.Message = fe.Message
 			if len(fe.Details) > 0 {

@@ -545,4 +545,4 @@ func (d *Driver) RenameItem(ctx context.Context, source storage.FileItem, newNam
 var _ storage.Driver = (*Driver)(nil)
 
 // ErrMissingAuth indicates a driver was constructed without an AuthService.
-var ErrMissingAuth = fmt.Errorf("onedrive driver requires an auth service")
+var ErrMissingAuth = errors.New("onedrive driver requires an auth service")

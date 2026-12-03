@@ -277,10 +277,7 @@ func (a *OAuthService) StartAuthorization(redirectURI string) (storage.Authoriza
 		return storage.AuthorizationStart{}, a.missingCredsError()
 	}
 
-	state, err := GenerateState()
-	if err != nil {
-		return storage.AuthorizationStart{}, err
-	}
+	state := GenerateState()
 	verifier := oauth2.GenerateVerifier()
 	effectiveRedirect := redirectURI
 	if effectiveRedirect == "" {
@@ -531,8 +528,7 @@ func (a *OAuthService) refreshAccessToken(
 		}
 	}
 	if err != nil {
-		var fe *fault.Error
-		if errors.As(err, &fe) && fe.Code == fault.Authentication {
+		if fe, ok := errors.AsType[*fault.Error](err); ok && fe.Code == fault.Authentication {
 			if expireErr := a.expireSession(gen, clientID, clientSecret); expireErr != nil {
 				return "", expireErr
 			}

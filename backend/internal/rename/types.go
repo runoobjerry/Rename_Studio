@@ -5,6 +5,7 @@ package rename
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"slices"
 	"time"
@@ -251,22 +252,16 @@ func cloneDetailValue(v any) any {
 }
 
 func equalPreviewItems(a, b []PreviewItem) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].FileID != b[i].FileID ||
-			a[i].OriginalName != b[i].OriginalName ||
-			a[i].NewName != b[i].NewName ||
-			a[i].Changed != b[i].Changed ||
-			a[i].Valid != b[i].Valid ||
-			a[i].Conflict != b[i].Conflict ||
-			!storage.EqualPtr(a[i].Error, b[i].Error) ||
-			!reflect.DeepEqual(a[i].Details, b[i].Details) {
-			return false
-		}
-	}
-	return true
+	return slices.EqualFunc(a, b, func(a, b PreviewItem) bool {
+		return a.FileID == b.FileID &&
+			a.OriginalName == b.OriginalName &&
+			a.NewName == b.NewName &&
+			a.Changed == b.Changed &&
+			a.Valid == b.Valid &&
+			a.Conflict == b.Conflict &&
+			storage.EqualPtr(a.Error, b.Error) &&
+			reflect.DeepEqual(a.Details, b.Details)
+	})
 }
 
 func countChanged(items []PreviewItem) int {
@@ -309,8 +304,8 @@ func addStatusCount(counts *ResultCounts, status ItemStatus) {
 }
 
 func cloneFaultWithExecutionNotStarted(err error) error {
-	var fe *fault.Error
-	if !asFault(err, &fe) {
+	fe, ok := errors.AsType[*fault.Error](err)
+	if !ok {
 		return err
 	}
 	details := cloneDetails(fe.Details)

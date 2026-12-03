@@ -79,8 +79,8 @@ func readCreateStorageRequest(r io.Reader) (storage.CreateRequest, error) {
 	var out storage.CreateRequest
 	out.ProviderType, _ = d.requiredString("provider_type", 0, 0)
 	out.Name, _ = d.requiredString("name", 1, storage.MaxConnectionNameRunes)
-	out.Config, _ = d.requiredMap("config")
-	out.ClientSecret, _ = readOptionalNullableClientSecret(d, "client_secret")
+	out.Config = d.requiredMap("config")
+	out.ClientSecret = readOptionalNullableClientSecret(d, "client_secret")
 	d.forbidExtra()
 	if err := d.err(); err != nil {
 		return storage.CreateRequest{}, err
@@ -94,9 +94,9 @@ func readUpdateStorageRequest(r io.Reader) (storage.UpdateRequest, error) {
 		return storage.UpdateRequest{}, err
 	}
 	var out storage.UpdateRequest
-	out.Name, _ = d.optionalNullableString("name", 1, storage.MaxConnectionNameRunes)
-	out.Config, _ = d.optionalNullableMap("config")
-	out.ClientSecret, _ = readOptionalNullableClientSecret(d, "client_secret")
+	out.Name = d.optionalNullableString("name", 1, storage.MaxConnectionNameRunes)
+	out.Config = d.optionalNullableMap("config")
+	out.ClientSecret = readOptionalNullableClientSecret(d, "client_secret")
 	d.forbidExtra()
 	if err := d.err(); err != nil {
 		return storage.UpdateRequest{}, err
@@ -104,21 +104,21 @@ func readUpdateStorageRequest(r io.Reader) (storage.UpdateRequest, error) {
 	return out, nil
 }
 
-func readOptionalNullableClientSecret(d *objectDecoder, name string) (*string, bool) {
+func readOptionalNullableClientSecret(d *objectDecoder, name string) *string {
 	raw, ok := d.lookup(name)
 	if !ok || jsonvalue.IsNull(raw) {
-		return nil, true
+		return nil
 	}
 	s, valid := d.parseBoundedString(raw, 1, storage.MaxClientSecretRunes, name)
 	if !valid {
-		return nil, false
+		return nil
 	}
 	trimmed := strings.TrimSpace(s)
 	if trimmed == "" {
 		d.addIssue("value_error", "OAuth client secret cannot be blank", name)
-		return nil, false
+		return nil
 	}
-	return &trimmed, true
+	return &trimmed
 }
 
 func readAppSettingsPatch(r io.Reader) (storage.AppSettingsPatch, error) {

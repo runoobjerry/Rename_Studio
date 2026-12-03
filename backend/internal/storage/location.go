@@ -3,7 +3,6 @@ package storage
 import (
 	"encoding/json"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 )
@@ -63,37 +62,4 @@ func NormalizeStoragePath(raw string) (string, error) {
 		parts = append(parts, seg)
 	}
 	return strings.Join(parts, "/"), nil
-}
-
-// ValidateLocation validates and normalizes a StorageLocation.
-func ValidateLocation(loc Location) (Location, error) {
-	switch loc.Kind {
-	case LocationRoot:
-		if loc.Value != "" {
-			return Location{}, &fault.Error{
-				Code:    fault.Validation,
-				Message: "Root location must not include a value",
-			}
-		}
-		return RootLocation(), nil
-	case LocationID:
-		if utf8.RuneCountInString(loc.Value) < 1 {
-			return Location{}, &fault.Error{
-				Code:    fault.Validation,
-				Message: "Location ID must not be empty",
-			}
-		}
-		return loc, nil
-	case LocationPath:
-		normalized, err := NormalizeStoragePath(loc.Value)
-		if err != nil {
-			return Location{}, err
-		}
-		return PathLocation(normalized), nil
-	default:
-		return Location{}, &fault.Error{
-			Code:    fault.Validation,
-			Message: "Unsupported storage location kind",
-		}
-	}
 }

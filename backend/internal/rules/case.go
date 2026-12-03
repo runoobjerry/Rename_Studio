@@ -70,7 +70,7 @@ func caseRule(cfg caseConfig) action {
 		text    string
 	}
 	var fragments []fragment
-	for _, text := range strings.Split(cfg.fragments, ",") {
+	for text := range strings.SplitSeq(cfg.fragments, ",") {
 		text = strings.TrimFunc(text, func(ch rune) bool {
 			return unicode.IsSpace(ch) || ch >= 0x1C && ch <= 0x1F
 		})

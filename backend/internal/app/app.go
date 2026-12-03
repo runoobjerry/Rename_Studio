@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -53,10 +54,7 @@ func BuildGoVersion() string {
 
 // VersionSummary formats the human-readable version line for CLI output.
 func VersionSummary() string {
-	builtAt := strings.TrimSpace(BuiltAt)
-	if builtAt == "" {
-		builtAt = "unknown"
-	}
+	builtAt := cmp.Or(strings.TrimSpace(BuiltAt), "unknown")
 	return fmt.Sprintf("Rename Studio %s (go=%s, built=%s)", Version, BuildGoVersion(), builtAt)
 }
 
@@ -267,10 +265,6 @@ func RunWithOptions(ctx context.Context, opts Options) (err error) {
 	return serveErr
 }
 
-func serve(ctx context.Context, server *http.Server, listener net.Listener, beforeShutdown func()) error {
-	return serveWithReady(ctx, server, listener, beforeShutdown, nil)
-}
-
 func serveWithReady(ctx context.Context, server *http.Server, listener net.Listener, beforeShutdown func(), onReady func()) error {
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
@@ -314,7 +308,7 @@ type sessionRecord struct {
 
 func newInstanceID() string {
 	var raw [16]byte
-	_, _ = rand.Read(raw[:])
+	rand.Read(raw[:])
 	return hex.EncodeToString(raw[:])
 }
 
@@ -361,7 +355,7 @@ func reuseRunningInstance(ctx context.Context, runtimeDir, baseURL string, requi
 		return false
 	}
 	client := localProbeClient(2 * time.Second)
-	for attempt := 0; attempt < 15; attempt++ {
+	for attempt := range 15 {
 		raw, err := os.ReadFile(filepath.Join(runtimeDir, "session.json"))
 		if err == nil {
 			var rec sessionRecord

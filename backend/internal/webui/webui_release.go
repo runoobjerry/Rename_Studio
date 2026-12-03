@@ -16,9 +16,6 @@ var embedded embed.FS
 // Embedded returns the prebuilt frontend/dist filesystem embedded into the
 // release binary.
 func Embedded() fs.FS {
-	sub, err := fs.Sub(embedded, "dist")
-	if err != nil {
-		panic("webui: embedded dist subtree missing: " + err.Error())
-	}
+	sub, _ := fs.Sub(embedded, "dist")
 	return sub
 }

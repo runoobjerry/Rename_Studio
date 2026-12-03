@@ -57,8 +57,7 @@ func classifyOSError(err error, extra map[string]any) *fault.Error {
 	}
 	maps.Copy(details, extra)
 
-	var synth *syntheticOSError
-	if errors.As(err, &synth) {
+	if synth, ok := errors.AsType[*syntheticOSError](err); ok {
 		if synth.errno != nil {
 			details["errno"] = *synth.errno
 		}

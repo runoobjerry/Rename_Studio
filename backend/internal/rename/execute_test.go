@@ -73,12 +73,6 @@ func (d *stableDriver) setCanRename(id string, v *bool) {
 	d.items[id] = item
 }
 
-func (d *stableDriver) itemName(id string) string {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.items[id].Name
-}
-
 func (d *stableDriver) ProviderType() string { return d.providerType }
 
 func (d *stableDriver) ReadDirectory(ctx context.Context, loc storage.Location, opts storage.DirectoryReadOptions) (storage.DirectoryListing, error) {

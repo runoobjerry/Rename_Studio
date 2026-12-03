@@ -3,6 +3,7 @@ package rename
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"maps"
 	"sync"
 	"time"
 
@@ -209,16 +210,14 @@ func (s *PreviewStore) PurgeExpired() {
 }
 
 func (s *PreviewStore) purgeExpiredLocked(now time.Time) {
-	for id, snapshot := range s.snapshots {
-		if !snapshot.ExpiresAt.After(now) {
-			delete(s.snapshots, id)
-		}
-	}
+	maps.DeleteFunc(s.snapshots, func(_ string, snapshot PreviewSnapshot) bool {
+		return !snapshot.ExpiresAt.After(now)
+	})
 }
 
 func newUUIDv4() string {
 	var b [16]byte
-	_, _ = rand.Read(b[:])
+	rand.Read(b[:])
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
 	s := hex.EncodeToString(b[:])

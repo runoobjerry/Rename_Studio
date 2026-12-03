@@ -155,13 +155,10 @@ type DirectoryHint struct {
 
 // Breadcrumbs appends the target folder breadcrumb to the parent breadcrumbs.
 func (h DirectoryHint) Breadcrumbs(name string) []DirectoryBreadcrumb {
-	out := make([]DirectoryBreadcrumb, len(h.ParentBreadcrumbs)+1)
-	copy(out, h.ParentBreadcrumbs)
-	out[len(h.ParentBreadcrumbs)] = DirectoryBreadcrumb{
+	return slices.Concat(h.ParentBreadcrumbs, []DirectoryBreadcrumb{{
 		Name:     name,
 		Location: IDLocation(h.Folder.ID),
-	}
-	return out
+	}})
 }
 
 // DirectoryMetadata holds minimal provider directory identity for ancestry resolution.
@@ -208,8 +205,8 @@ func ResolveAncestry(
 				!ancestryOverlaps(prefix.Chain, seen) {
 				chain := make([]DirectoryAncestryNode, 0, len(prefix.Chain)+len(suffix))
 				chain = append(chain, prefix.Chain...)
-				for i := len(suffix) - 1; i >= 0; i-- {
-					chain = append(chain, suffix[i])
+				for _, node := range slices.Backward(suffix) {
+					chain = append(chain, node)
 				}
 				return DirectoryAncestry{
 					Chain:   chain,
@@ -229,8 +226,8 @@ func ResolveAncestry(
 	}
 	chain := make([]DirectoryAncestryNode, 0, 1+len(suffix))
 	chain = append(chain, DirectoryAncestryNode{ID: root.ID, Name: root.Name})
-	for i := len(suffix) - 1; i >= 0; i-- {
-		chain = append(chain, suffix[i])
+	for _, node := range slices.Backward(suffix) {
+		chain = append(chain, node)
 	}
 	return DirectoryAncestry{
 		Chain:   chain,
@@ -383,8 +380,7 @@ func ClonePtr[T any](v *T) *T {
 	if v == nil {
 		return nil
 	}
-	c := *v
-	return &c
+	return new(*v)
 }
 
 // EqualPtr reports whether two optional pointers are both nil or point to equal values.

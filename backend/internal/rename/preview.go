@@ -2,6 +2,7 @@ package rename
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -94,8 +95,7 @@ func (s *PreviewService) Preview(ctx context.Context, req PreviewRequest) (Previ
 
 	curRev, err := s.manager.Revision(req.StorageID)
 	if err != nil {
-		var fe *fault.Error
-		if asFault(err, &fe) && fe.Code == fault.NotFound {
+		if fe, ok := errors.AsType[*fault.Error](err); ok && fe.Code == fault.NotFound {
 			return PreviewResponse{}, previewConnectionChangedError()
 		}
 		return PreviewResponse{}, err

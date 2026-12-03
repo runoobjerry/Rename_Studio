@@ -12,8 +12,8 @@ import (
 )
 
 func classifyPlatformOSError(err error) (code fault.Code, msg string, posixNum *int, winNum *int) {
-	var errno syscall.Errno
-	if !errors.As(err, &errno) {
+	errno, ok := errors.AsType[syscall.Errno](err)
+	if !ok {
 		return "", "", nil, nil
 	}
 

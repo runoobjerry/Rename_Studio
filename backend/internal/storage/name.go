@@ -111,7 +111,7 @@ func isBlankName(name string) bool {
 func CaseFold(s string) string {
 	// Fast path: pure ASCII with no uppercase letters needs no allocation.
 	needFold := false
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		b := s[i]
 		if b >= utf8.RuneSelf || (b >= 'A' && b <= 'Z') {
 			needFold = true

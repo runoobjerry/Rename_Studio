@@ -603,8 +603,7 @@ func isDirectoryFailure(err error) bool {
 	if errors.Is(err, storage.ErrDirectoryMetadataConflict) {
 		return true
 	}
-	var fe *fault.Error
-	if errors.As(err, &fe) {
+	if fe, ok := errors.AsType[*fault.Error](err); ok {
 		switch fe.Code {
 		case fault.NotFound, fault.PermissionDenied, fault.Validation:
 			return true

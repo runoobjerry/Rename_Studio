@@ -34,7 +34,7 @@ func TestShutdownDrainsStartedRequest(t *testing.T) {
 	})}
 	server.RegisterOnShutdown(func() { close(shuttingDown) })
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, server, listener, nil) }()
+	go func() { done <- serveWithReady(ctx, server, listener, nil, nil) }()
 	result := make(chan string, 1)
 	go func() {
 		client := http.Client{Timeout: 5 * time.Second}
@@ -95,7 +95,7 @@ func TestRunStandaloneAndReuseInstance(t *testing.T) {
 	t.Setenv("FRONTEND_ORIGIN", "http://localhost:5173")
 
 	static := fstest.MapFS{
-		"index.html":    {Data: []byte(`<!doctype html><html><script src="/assets/main.js"></script></html>`)},
+		"index.html":     {Data: []byte(`<!doctype html><html><script src="/assets/main.js"></script></html>`)},
 		"assets/main.js": {Data: []byte(`console.log("hi");`)},
 	}
 

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -588,9 +589,7 @@ func (g *directoryGraph) payloadLocked(key string) map[string]any {
 		pRef := pItem["parentReference"].(map[string]any)
 		parent, _ = pRef["id"].(string)
 	}
-	for i, j := 0, len(names)-1; i < j; i, j = i+1, j-1 {
-		names[i], names[j] = names[j], names[i]
-	}
+	slices.Reverse(names)
 	out := make(map[string]any, len(item))
 	for k, v := range item {
 		out[k] = v

@@ -124,10 +124,7 @@ func (m *Manager) Create(req CreateRequest) (StorageInfo, error) {
 	if err != nil {
 		return StorageInfo{}, err
 	}
-	id, err := newStorageID()
-	if err != nil {
-		return StorageInfo{}, err
-	}
+	id := newStorageID()
 	creds := map[string]string{}
 	if secret != "" {
 		creds["client_secret"] = secret

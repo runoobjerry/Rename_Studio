@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -91,7 +92,7 @@ func (r *Registry) Register(def ProviderDefinition) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if def.Info.ProviderType == "" {
-		return fmt.Errorf("missing provider type")
+		return errors.New("missing provider type")
 	}
 	if _, exists := r.definitions[def.Info.ProviderType]; exists {
 		return fmt.Errorf("duplicate provider type %q", def.Info.ProviderType)
