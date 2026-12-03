@@ -203,7 +203,8 @@ func (c *Client) Do(ctx context.Context, req Request) (Response, error) {
 				if req.Writing {
 					return &fault.Error{
 						Code: fault.RenameOutcomeUnknown, Message: c.cfg.TransportWriteErrorMsg,
-						Details: map[string]any{"provider_type": c.cfg.ProviderType}, Cause: err,
+						Details: map[string]any{"provider_type": c.cfg.ProviderType},
+						Cause:   errors.Join(fault.ErrWriteMayStillCommit, err),
 					}
 				}
 				transportErr = err
@@ -230,6 +231,7 @@ func (c *Client) Do(ctx context.Context, req Request) (Response, error) {
 			} else if req.Writing && (resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode >= 500) {
 				return &fault.Error{
 					Code: fault.RenameOutcomeUnknown, Message: c.cfg.TransportWriteErrorMsg, Details: mapped.Details,
+					Cause: fault.ErrWriteMayStillCommit,
 				}
 			}
 			return nil

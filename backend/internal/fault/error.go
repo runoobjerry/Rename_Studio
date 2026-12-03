@@ -1,7 +1,10 @@
 // Package fault carries stable public diagnostics independently of HTTP.
 package fault
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"errors"
+)
 
 type Code string
 
@@ -24,6 +27,9 @@ const (
 	RenameOutcomeUnknown    Code = "RENAME_OUTCOME_UNKNOWN"
 	Internal                Code = "INTERNAL_ERROR"
 )
+
+// ErrWriteMayStillCommit marks an uncertain write that may complete after the client stops waiting.
+var ErrWriteMayStillCommit = errors.New("remote write may still commit")
 
 // Only Message and Details intended for public display belong in an Error.
 // Cause is available through errors.Is/As and never sent to a client.

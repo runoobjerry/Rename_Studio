@@ -77,7 +77,7 @@ flowchart TB
 
 - **OAuth 状态机**：`OAuthService` 基于 `golang.org/x/oauth2`（强制 `AuthStyleInParams`）统一实现单槽 PKCE（S256）会话管理、`refreshMu` → `commitMu` → `mu` 锁分层、代次围栏、先持久化后发布内存状态与并发单飞刷新，并按配置支持 `client_secret` 隔离与必选 `scope` 校验。
 - **HTTP 传输边界**：业务与 OAuth 请求共用传输配置。TLS 握手优先协商 HTTP/2，否则使用 HTTP/1.1。客户端禁用自动重定向以防止凭据跨源转发，并限制响应体读取量。
-- **重试、冷却与不确定写入**：[`Client`](../../backend/internal/provider/cloud/client.go) 按请求计重试预算，并根据 `Retry-After` 等信息维护连接级限流冷却。OAuth Token 交换、刷新与账号信息读取不自动重试。写入遇到传输错误、HTTP 408 或 5xx 时，交由上层按文件 ID 核对。
+- **重试、冷却与不确定写入**：[`Client`](../../backend/internal/provider/cloud/client.go) 按请求计重试预算，并根据 `Retry-After` 等信息维护连接级限流冷却。OAuth Token 交换、刷新与账号信息读取不自动重试。写入遇到传输错误、HTTP 408 或 5xx 时，原写入可能仍在进行，由执行服务按文件 ID 限次核对。见[操作结果](../api/executions/index.md#execution-outcomes)。
 
 ### 第三方云盘实现与接入
 

@@ -149,7 +149,17 @@ func resolveOutcome[T any](
 		if logger != nil {
 			logger.Printf(slog.LevelDebug, "Rename", "Checking metadata after an uncertain write")
 		}
-		verified, metaErr := readMetadata(ctx, req.FileID)
+		var confirmed *T
+		var metaErr error
+		if errors.Is(unknown, fault.ErrWriteMayStillCommit) {
+			confirmed, metaErr = pollRenameTarget(ctx, readMetadata, nameOf, req)
+		} else {
+			var verified T
+			verified, metaErr = readMetadata(ctx, req.FileID)
+			if metaErr == nil {
+				confirmed = &verified
+			}
+		}
 		if metaErr != nil {
 			var metaFault *fault.Error
 			if logger != nil {
@@ -159,11 +169,9 @@ func resolveOutcome[T any](
 					logger.Printf(slog.LevelDebug, "Rename", "Write metadata could not be verified")
 				}
 			}
-			file = nil
-			fe = unknown
-		} else {
-			v := verified
-			file = &v
+		}
+		file = confirmed
+		if confirmed != nil {
 			fe = nil
 		}
 	}
@@ -189,4 +197,31 @@ func resolveOutcome[T any](
 		Details: details,
 		Cause:   cause,
 	}
+}
+
+// A different name can precede a late commit. Only the target name resolves this kind of uncertainty.
+func pollRenameTarget[T any](
+	ctx context.Context,
+	readMetadata func(context.Context, string) (T, error),
+	nameOf func(T) string,
+	req storage.RenameRequest,
+) (*T, error) {
+	var lastErr error
+	for _, delay := range [...]time.Duration{0, 500 * time.Millisecond, time.Second} {
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			}
+		}
+		file, err := readMetadata(ctx, req.FileID)
+		if err == nil && nameOf(file) == req.NewName {
+			return &file, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
 }
