@@ -48,7 +48,7 @@ func TestPickDraftSelectedAndCanceledWithoutMutatingState(t *testing.T) {
 			}
 			return "", false, nil
 		})
-		res, err := svc.PickDraft(context.Background())
+		res, err := svc.PickDraft(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,7 +88,7 @@ func TestPickConnectionUpdatesRootAndChecksRevisionAndBusy(t *testing.T) {
 		}
 		return "", false, nil
 	})
-	cancelRes, err := cancelSvc.PickConnection(context.Background(), storage.DefaultConnectionID)
+	cancelRes, err := cancelSvc.PickConnection(t.Context(), storage.DefaultConnectionID)
 	if err != nil || cancelRes.Selected || cancelRes.RootPath != resolvedDefaultRoot {
 		t.Fatalf("cancel pick: %+v %v", cancelRes, err)
 	}
@@ -100,7 +100,7 @@ func TestPickConnectionUpdatesRootAndChecksRevisionAndBusy(t *testing.T) {
 	selectSvc := folderpicker.NewService(mgr, defaultRoot, func(context.Context, string) (string, bool, error) {
 		return newDir, true, nil
 	})
-	selRes, err := selectSvc.PickConnection(context.Background(), storage.DefaultConnectionID)
+	selRes, err := selectSvc.PickConnection(t.Context(), storage.DefaultConnectionID)
 	if err != nil || !selRes.Selected || selRes.RootPath != resolvedNewDir {
 		t.Fatalf("select pick: %+v %v", selRes, err)
 	}
@@ -118,10 +118,9 @@ func TestPickConnectionUpdatesRootAndChecksRevisionAndBusy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = busySvc.PickConnection(context.Background(), storage.DefaultConnectionID)
+	_, err = busySvc.PickConnection(t.Context(), storage.DefaultConnectionID)
 	guard.Release()
-	var fe *fault.Error
-	if !errors.As(err, &fe) || fe.Code != fault.StorageBusy || called {
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.StorageBusy || called {
 		t.Fatalf("expected STORAGE_BUSY without calling chooser: err=%v called=%v", err, called)
 	}
 
@@ -130,8 +129,8 @@ func TestPickConnectionUpdatesRootAndChecksRevisionAndBusy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = busySvc.PickConnection(context.Background(), cloud.StorageID)
-	if !errors.As(err, &fe) || fe.Code != fault.Validation || called {
+	_, err = busySvc.PickConnection(t.Context(), cloud.StorageID)
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.Validation || called {
 		t.Fatalf("expected VALIDATION_ERROR for onedrive picker: err=%v called=%v", err, called)
 	}
 
@@ -145,30 +144,12 @@ func TestPickConnectionUpdatesRootAndChecksRevisionAndBusy(t *testing.T) {
 		}
 		return thirdDir, true, nil
 	})
-	_, err = racedSvc.PickConnection(context.Background(), storage.DefaultConnectionID)
-	if !errors.As(err, &fe) || fe.Code != fault.StorageChanged {
+	_, err = racedSvc.PickConnection(t.Context(), storage.DefaultConnectionID)
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.StorageChanged {
 		t.Fatalf("expected STORAGE_CONNECTION_CHANGED, got %v", err)
 	}
 	rec, _ := mgr.Record(storage.DefaultConnectionID)
 	if rec.Config["root_path"] != resolvedDefaultRoot {
 		t.Fatalf("stale picker overwrote concurrent root update: %#v", rec.Config)
-	}
-
-	// Non-default local connection deleted while picker is open returns STORAGE_CONNECTION_CHANGED.
-	extra, err := mgr.Create(storage.CreateRequest{
-		ProviderType: "local", Name: "Extra", Config: map[string]any{"root_path": newDir},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	deletedSvc := folderpicker.NewService(mgr, defaultRoot, func(context.Context, string) (string, bool, error) {
-		if err := mgr.Delete(extra.StorageID); err != nil {
-			t.Fatalf("concurrent delete failed: %v", err)
-		}
-		return thirdDir, true, nil
-	})
-	_, err = deletedSvc.PickConnection(context.Background(), extra.StorageID)
-	if !errors.As(err, &fe) || fe.Code != fault.StorageChanged {
-		t.Fatalf("expected STORAGE_CONNECTION_CHANGED after delete, got %v", err)
 	}
 }

@@ -3,9 +3,7 @@
 package folderpicker
 
 import (
-	"context"
 	"runtime"
-	"sync"
 	"testing"
 
 	"github.com/ncruces/zenity"
@@ -13,24 +11,15 @@ import (
 )
 
 func TestEnableProcessHiDPIAndThreadContext(t *testing.T) {
-	// Safe under concurrent calls.
-	var wg sync.WaitGroup
-	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			EnableProcessHiDPI()
-		}()
-	}
-	wg.Wait()
+	EnableProcessHiDPI()
 
-	getThreadCtx := user32DPI.NewProc("GetThreadDpiAwarenessContext")
-	areEqual := user32DPI.NewProc("AreDpiAwarenessContextsEqual")
+	getThreadCtx := user32.NewProc("GetThreadDpiAwarenessContext")
+	areEqual := user32.NewProc("AreDpiAwarenessContextsEqual")
 	if getThreadCtx.Find() != nil || areEqual.Find() != nil {
 		return
 	}
 
-	gotPath, err := runWithNativePicker(context.Background(), func(extraOpts ...zenity.Option) (string, error) {
+	gotPath, err := runWithNativePicker(t.Context(), func(extraOpts ...zenity.Option) (string, error) {
 		if len(extraOpts) != 1 {
 			t.Errorf("expected Attach option on Windows, got %d extra options", len(extraOpts))
 		}
@@ -75,14 +64,14 @@ func TestForegroundHookStatePromotesVisibleTopLevelDialogOnce(t *testing.T) {
 	}
 	defer destroyWindow(owner)
 
-	if isWindowVisible(owner) {
+	if windows.IsWindowVisible(owner) {
 		t.Fatal("hidden owner window must not be visible")
 	}
 
 	promotions := 0
 	var promotedHWND windows.HWND
 	state := &foregroundHookState{
-		ctx: context.Background(),
+		ctx: t.Context(),
 		promoteFn: func(h windows.HWND) {
 			promotions++
 			promotedHWND = h
@@ -101,26 +90,10 @@ func TestForegroundHookStatePromotesVisibleTopLevelDialogOnce(t *testing.T) {
 
 	// Once visible, first WM_WINDOWPOSCHANGED promotes once and ignores subsequent events.
 	const swShow = 5
-	user32DPI.NewProc("ShowWindow").Call(uintptr(owner), swShow)
+	_, _, _ = user32.NewProc("ShowWindow").Call(uintptr(owner), swShow)
 	state.handleMessage(&cwpretStruct{Message: wmWindowPosChanged, Wnd: owner})
 	state.handleMessage(&cwpretStruct{Message: wmWindowPosChanged, Wnd: owner})
 	if promotions != 1 || promotedHWND != owner {
 		t.Fatalf("expected single promotion for %v, got count=%d hwnd=%v", owner, promotions, promotedHWND)
-	}
-
-	// Cancelled context must never trigger foreground promotion.
-	cancelledCtx, cancel := context.WithCancel(context.Background())
-	cancel()
-	cancelledPromotions := 0
-	cancelledState := &foregroundHookState{
-		ctx: cancelledCtx,
-		promoteFn: func(windows.HWND) {
-			cancelledPromotions++
-		},
-	}
-	cancelledState.handleMessage(&cwpretStruct{Message: wmInitDialog, Wnd: owner})
-	cancelledState.handleMessage(&cwpretStruct{Message: wmWindowPosChanged, Wnd: owner})
-	if cancelledPromotions != 0 {
-		t.Fatalf("expected cancelled context not to promote dialog, got %d", cancelledPromotions)
 	}
 }

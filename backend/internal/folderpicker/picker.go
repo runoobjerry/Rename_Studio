@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/ncruces/zenity"
@@ -13,8 +12,8 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 )
 
-// ChooseLocalDirectory opens the backend host's native directory chooser via ncruces/zenity.
-func ChooseLocalDirectory(ctx context.Context, initialDir string) (string, bool, error) {
+// chooseLocalDirectory opens the backend host's native directory chooser via ncruces/zenity.
+func chooseLocalDirectory(ctx context.Context, initialDir string) (string, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return "", false, err
 	}
@@ -36,27 +35,20 @@ func ChooseLocalDirectory(ctx context.Context, initialDir string) (string, bool,
 	}
 
 	selected, err := runWithNativePicker(ctx, func(extraOpts ...zenity.Option) (string, error) {
-		allOpts := slices.Concat(opts, extraOpts)
-		return zenity.SelectFile(allOpts...)
+		return zenity.SelectFile(append(opts, extraOpts...)...)
 	})
 	if err != nil {
-		if ctx.Err() != nil {
+		switch {
+		case ctx.Err() != nil:
 			return "", false, ctx.Err()
-		}
-		if errors.Is(err, zenity.ErrCanceled) {
+		case errors.Is(err, zenity.ErrCanceled):
 			return "", false, nil
-		}
-		if errors.Is(err, zenity.ErrUnsupported) {
+		default:
 			return "", false, &fault.Error{
 				Code:    fault.Provider,
-				Message: "System folder picker is unavailable",
+				Message: "System folder picker failed",
 				Cause:   err,
 			}
-		}
-		return "", false, &fault.Error{
-			Code:    fault.Provider,
-			Message: "System folder picker failed",
-			Cause:   err,
 		}
 	}
 
@@ -72,4 +64,16 @@ func ChooseLocalDirectory(ctx context.Context, initialDir string) (string, bool,
 		}
 	}
 	return resolved, true, nil
+}
+
+func resolvePickedPath(raw string) (string, error) {
+	abs, err := filepath.Abs(raw)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return abs, nil
+	}
+	return resolved, nil
 }

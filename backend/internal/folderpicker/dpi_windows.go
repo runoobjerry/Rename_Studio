@@ -14,10 +14,8 @@ import (
 )
 
 const (
-	dpiAwarenessContextPerMonitorAware   = ^uintptr(3) + 1
-	dpiAwarenessContextPerMonitorAwareV2 = ^uintptr(4) + 1
-
-	winSFalse syscall.Errno = 1
+	dpiAwarenessContextPerMonitorAware   = ^uintptr(2) // -3
+	dpiAwarenessContextPerMonitorAwareV2 = ^uintptr(3) // -4
 
 	whCallWndProcRet   = 12
 	wmInitDialog       = 0x0110
@@ -34,9 +32,8 @@ const (
 	hwndTopmost   = ^uintptr(0) // -1
 	hwndNoTopmost = ^uintptr(1) // -2
 
-	swpNoSize     = 0x0001
-	swpNoMove     = 0x0002
-	swpShowWindow = 0x0040
+	swpNoSize = 0x0001
+	swpNoMove = 0x0002
 )
 
 type cwpretStruct struct {
@@ -47,85 +44,58 @@ type cwpretStruct struct {
 	Wnd     windows.HWND
 }
 
-type winRect struct {
-	Left   int32
-	Top    int32
-	Right  int32
-	Bottom int32
-}
-
 var (
-	user32DPI = windows.NewLazySystemDLL("user32.dll")
+	user32 = windows.NewLazySystemDLL("user32.dll")
 
-	procSetProcessDpiAwarenessContext = user32DPI.NewProc("SetProcessDpiAwarenessContext")
-	procSetThreadDpiAwarenessContext  = user32DPI.NewProc("SetThreadDpiAwarenessContext")
-	procCreateWindowExW               = user32DPI.NewProc("CreateWindowExW")
-	procDestroyWindow                 = user32DPI.NewProc("DestroyWindow")
-	procSetWindowsHookExW             = user32DPI.NewProc("SetWindowsHookExW")
-	procUnhookWindowsHookEx           = user32DPI.NewProc("UnhookWindowsHookEx")
-	procCallNextHookEx                = user32DPI.NewProc("CallNextHookEx")
-	procGetWindowLongW                = user32DPI.NewProc("GetWindowLongW")
-	procSetWindowLongW                = user32DPI.NewProc("SetWindowLongW")
-	procIsWindowVisible               = user32DPI.NewProc("IsWindowVisible")
-	procIsIconic                      = user32DPI.NewProc("IsIconic")
-	procGetWindowRect                 = user32DPI.NewProc("GetWindowRect")
-	procGetForegroundWindow           = user32DPI.NewProc("GetForegroundWindow")
-	procGetWindowThreadProcessId      = user32DPI.NewProc("GetWindowThreadProcessId")
-	procAttachThreadInput             = user32DPI.NewProc("AttachThreadInput")
-	procSetWindowPos                  = user32DPI.NewProc("SetWindowPos")
-	procBringWindowToTop              = user32DPI.NewProc("BringWindowToTop")
-	procSetForegroundWindow           = user32DPI.NewProc("SetForegroundWindow")
-	procSetActiveWindow               = user32DPI.NewProc("SetActiveWindow")
+	procSetProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
+	procSetThreadDpiAwarenessContext  = user32.NewProc("SetThreadDpiAwarenessContext")
+	procCreateWindowExW               = user32.NewProc("CreateWindowExW")
+	procDestroyWindow                 = user32.NewProc("DestroyWindow")
+	procSetWindowsHookExW             = user32.NewProc("SetWindowsHookExW")
+	procUnhookWindowsHookEx           = user32.NewProc("UnhookWindowsHookEx")
+	procCallNextHookEx                = user32.NewProc("CallNextHookEx")
+	procGetWindowLongW                = user32.NewProc("GetWindowLongW")
+	procSetWindowLongW                = user32.NewProc("SetWindowLongW")
+	procIsIconic                      = user32.NewProc("IsIconic")
+	procGetWindowRect                 = user32.NewProc("GetWindowRect")
+	procAttachThreadInput             = user32.NewProc("AttachThreadInput")
+	procSetWindowPos                  = user32.NewProc("SetWindowPos")
+	procBringWindowToTop              = user32.NewProc("BringWindowToTop")
+	procSetForegroundWindow           = user32.NewProc("SetForegroundWindow")
+	procSetActiveWindow               = user32.NewProc("SetActiveWindow")
 
-	hiDPIOnce sync.Once
+	staticClassName = [...]uint16{'S', 'T', 'A', 'T', 'I', 'C', 0}
 
-	foregroundHookOnce sync.Once
-	foregroundHookCB   uintptr
-	foregroundHooksMu  sync.Mutex
-	foregroundHooks    = make(map[uint32]*foregroundHookState)
+	enableProcessHiDPIOnce = sync.OnceFunc(func() {
+		applyPerMonitorDPI(procSetProcessDpiAwarenessContext)
+	})
+	foregroundHookCB = sync.OnceValue(func() uintptr {
+		return syscall.NewCallback(foregroundHookProc)
+	})
+
+	foregroundHooksMu sync.Mutex
+	foregroundHooks   = make(map[uint32]*foregroundHookState)
 )
 
 // EnableProcessHiDPI configures Per-Monitor V2 DPI awareness for the backend
 // process on Windows so native shell dialogs render crisply without bitmap scaling.
 func EnableProcessHiDPI() {
-	hiDPIOnce.Do(enableProcessHiDPI)
+	enableProcessHiDPIOnce()
 }
 
-func enableProcessHiDPI() {
-	if procSetProcessDpiAwarenessContext.Find() != nil {
-		return
-	}
-	for _, ctx := range []uintptr{
-		dpiAwarenessContextPerMonitorAwareV2,
-		dpiAwarenessContextPerMonitorAware,
-	} {
-		r1, _, _ := procSetProcessDpiAwarenessContext.Call(ctx)
-		if r1 != 0 {
-			return
-		}
-	}
-}
-
-func setThreadPerMonitorV2() uintptr {
-	if procSetThreadDpiAwarenessContext.Find() != nil {
+func applyPerMonitorDPI(proc *windows.LazyProc) uintptr {
+	if proc.Find() != nil {
 		return 0
 	}
-	for _, ctx := range []uintptr{
+	for _, ctx := range [...]uintptr{
 		dpiAwarenessContextPerMonitorAwareV2,
 		dpiAwarenessContextPerMonitorAware,
 	} {
-		prev, _, _ := procSetThreadDpiAwarenessContext.Call(ctx)
-		if prev != 0 {
-			return prev
+		if r1, _, _ := proc.Call(ctx); r1 != 0 {
+			return r1
 		}
 	}
 	return 0
-}
-
-func restoreThreadDpiAwareness(prev uintptr) {
-	if prev != 0 {
-		_, _, _ = procSetThreadDpiAwarenessContext.Call(prev)
-	}
 }
 
 // runWithNativePicker runs the dialog synchronously on a locked OS thread
@@ -136,11 +106,12 @@ func runWithNativePicker(ctx context.Context, fn func(extraOpts ...zenity.Option
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
-	prevDPI := setThreadPerMonitorV2()
-	defer restoreThreadDpiAwareness(prevDPI)
+	if prevDPI := applyPerMonitorDPI(procSetThreadDpiAwarenessContext); prevDPI != 0 {
+		defer procSetThreadDpiAwarenessContext.Call(prevDPI)
+	}
 
 	comErr := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED|windows.COINIT_DISABLE_OLE1DDE)
-	if comErr == nil || comErr == winSFalse {
+	if comErr == nil || comErr == syscall.Errno(windows.S_FALSE) {
 		defer windows.CoUninitialize()
 	}
 
@@ -165,7 +136,7 @@ type foregroundHookState struct {
 }
 
 func (s *foregroundHookState) handleMessage(msg *cwpretStruct) {
-	if msg == nil || msg.Wnd == 0 {
+	if msg.Wnd == 0 {
 		return
 	}
 	switch msg.Message {
@@ -183,31 +154,26 @@ func (s *foregroundHookState) handleMessage(msg *cwpretStruct) {
 		if s.ctx != nil && s.ctx.Err() != nil {
 			return
 		}
-		if !isWindowVisible(msg.Wnd) {
+		if !windows.IsWindowVisible(msg.Wnd) {
 			return
 		}
 		s.activated = true
-		promote := s.promoteFn
-		if promote == nil {
-			promote = bringWindowToForeground
-		}
-		promote(msg.Wnd)
+		s.promoteFn(msg.Wnd)
 	}
 }
 
 func installForegroundDialogHook(ctx context.Context) func() {
-	foregroundHookOnce.Do(func() {
-		foregroundHookCB = syscall.NewCallback(foregroundHookProc)
-	})
-
 	tid := windows.GetCurrentThreadId()
-	state := &foregroundHookState{ctx: ctx}
+	state := &foregroundHookState{
+		ctx:       ctx,
+		promoteFn: bringWindowToForeground,
+	}
 
 	foregroundHooksMu.Lock()
 	foregroundHooks[tid] = state
 	foregroundHooksMu.Unlock()
 
-	hook, _, _ := procSetWindowsHookExW.Call(whCallWndProcRet, foregroundHookCB, 0, uintptr(tid))
+	hook, _, _ := procSetWindowsHookExW.Call(whCallWndProcRet, foregroundHookCB(), 0, uintptr(tid))
 	if hook == 0 {
 		foregroundHooksMu.Lock()
 		delete(foregroundHooks, tid)
@@ -224,7 +190,8 @@ func installForegroundDialogHook(ctx context.Context) func() {
 }
 
 func foregroundHookProc(code, wParam uintptr, lParam *cwpretStruct) uintptr {
-	if int32(code) >= 0 && lParam != nil {
+	if int32(code) >= 0 && lParam != nil &&
+		(lParam.Message == wmInitDialog || lParam.Message == wmWindowPosChanged) {
 		tid := windows.GetCurrentThreadId()
 		foregroundHooksMu.Lock()
 		state := foregroundHooks[tid]
@@ -241,19 +208,11 @@ func foregroundHookProc(code, wParam uintptr, lParam *cwpretStruct) uintptr {
 // the active foreground window so IFileOpenDialog opens on the active monitor
 // and zenity skips enumerating/activating the backend console window.
 func createHiddenOwnerWindow() windows.HWND {
-	className, err := windows.UTF16PtrFromString("STATIC")
-	if err != nil {
-		return 0
-	}
-	emptyTitle, err := windows.UTF16PtrFromString("")
-	if err != nil {
-		return 0
-	}
 	x, y := activeWindowCenter()
 	r1, _, _ := procCreateWindowExW.Call(
 		wsExToolWindow,
-		uintptr(unsafe.Pointer(className)),
-		uintptr(unsafe.Pointer(emptyTitle)),
+		uintptr(unsafe.Pointer(&staticClassName[0])),
+		0,
 		wsPopup,
 		uintptr(x),
 		uintptr(y),
@@ -272,11 +231,11 @@ func destroyWindow(hwnd windows.HWND) {
 }
 
 func activeWindowCenter() (int32, int32) {
-	fg := getForegroundWindow()
+	fg := windows.GetForegroundWindow()
 	if fg == 0 || isIconic(fg) {
 		return 0, 0
 	}
-	var rc winRect
+	var rc windows.Rect
 	r1, _, _ := procGetWindowRect.Call(uintptr(fg), uintptr(unsafe.Pointer(&rc)))
 	if r1 == 0 || rc.Right <= rc.Left || rc.Bottom <= rc.Top {
 		return 0, 0
@@ -288,21 +247,18 @@ func activeWindowCenter() (int32, int32) {
 // active browser) using a temporary TOPMOST bounce and foreground thread input
 // attachment, then drops TOPMOST so the dialog behaves normally afterward.
 func bringWindowToForeground(hwnd windows.HWND) {
-	if hwnd == 0 {
-		return
-	}
-	fg := getForegroundWindow()
+	fg := windows.GetForegroundWindow()
 	curTID := windows.GetCurrentThreadId()
 	var fgTID uint32
 	var attached bool
 	if fg != 0 && fg != hwnd {
-		fgTID = getWindowThreadProcessId(fg)
+		fgTID, _ = windows.GetWindowThreadProcessId(fg, nil)
 		if fgTID != 0 && fgTID != curTID {
 			attached = attachThreadInput(curTID, fgTID, true)
 		}
 	}
 
-	_, _, _ = procSetWindowPos.Call(uintptr(hwnd), hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpShowWindow)
+	_, _, _ = procSetWindowPos.Call(uintptr(hwnd), hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize)
 	_, _, _ = procSetWindowPos.Call(uintptr(hwnd), hwndNoTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize)
 	_, _, _ = procBringWindowToTop.Call(uintptr(hwnd))
 	_, _, _ = procSetForegroundWindow.Call(uintptr(hwnd))
@@ -326,24 +282,9 @@ func ensureAppWindowStyle(hwnd windows.HWND) {
 	}
 }
 
-func isWindowVisible(hwnd windows.HWND) bool {
-	r1, _, _ := procIsWindowVisible.Call(uintptr(hwnd))
-	return r1 != 0
-}
-
 func isIconic(hwnd windows.HWND) bool {
 	r1, _, _ := procIsIconic.Call(uintptr(hwnd))
 	return r1 != 0
-}
-
-func getForegroundWindow() windows.HWND {
-	r1, _, _ := procGetForegroundWindow.Call()
-	return windows.HWND(r1)
-}
-
-func getWindowThreadProcessId(hwnd windows.HWND) uint32 {
-	r1, _, _ := procGetWindowThreadProcessId.Call(uintptr(hwnd), 0)
-	return uint32(r1)
 }
 
 func attachThreadInput(attachTID, targetTID uint32, attach bool) bool {

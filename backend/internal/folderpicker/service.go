@@ -2,9 +2,9 @@
 package folderpicker
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"path/filepath"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
@@ -24,8 +24,7 @@ type PickResponse struct {
 type ChooseFunc func(ctx context.Context, initialDir string) (selected string, ok bool, err error)
 
 type connectionManager interface {
-	EnsureMutable(storageID string) error
-	Record(storageID string) (storage.Record, error)
+	Info(storageID string) (storage.StorageInfo, error)
 	ProviderDefinition(storageID string) (storage.ProviderDefinition, error)
 	Revision(storageID string) (int, error)
 	Update(storageID string, req storage.UpdateRequest) (storage.StorageInfo, error)
@@ -41,7 +40,7 @@ type Service struct {
 // NewService constructs a folder picker Service. When choose is nil, it uses the host OS chooser.
 func NewService(manager connectionManager, defaultRoot string, choose ChooseFunc) *Service {
 	if choose == nil {
-		choose = ChooseLocalDirectory
+		choose = chooseLocalDirectory
 	}
 	return &Service{
 		manager:     manager,
@@ -66,12 +65,15 @@ func (s *Service) PickDraft(ctx context.Context) (PickResponse, error) {
 // PickConnection opens the native directory chooser for an existing local connection
 // and updates its root_path if the user confirms a folder and the connection did not change.
 func (s *Service) PickConnection(ctx context.Context, storageID string) (PickResponse, error) {
-	if err := s.manager.EnsureMutable(storageID); err != nil {
-		return PickResponse{}, err
-	}
-	before, err := s.manager.Record(storageID)
+	before, err := s.manager.Info(storageID)
 	if err != nil {
 		return PickResponse{}, err
+	}
+	if before.Busy {
+		return PickResponse{}, &fault.Error{
+			Code:    fault.StorageBusy,
+			Message: "This storage is executing a rename; try again after it finishes",
+		}
 	}
 	def, err := s.manager.ProviderDefinition(storageID)
 	if err != nil {
@@ -93,15 +95,11 @@ func (s *Service) PickConnection(ctx context.Context, storageID string) (PickRes
 	if !ok {
 		curRev, revErr := s.manager.Revision(storageID)
 		if revErr != nil {
-			if fe, ok := errors.AsType[*fault.Error](revErr); ok && fe.Code == fault.NotFound {
-				return PickResponse{}, &fault.Error{
-					Code:    fault.StorageChanged,
-					Message: "Storage changed while choosing a directory",
-				}
+			if fe, ok := errors.AsType[*fault.Error](revErr); !ok || fe.Code != fault.NotFound {
+				return PickResponse{}, revErr
 			}
-			return PickResponse{}, revErr
 		}
-		if curRev != before.Revision {
+		if revErr != nil || curRev != before.Revision {
 			return PickResponse{}, &fault.Error{
 				Code:    fault.StorageChanged,
 				Message: "Storage changed while choosing a directory",
@@ -110,28 +108,13 @@ func (s *Service) PickConnection(ctx context.Context, storageID string) (PickRes
 		return PickResponse{RootPath: root, Selected: false}, nil
 	}
 
-	expectedRev := before.Revision
 	info, err := s.manager.Update(storageID, storage.UpdateRequest{
 		Config:           map[string]any{"root_path": selected},
-		ExpectedRevision: &expectedRev,
+		ExpectedRevision: new(before.Revision),
 	})
 	if err != nil {
 		return PickResponse{}, err
 	}
-	if updatedRoot, hasRoot := info.Config["root_path"].(string); hasRoot {
-		root = updatedRoot
-	}
-	return PickResponse{RootPath: root, Selected: true}, nil
-}
-
-func resolvePickedPath(raw string) (string, error) {
-	abs, err := filepath.Abs(raw)
-	if err != nil {
-		return "", err
-	}
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return abs, nil
-	}
-	return resolved, nil
+	updatedRoot, _ := info.Config["root_path"].(string)
+	return PickResponse{RootPath: cmp.Or(updatedRoot, selected), Selected: true}, nil
 }
