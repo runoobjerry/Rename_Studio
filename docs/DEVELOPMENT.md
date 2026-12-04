@@ -130,9 +130,9 @@ go run ./cmd/package-release --skip-frontend --smoke-check --overwrite
 
 | 场景 | 命令 | 说明 |
 | --- | --- | --- |
-| 仅构建本机二进制 | `go run ./cmd/package-release --skip-frontend --binary-only --overwrite` | 输出至 `dist/bin/rename-studio(.exe)` |
-| 打包本机平台发布包 | `go run ./cmd/package-release --skip-frontend --smoke-check --overwrite` | 使用 `CGO_ENABLED=0` 编译 Go 二进制并注入 `Version`、`BuiltAt` 与 `GoVersion`；Windows 产出固定时间戳 `.zip`，macOS 宿主机通过 `swiftc`（macOS 12.0+）、`codesign` 与 `hdiutil` 产出 `Rename Studio.app` 与 `.dmg` |
-| 手动编译单二进制 | 先复制 `frontend/dist` 至 `backend/internal/webui/dist`，再执行 `go build -tags release -trimpath -o rename-studio.exe ./cmd/rename-studio` | 构建完成后可删除 `backend/internal/webui/dist` 暂存目录 |
+| 仅构建本机二进制 | `go run ./cmd/package-release --skip-frontend --binary-only --overwrite` | 输出至 `dist/bin/Rename Studio.exe`（Windows）或 `dist/bin/rename-studio`（macOS / Linux） |
+| 打包本机平台发布包 | `go run ./cmd/package-release --skip-frontend --smoke-check --overwrite` | 使用 `CGO_ENABLED=0` 编译 Go 二进制并注入 `Version`、`BuiltAt` 与 `GoVersion`；Windows 额外嵌入 `.syso`（图标、版本元数据与 `PerMonitorV2` Manifest）并以 `-H=windowsgui` 编译后产出固定时间戳 `.zip`，macOS 宿主机通过 `swiftc`（macOS 12.0+）、`codesign` 与 `hdiutil` 产出 `Rename Studio.app` 与 `.dmg` |
+| 手动编译单二进制 | 先复制 `frontend/dist` 至 `backend/internal/webui/dist`，再执行 `go build -tags release -trimpath -o "Rename Studio.exe" ./cmd/rename-studio` | 构建完成后可删除 `backend/internal/webui/dist` 暂存目录（不含 `.syso` 图标与 GUI 子系统标志；完整 Windows 发布构建请使用 `package-release`） |
 
 发布归档默认输出至 `dist/releases/`，包含平台归档（Windows `.zip`、macOS `.dmg`）、单包 `.sha256` 与汇总 `checksums.txt`；未传入 `--overwrite` 时拒绝覆盖已有产物。macOS `.app` 与 `.dmg` 组包必须在 macOS 宿主机运行（非 macOS 机器仅可使用 `--binary-only` 交叉编译纯 Go 二进制）。设置 `SOURCE_DATE_EPOCH` 环境变量可将构建时间与 ZIP 条目时间统一固定为指定 Unix 秒数。发布包不包含本地凭据、状态文件、运行日志或开发文档。
 
@@ -142,4 +142,4 @@ go run ./cmd/package-release --skip-frontend --smoke-check --overwrite
 
 - 构建或平台冒烟检查失败时，先排查工作流日志，不公开不完整产物。仅当故障由基础设施或网络临时异常引起且代码无需变更时，可重跑失败工作流。
 - 发布上传中途失败后重跑时，工作流会复用既有标签并覆盖更新同标签附件；若需要修改代码或已公开版本存在缺陷，使用新版本号重新发布，不强推旧标签或替换已公开附件。
-- 本地更新发布版前，先按 Ctrl+C 安全退出运行中的服务，再替换可执行文件，保留同目录的 `settings.json`、可选 `.env` 与 `.runtime/` 目录；详细运行与退出说明见[启动说明](LAUNCHER.md)。
+- 本地更新发布版前，先通过系统托盘 / 菜单栏（或终端模式下的 Ctrl+C）安全退出运行中的服务，再替换可执行文件，保留同目录的 `settings.json`、可选 `.env` 与 `.runtime/` 目录；详细运行与退出说明见[启动说明](LAUNCHER.md)。

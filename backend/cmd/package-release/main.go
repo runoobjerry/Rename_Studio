@@ -34,7 +34,7 @@ func (t targetSpec) isMacOS() bool {
 
 func (t targetSpec) binaryName() string {
 	if t.goos == "windows" {
-		return "rename-studio.exe"
+		return windowsExecutableName
 	}
 	return "rename-studio"
 }
@@ -154,7 +154,7 @@ func run(platform, rawVersion, rawOutDir string, skipFrontend, binaryOnly, smoke
 			binSubdir = filepath.Join(binSubdir, target.goos+"-"+target.goarch)
 		}
 		binPath := filepath.Join(binSubdir, target.binaryName())
-		if err := buildReleaseBinary(backendDir, target, meta, binPath, overwrite); err != nil {
+		if err := buildReleaseBinary(repoRoot, backendDir, target, meta, binPath, overwrite); err != nil {
 			return err
 		}
 		fmt.Printf("Built binary: %s\n", binPath)
@@ -365,7 +365,7 @@ func resolveBuildTimes() (string, time.Time, error) {
 	return time.Now().UTC().Format(time.RFC3339), defaultArchiveModTime, nil
 }
 
-func buildReleaseBinary(backendDir string, target targetSpec, meta buildMetadata, outPath string, overwrite bool) error {
+func buildReleaseBinary(repoRoot, backendDir string, target targetSpec, meta buildMetadata, outPath string, overwrite bool) error {
 	if !overwrite {
 		if _, err := os.Stat(outPath); err == nil {
 			return fmt.Errorf("binary already exists: %s (pass --overwrite to replace)", outPath)
@@ -374,12 +374,22 @@ func buildReleaseBinary(backendDir string, target targetSpec, meta buildMetadata
 	if err := os.MkdirAll(filepath.Dir(outPath), 0755); err != nil {
 		return err
 	}
+	if target.goos == "windows" {
+		cleanupSyso, err := stageWindowsResourceSyso(repoRoot, backendDir, target.goarch, meta.version)
+		if err != nil {
+			return err
+		}
+		defer cleanupSyso()
+	}
 	ldflags := fmt.Sprintf(
 		"-s -w -X %s.Version=%s -X %s.BuiltAt=%s -X %s.GoVersion=%s",
 		appPkgPath, meta.version,
 		appPkgPath, meta.builtAt,
 		appPkgPath, meta.goVersion,
 	)
+	if target.goos == "windows" {
+		ldflags = "-H=windowsgui " + ldflags
+	}
 	cmd := exec.Command("go", "build", "-tags", "release", "-trimpath", "-ldflags", ldflags, "-o", outPath, "./cmd/rename-studio")
 	cmd.Dir = backendDir
 	cmd.Env = append(os.Environ(),

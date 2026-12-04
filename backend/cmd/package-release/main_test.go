@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/josephspurrier/goversioninfo"
 )
 
 func TestStageDirRejectsForbiddenFiles(t *testing.T) {
@@ -78,6 +80,104 @@ func TestTargetArchiveName(t *testing.T) {
 	}
 	if got := (targetSpec{goos: "darwin", goarch: "arm64"}).archiveName("1.0.0-alpha4"); got != "Rename_Studio-v1.0.0-alpha4-darwin-arm64.dmg" {
 		t.Fatalf("macos archiveName = %q", got)
+	}
+}
+
+func TestTargetBinaryName(t *testing.T) {
+	if got := (targetSpec{goos: "windows", goarch: "amd64"}).binaryName(); got != "Rename Studio.exe" {
+		t.Fatalf("windows binaryName = %q, want %q", got, "Rename Studio.exe")
+	}
+	if got := (targetSpec{goos: "darwin", goarch: "arm64"}).binaryName(); got != "rename-studio" {
+		t.Fatalf("darwin binaryName = %q, want %q", got, "rename-studio")
+	}
+	if got := (targetSpec{goos: "linux", goarch: "amd64"}).binaryName(); got != "rename-studio" {
+		t.Fatalf("linux binaryName = %q, want %q", got, "rename-studio")
+	}
+}
+
+func TestParseWindowsFileVersion(t *testing.T) {
+	got, err := parseWindowsFileVersion("1.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := goversioninfo.FileVersion{Major: 1, Minor: 2, Patch: 3, Build: 0}
+	if got != want {
+		t.Fatalf("release FileVersion = %+v, want %+v", got, want)
+	}
+
+	got, err = parseWindowsFileVersion("1.0.0-alpha4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = goversioninfo.FileVersion{Major: 1, Minor: 0, Patch: 0, Build: 0}
+	if got != want {
+		t.Fatalf("prerelease FileVersion = %+v, want %+v", got, want)
+	}
+
+	for _, invalid := range []string{"", "not-a-version", "70000.0.0"} {
+		if _, err := parseWindowsFileVersion(invalid); err == nil {
+			t.Fatalf("expected error for invalid version %q", invalid)
+		}
+	}
+}
+
+func TestRenderWindowsManifest(t *testing.T) {
+	manifest, err := renderWindowsManifest("1.0.0-alpha4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`version="1.0.0.0"`,
+		`name="io.github.runoobjerry.renamestudio"`,
+		`<requestedExecutionLevel level="asInvoker" uiAccess="false" />`,
+		`name="Microsoft.Windows.Common-Controls"`,
+		`<dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2, PerMonitor</dpiAwareness>`,
+		`<longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>`,
+	} {
+		if !strings.Contains(manifest, want) {
+			t.Fatalf("Windows manifest missing expected fragment:\n%s\n\ngot:\n%s", want, manifest)
+		}
+	}
+}
+
+func TestBuildWindowsVersionInfoAndWriteSyso(t *testing.T) {
+	iconPath := filepath.Join("..", "..", "..", "frontend", "src", "assets", "icons", "brand", "windows", "brand-mark.ico")
+	iconInfo, err := os.Stat(iconPath)
+	if err != nil {
+		t.Fatalf("missing Windows icon fixture: %v", err)
+	}
+
+	manifest, err := renderWindowsManifest("1.0.0-alpha4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpDir := t.TempDir()
+	manifestPath := filepath.Join(tmpDir, "rename-studio.manifest")
+	if err := os.WriteFile(manifestPath, []byte(manifest), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	vi, err := buildWindowsVersionInfo("1.0.0-alpha4", iconPath, manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vi.StringFileInfo.OriginalFilename != "Rename Studio.exe" || vi.StringFileInfo.ProductName != "Rename Studio" {
+		t.Fatalf("unexpected StringFileInfo: %+v", vi.StringFileInfo)
+	}
+	if vi.FixedFileInfo.FileFlags != "02" {
+		t.Fatalf("prerelease FileFlags = %q, want 02", vi.FixedFileInfo.FileFlags)
+	}
+
+	sysoPath := filepath.Join(tmpDir, "rsrc_windows_amd64.syso")
+	if err := vi.WriteSyso(sysoPath, "amd64"); err != nil {
+		t.Fatal(err)
+	}
+	sysoInfo, err := os.Stat(sysoPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sysoInfo.Size() <= iconInfo.Size() {
+		t.Fatalf("expected syso (%d bytes) to embed icon (%d bytes) plus version info and manifest", sysoInfo.Size(), iconInfo.Size())
 	}
 }
 

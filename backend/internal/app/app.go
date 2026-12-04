@@ -67,6 +67,16 @@ type Options struct {
 	OnReady       func(addr string)
 }
 
+// OpenBrowser opens url in the operating system's default browser.
+func OpenBrowser(url string) error {
+	return openBrowser(url)
+}
+
+// StandalonePageURL converts a bound listen address into the localhost WebUI URL.
+func StandalonePageURL(addr string) string {
+	return standalonePageURL(addr)
+}
+
 // RunWithOptions runs either the development API server or the standalone WebUI
 // single-binary service according to opts.
 func RunWithOptions(ctx context.Context, opts Options) (err error) {

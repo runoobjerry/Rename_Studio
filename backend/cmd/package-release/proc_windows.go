@@ -3,19 +3,19 @@
 package main
 
 import (
-	"os"
 	"os/exec"
-	"syscall"
-
-	"golang.org/x/sys/windows"
+	"sync"
 )
 
-func configureSmokeProcess(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		CreationFlags: windows.CREATE_NEW_PROCESS_GROUP,
-	}
-}
+type smokeStopper func() error
 
-func interruptSmokeProcess(proc *os.Process) error {
-	return windows.GenerateConsoleCtrlEvent(windows.CTRL_BREAK_EVENT, uint32(proc.Pid))
+// configureSmokeCommand stops the GUI-subsystem release executable cleanly by
+// closing its stdin pipe, since console Ctrl events do not reach -H=windowsgui processes.
+func configureSmokeCommand(cmd *exec.Cmd) (smokeStopper, error) {
+	cmd.Args = append(cmd.Args, "--exit-on-stdin-eof")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	return sync.OnceValue(stdin.Close), nil
 }

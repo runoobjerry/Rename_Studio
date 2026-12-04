@@ -42,12 +42,16 @@ func runSmokeCheck(binPath, distDir string, meta buildMetadata) error {
 		"LOCAL_STORAGE_ROOT="+localRoot,
 		"STORAGE_STATE_FILE="+filepath.Join(dataDir, "settings.json"),
 	)
-	configureSmokeProcess(cmd)
+	stopSignal, err := configureSmokeCommand(cmd)
+	if err != nil {
+		return err
+	}
 
 	var stderr strings.Builder
 	cmd.Stdout = io.Discard
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
+		_ = stopSignal()
 		return err
 	}
 
@@ -55,7 +59,7 @@ func runSmokeCheck(binPath, distDir string, meta buildMetadata) error {
 	go func() { exited <- cmd.Wait() }()
 
 	stopChild := func() error {
-		if err := interruptSmokeProcess(cmd.Process); err != nil {
+		if err := stopSignal(); err != nil {
 			_ = cmd.Process.Kill()
 			<-exited
 			return err

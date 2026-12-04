@@ -7,8 +7,13 @@ import (
 	"os/exec"
 )
 
-func configureSmokeProcess(*exec.Cmd) {}
+type smokeStopper func() error
 
-func interruptSmokeProcess(proc *os.Process) error {
-	return proc.Signal(os.Interrupt)
+func configureSmokeCommand(cmd *exec.Cmd) (smokeStopper, error) {
+	return func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return cmd.Process.Signal(os.Interrupt)
+	}, nil
 }

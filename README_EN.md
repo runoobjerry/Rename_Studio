@@ -50,16 +50,12 @@ Release packages provide a single standalone executable with embedded frontend a
 ### 1. Download & Install
 
 1. Download the release package for your platform from [GitHub Releases](https://github.com/runoobjerry/Rename_Studio/releases) (`Rename_Studio-v...-windows-amd64.zip` for Windows, or `Rename_Studio-v...-darwin-arm64.dmg` for macOS; the auto-generated GitHub Source code ZIP does not include built frontend assets).
-2. **Windows**: Extract the full ZIP archive into a writable directory (contains `rename-studio.exe`).
+2. **Windows**: Extract the full ZIP archive into a writable directory (contains `Rename Studio.exe`).
 3. **macOS** (macOS 12.0+): Open the `.dmg` image and drag `Rename Studio.app` into `Applications`.
 
 ### 2. Launch
 
-- **Windows**: Double-click `rename-studio.exe`, or run in PowerShell:
-
-  ```powershell
-  .\rename-studio.exe
-  ```
+- **Windows**: Double-click `Rename Studio.exe`. The backend runs in the background without opening a terminal window, and a system tray icon appears (left-click to open WebUI; right-click for **Open WebUI** and **Quit**). For debug logs, run `& '.\Rename Studio.exe' --debug` in PowerShell and inspect `app.log` under `.runtime/logs/`.
 
 - **macOS**: Double-click `Rename Studio.app`. The backend runs in the background without opening a Terminal window, and a menu bar icon appears with **Open WebUI** and **Quit** actions.
 
@@ -67,7 +63,7 @@ Once ready on `127.0.0.1:8000`, the application automatically opens your default
 
 ### 3. Safe Shutdown & Upgrade
 
-- **Safe Shutdown**: On Windows, press **Ctrl+C** in the terminal window; on macOS, click the menu bar icon and choose **Quit**. Before shutting down, the application waits for in-flight rename writes and state persistence to finish. Closing the browser tab does not stop the backend service.
+- **Safe Shutdown**: On Windows, right-click the system tray icon and choose **Quit**; on macOS, click the menu bar icon and choose **Quit**. Before shutting down, the application waits for in-flight rename writes and state persistence to finish. Closing the browser tab does not stop the backend service.
 - **Data & Upgrades**: On Windows, `settings.json` and `.runtime/logs/` are stored alongside the executable by default; on macOS, the `.app` stores them in `~/Library/Application Support/Rename Studio`. To upgrade, safely shut down the running instance and replace the app or executable while keeping your existing configuration.
 
 ### 4. Common Launch Flags

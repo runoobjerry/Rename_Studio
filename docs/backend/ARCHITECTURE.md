@@ -8,9 +8,10 @@
 
 | 入口 | 职责 |
 | --- | --- |
-| [`cmd/rename-studio/main.go`](../../backend/cmd/rename-studio/main.go) | 进程入口、命令行参数解析、数据与日志目录判定、信号监听与安全退出 |
-| [`cmd/package-release/`](../../backend/cmd/package-release) | 跨平台单二进制编译、Windows/Linux ZIP 与 macOS `.app`/`.dmg` 打包（含校验和）及隔离冒烟检查 |
+| [`cmd/rename-studio/`](../../backend/cmd/rename-studio) | 进程入口、命令行参数解析、数据与日志目录判定、信号监听、Windows 发布版系统托盘与启动错误弹窗挂载及安全退出 |
+| [`cmd/package-release/`](../../backend/cmd/package-release) | 跨平台单二进制编译、Windows PE 资源嵌入（图标/版本元数据/Manifest）与 ZIP 打包、macOS `.app`/`.dmg` 打包（含校验和）及隔离冒烟检查 |
 | [`internal/app/app.go`](../../backend/internal/app/app.go) | 单进程服务显式装配、配置加载、单实例探活复用、打开浏览器与优雅关闭收尾 |
+| [`internal/tray/`](../../backend/internal/tray) | Windows 原生系统托盘（DPI 图标、左键防抖打开 WebUI、右键菜单与系统关机响应）及启动失败错误对话框 |
 | [`internal/webui/`](../../backend/internal/webui) | 发布版内嵌 WebUI，并在启动前校验入口与静态资源 |
 | [`internal/httpapi/`](../../backend/internal/httpapi) | 根路径与 `/api` 双路由分发、请求 ID、实例标识头、CORS、JSON 严格编解码、错误映射、OAuth 回调页与静态资源托管 |
 | [`internal/storage/manager.go`](../../backend/internal/storage/manager.go)、[`connections.go`](../../backend/internal/storage/connections.go)、[`auth.go`](../../backend/internal/storage/auth.go) | 连接配置、应用偏好、revision、驱动引用租约与认证实例生命周期、OAuth 会话与工厂重置协调 |

@@ -50,24 +50,20 @@
 ### 1. 下载与安装
 
 1. 从 [GitHub Releases](https://github.com/runoobjerry/Rename_Studio/releases) 下载对应平台的发布包（Windows 为 `Rename_Studio-v...-windows-amd64.zip`，macOS 为 `Rename_Studio-v...-darwin-arm64.dmg`；GitHub 自动生成的 Source code ZIP 不包含前端构建产物）。
-2. **Windows**：将 ZIP 完整解压到可写目录（内含 `rename-studio.exe`）。
+2. **Windows**：将 ZIP 完整解压到可写目录（内含 `Rename Studio.exe`）。
 3. **macOS**（macOS 12.0+）：打开 `.dmg` 并将 `Rename Studio.app` 拖入 `Applications` 目录。
 
 ### 2. 启动程序
 
-- **Windows**：双击 `rename-studio.exe`，或在 PowerShell 中运行：
+- **Windows**：直接双击 `Rename Studio.exe` 启动。后端在后台常驻运行，系统托盘会显示应用图标（单击图标打开 WebUI，右键菜单可选择 **打开 WebUI** 或 **退出**）。调试时可在 PowerShell 中运行 `& '.\Rename Studio.exe' --debug` 并查看 `.runtime/logs/` 下的 `app.log`。
 
-  ```powershell
-  .\rename-studio.exe
-  ```
-
-- **macOS**：直接双击 `Rename Studio.app` 启动。后端在后台常驻运行，不显示终端窗口，顶部菜单栏会显示应用图标（点击可选择 **打开 WebUI** 或 **退出**）。
+- **macOS**：直接双击 `Rename Studio.app` 启动。后端在后台常驻运行，顶部菜单栏会显示应用图标（点击可选择 **打开 WebUI** 或 **退出**）。
 
 程序在 `127.0.0.1:8000` 就绪后，会自动打开默认浏览器访问 `http://localhost:8000`。再次启动程序时，若检测到实例已在运行，会直接唤起浏览器页面，不会因端口占用报错。
 
 ### 3. 安全退出与升级
 
-- **安全退出**：Windows 保持运行终端打开并按 **Ctrl+C**；macOS 在顶部菜单栏点击应用图标选择 **退出**。退出前程序会等待已发出的重命名写入与状态保存完成；关闭浏览器标签页不会中止后端服务。
+- **安全退出**：Windows 右键系统托盘图标选择 **退出**；macOS 在顶部菜单栏点击应用图标选择 **退出**。退出前程序会等待已发出的重命名写入与状态保存完成；关闭浏览器标签页不会中止后端服务。
 - **配置与升级**：Windows 默认将 `settings.json` 与 `.runtime/logs/` 保存在可执行文件同级目录；macOS `.app` 默认保存在 `~/Library/Application Support/Rename Studio`。升级时先安全退出运行中的实例，再替换应用或可执行文件即可保留配置。
 
 ### 4. 常用启动参数

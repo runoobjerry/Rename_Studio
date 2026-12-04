@@ -13,6 +13,7 @@
 /backend/bin/
 /backend/rename-studio
 *.exe
+*.syso
 *.test
 *.coverprofile
 /backend/coverage.out

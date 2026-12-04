@@ -8,7 +8,7 @@
 
 | 系统 | 普通模式 | 调试模式 |
 | --- | --- | --- |
-| Windows PowerShell / CMD | `.\rename-studio.exe`（或双击运行） | `.\rename-studio.exe --debug` |
+| Windows 应用 | 双击 `Rename Studio.exe`（常驻系统托盘，不显示终端） | 在 PowerShell 运行 `& '.\Rename Studio.exe' --debug` |
 | macOS 应用 | 双击 `Rename Studio.app`（常驻菜单栏，不显示终端） | 在终端运行 `Rename Studio.app/Contents/MacOS/rename-studio --debug` |
 | Linux 终端 | `./rename-studio` | `./rename-studio --debug` |
 
@@ -19,21 +19,21 @@
 | `--debug` | 在文件日志中记录 `DEBUG` 级别事件与 `request_id` |
 | `--no-log` | 关闭 `.runtime/logs/` 文件日志输出（不能与 `--debug` 同时使用） |
 | `--no-browser` | 服务就绪后不自动打开默认浏览器 |
-| `--exit-on-stdin-eof` | 标准输入到达 `EOF` 时触发安全退出（供 macOS 菜单栏宿主防孤儿进程使用） |
+| `--exit-on-stdin-eof` | 标准输入到达 `EOF` 时触发安全退出（供 macOS 菜单栏宿主与自动化冒烟验证使用） |
 | `--data-dir <目录>` | 指定数据目录，优先级高于环境变量 `RENAME_STUDIO_DATA_DIR` |
 
-默认访问地址为 `http://localhost:8000`。Windows / 终端模式下按 **Ctrl+C**（或发送 `SIGTERM`）安全退出；macOS 应用模式下点击顶部菜单栏图标选择 **打开 WebUI** 或 **退出**。关闭浏览器标签页不会中止后端服务或已提交的重命名任务。更新应用前先安全退出运行中的服务，再替换应用或可执行文件。
+默认访问地址为 `http://localhost:8000`。Windows 应用模式下服务在后台常驻并收起至系统托盘，左键单击托盘图标打开 WebUI，右键图标选择 **打开 WebUI** 或 **退出**；macOS 应用模式下点击顶部菜单栏图标选择 **打开 WebUI** 或 **退出**；Linux / 终端调试模式下按 **Ctrl+C**（或发送 `SIGTERM`）安全退出。关闭浏览器标签页不会中止后端服务或已提交的重命名任务。更新应用前先安全退出运行中的服务，再替换应用或可执行文件。
 
 ## 运行边界与单实例
 
 - **地址与来源锁定**：发布模式固定监听 `127.0.0.1:8000`，并将 `FRONTEND_ORIGIN` 锁定为 `http://localhost:8000`、`STORAGE_REDIRECT_URI` 锁定为 `http://localhost:8000/auth/storage/callback`，以满足浏览器扩展来源校验与云盘 OAuth 回调要求。
 - **数据目录与配置**：未传入 `--data-dir` 且未设置 `RENAME_STUDIO_DATA_DIR` 时，Windows / Linux 发布版默认以可执行文件所在目录为数据目录，macOS 发布版（包括 `.app` 与终端调试运行）默认使用 `~/Library/Application Support/Rename Studio`，读取 `settings.json` 与可选的 `.env`、`cache.toml`、`providers/*.toml`，并将运行会话与日志写入同级 `.runtime/` 目录。目录缓存仅存放在进程内存中，不写入磁盘。
-- **重复启动复用**：若 `127.0.0.1:8000` 已被占用，程序会结合 `.runtime/session.json` 绕过系统代理探测 `/api/health` 与 `/` 的 `X-Rename-Studio-Instance` 响应头。确认端口属于当前数据目录的运行中实例时，直接打开 `http://localhost:8000` 后退出；若端口被其他程序占用，则输出错误并在交互式终端等待按回车关闭。
+- **重复启动复用**：若 `127.0.0.1:8000` 已被占用，程序会结合 `.runtime/session.json` 绕过系统代理探测 `/api/health` 与 `/` 的 `X-Rename-Studio-Instance` 响应头。确认端口属于当前数据目录的运行中实例时，直接打开 `http://localhost:8000` 后退出且不新增托盘图标；若端口被其他程序占用或配置无效，Windows 发布版弹出原生错误对话框展示错误原因与日志目录指引，终端模式则输出错误并在交互式终端等待按回车关闭。
 - **安全退出**：收到退出信号后，服务停止接收新的重命名请求，等待已发出的写入与核对完成，随后关闭存储驱动并删除 `.runtime/session.json`。
 
 ## 查看日志
 
-终端启动模式（Windows 及调试终端）下，启动失败的错误会直接输出至终端，服务就绪后会显示当前版本、页面地址 `http://localhost:8000`、本次 `app.log` 路径及安全退出提示；macOS `.app` 无终端窗口，排查问题可直接查看 `~/Library/Application Support/Rename Studio/.runtime/logs/` 下的 `app.log`。
+Windows 发布版与 macOS `.app` 均无终端窗口：Windows 排查问题可直接查看可执行文件同级 `.runtime/logs/` 下的 `app.log`（启动失败时会弹出原生错误对话框提示原因与日志路径）；macOS 可直接查看 `~/Library/Application Support/Rename Studio/.runtime/logs/` 下的 `app.log`。终端启动模式（Linux 及调试终端）下，启动失败的错误会直接输出至终端，服务就绪后会显示当前版本、页面地址 `http://localhost:8000`、本次 `app.log` 路径及安全退出提示。
 
 ### 日志内容
 

@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/app"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/tray"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/webui"
 )
 
@@ -53,29 +54,60 @@ func main() {
 		dataDir:        *dataDir,
 	}
 
-	standalone, err := run(flags)
+	plan, err := run(flags)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Rename Studio:", err)
-		if standalone && isInteractiveStdin() {
+		if useDesktopTray {
+			logDir := ""
+			if plan.runtimeDir != "" {
+				logDir = filepath.Join(plan.runtimeDir, "logs")
+			}
+			showStartupError(err, logDir, flags.exitOnStdinEOF)
+		} else if plan.standalone && isInteractiveStdin() {
 			waitForEnter()
 		}
 		os.Exit(1)
 	}
 }
 
-func run(flags cliFlags) (bool, error) {
+func run(flags cliFlags) (launchPlan, error) {
 	plan, err := resolveLaunchPlan(flags, webui.IsRelease)
 	if err != nil {
-		return webui.IsRelease, err
+		return launchPlan{standalone: webui.IsRelease}, err
 	}
 
-	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	sigCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
+
+	ctx, cancel := context.WithCancel(sigCtx)
+	defer cancel()
 
 	if flags.exitOnStdinEOF {
 		var cancelStdin context.CancelFunc
 		ctx, cancelStdin = withStdinEOF(ctx, os.Stdin)
 		defer cancelStdin()
+	}
+
+	var trayHandle *tray.Handle
+	defer func() {
+		trayHandle.Close()
+	}()
+
+	var onReady func(addr string)
+	if useDesktopTray {
+		onReady = func(addr string) {
+			pageURL := app.StandalonePageURL(addr)
+			handle, trayErr := tray.Start(tray.Options{
+				Tooltip: "Rename Studio",
+				OnOpen: func() {
+					_ = app.OpenBrowser(pageURL)
+				},
+				OnQuit: cancel,
+			})
+			if trayErr == nil {
+				trayHandle = handle
+			}
+		}
 	}
 
 	err = app.RunWithOptions(ctx, app.Options{
@@ -85,8 +117,9 @@ func run(flags cliFlags) (bool, error) {
 		StaticFS:    webui.Embedded(),
 		Standalone:  plan.standalone,
 		OpenBrowser: plan.openBrowser,
+		OnReady:     onReady,
 	})
-	return plan.standalone, err
+	return plan, err
 }
 
 func withStdinEOF(parent context.Context, stdin io.Reader) (context.Context, context.CancelFunc) {
