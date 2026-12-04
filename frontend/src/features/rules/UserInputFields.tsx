@@ -76,15 +76,14 @@ export function UserInputFields({ rule, onChange, editorPanelRef }: UserInputFie
           <Tooltip title={expandLabel}>
             <IconButton
               size="small"
-              disableRipple
+              disableTouchRipple
               aria-label={expandLabel}
               aria-haspopup="dialog"
               onClick={() => setDrawerOpen(true)}
               sx={{
                 p: 0,
-                "&:hover": { color: "primary.main", bgcolor: "transparent" },
+                "&:hover, &.Mui-focusVisible": { color: "primary.main", bgcolor: "transparent" },
                 "&:active": { bgcolor: "transparent" },
-                "&.Mui-focusVisible": { outline: "2px solid currentColor", outlineOffset: "2px" },
               }}
             >
               <Box component="span" aria-hidden="true" sx={{

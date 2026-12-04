@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { animate } from "motion/mini";
 import KeyboardArrowDownRoundedIcon from "@mui/icons-material/KeyboardArrowDownRounded";
+import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
@@ -70,7 +71,7 @@ export function RuleParameterCard({
       tabIndex={-1}
     >
       <header className="rule-parameter-heading">
-        <h3 id={`${id}-title`}>{name}</h3>
+        <Box component="h3" id={`${id}-title`} sx={{ color: "text.primary" }}>{name}</Box>
         <Button
           size="small"
           variant="contained"

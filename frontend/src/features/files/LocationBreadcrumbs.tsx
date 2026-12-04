@@ -3,7 +3,9 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import { Box, Breadcrumbs, Button, Menu, MenuItem, Tooltip } from "@mui/material";
+import { useTheme } from "@mui/material/styles";
 import { PanelIconButton } from "../../components/PanelIconButton";
+import { focusOutline } from "../../theme";
 import type { DirectoryListing, StorageLocation } from "../../types";
 
 interface LocationBreadcrumbsProps {
@@ -21,6 +23,8 @@ const buttonSx = {
 
 export function LocationBreadcrumbs({ listing, rootLabel, disabled, onNavigate }: LocationBreadcrumbsProps) {
   const { t } = useTranslation();
+  const { palette } = useTheme();
+  const focusSx = { "&.Mui-focusVisible": focusOutline(palette.primary.main) };
   const container = useRef<HTMLDivElement>(null);
   const measurement = useRef<HTMLDivElement>(null);
   const [hiddenCount, setHiddenCount] = useState(0);
@@ -93,7 +97,8 @@ export function LocationBreadcrumbs({ listing, rootLabel, disabled, onNavigate }
           "& .MuiBreadcrumbs-li:last-child": { flexShrink: 1, overflow: "hidden" } }}>
         {hiddenCount > 0 && (
           <Tooltip title={t("files:breadcrumbs.parents")}>
-            <span><PanelIconButton aria-label={t("files:breadcrumbs.parents")} disabled={disabled} sx={{ p: "4px" }}
+            <span><PanelIconButton aria-label={t("files:breadcrumbs.parents")} disabled={disabled} disableFocusRipple
+              sx={{ p: "4px", ...focusSx }}
               aria-haspopup="menu" aria-expanded={Boolean(anchor)} aria-controls={anchor ? "location-parents-menu" : undefined}
               onClick={(event) => setAnchor(event.currentTarget)}><MoreHorizIcon /></PanelIconButton></span>
           </Tooltip>
@@ -103,9 +108,10 @@ export function LocationBreadcrumbs({ listing, rootLabel, disabled, onNavigate }
           const current = index === entries.length - 1;
           return <Tooltip key={index} title={entry.label}>
             <Box component="span" sx={{ display: "flex", minWidth: 0 }}>
-              <Button disabled={disabled} aria-label={entry.label} aria-current={current ? "page" : undefined}
+              <Button color="inherit" disabled={disabled} aria-label={entry.label} aria-current={current ? "page" : undefined}
+                disableFocusRipple
                 onClick={() => navigate(index)}
-                sx={{ ...buttonSx, ...(current && { flexShrink: 1, overflow: "hidden", color: "text.primary" }) }}>
+                sx={{ ...buttonSx, ...focusSx, ...(current && { flexShrink: 1, overflow: "hidden", color: "text.primary" }) }}>
                 <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>{displayedLabels[index]}</Box>
               </Button>
             </Box>

@@ -4,6 +4,10 @@ import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import RemoveRoundedIcon from "@mui/icons-material/RemoveRounded";
 import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
+import { useTheme } from "@mui/material/styles";
+import { focusOutline } from "../theme";
+
+const fieldBorder = "1px solid var(--app-input-border)";
 
 interface NumberFieldProps {
   id?: string;
@@ -17,6 +21,7 @@ interface NumberFieldProps {
 
 export function NumberField({ id, label, value, min, max, disabled = false, onChange }: NumberFieldProps) {
   const { t } = useTranslation();
+  const { palette, shape } = useTheme();
   const [draft, setDraft] = useState<{ text: string; value: number } | null>(null);
   const text = draft?.value === value ? draft.text : String(value);
   const updateValue = (nextValue: number) => {
@@ -40,31 +45,36 @@ export function NumberField({ id, label, value, min, max, disabled = false, onCh
         alignItems: "stretch",
         minHeight: 38,
         overflow: "hidden",
-        border: 1,
-        borderColor: "divider",
         borderRadius: 1,
         bgcolor: "action.hover",
-        "&:focus-within": {
-          borderColor: "primary.main",
-        },
+        "& input:focus-visible": focusOutline(palette.primary.main),
         "& .MuiIconButton-root": {
+          border: fieldBorder,
           borderRadius: 0,
           color: "text.primary",
         },
         "& .MuiIconButton-root:first-of-type": {
-          borderRight: 1,
-          borderColor: "divider",
+          borderInlineEndColor: palette.divider,
+          borderStartStartRadius: shape.borderRadius,
+          borderEndStartRadius: shape.borderRadius,
         },
         "& .MuiIconButton-root:last-of-type": {
-          borderLeft: 1,
-          borderColor: "divider",
+          borderInlineStartColor: palette.divider,
+          borderStartEndRadius: shape.borderRadius,
+          borderEndEndRadius: shape.borderRadius,
+        },
+        "& .MuiIconButton-root.Mui-focusVisible": {
+          borderColor: "primary.main",
+          boxShadow: `inset 0 0 0 1px ${palette.primary.main}`,
         },
         "& input": {
+          boxSizing: "border-box",
           width: "100%",
           minWidth: 0,
           px: 0.5,
           py: 0.75,
           border: 0,
+          borderBlock: fieldBorder,
           color: "text.primary",
           bgcolor: "var(--app-surface-muted)",
           font: "inherit",
@@ -88,6 +98,7 @@ export function NumberField({ id, label, value, min, max, disabled = false, onCh
       <IconButton
         type="button"
         size="small"
+        disableFocusRipple
         disabled={disabled || value <= min}
         onClick={() => updateValue(value - 1)}
         aria-label={t("common:numberField.decrease", { label })}
@@ -122,6 +133,7 @@ export function NumberField({ id, label, value, min, max, disabled = false, onCh
       <IconButton
         type="button"
         size="small"
+        disableFocusRipple
         disabled={disabled || value >= max}
         onClick={() => updateValue(value + 1)}
         aria-label={t("common:numberField.increase", { label })}

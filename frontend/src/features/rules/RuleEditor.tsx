@@ -7,6 +7,7 @@ import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import DeleteSweepRoundedIcon from "@mui/icons-material/DeleteSweepRounded";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
+import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
 import Menu from "@mui/material/Menu";
@@ -284,7 +285,7 @@ export function RuleEditor({ definitions, rules, onChange, isLoading = false, co
           {rules.map((rule, index) => (
             <article className="rule-card" key={ruleKey(rule)}>
               <header className="rule-card-heading">
-                <h3>{ruleName(rule.type)}</h3>
+                <Box component="h3" sx={{ color: "text.primary" }}>{ruleName(rule.type)}</Box>
                 <span className="rule-card-number">{String(index + 1).padStart(2, "0")}</span>
               </header>
 

@@ -98,7 +98,7 @@
     "openNavigation": "Open navigation",
     "setDefault": "Set default",
     "picking": "Waiting for selection…",
-    "browse": "Browse…",
+    "browse": "Browse",
     "pickerFailed": "Could not open the folder picker: {{message}}"
   },
   "workspace": {

@@ -3,6 +3,7 @@ import { Box, ButtonGroup } from "@mui/material";
 
 const panelBackground = "var(--app-surface)";
 const panelBorder = "var(--app-border)";
+const activeButtonBorder = { borderColor: "primary.main", position: "relative", zIndex: 1 } as const;
 
 export function PanelSummary({ children }: { children: ReactNode }) {
   return (
@@ -21,7 +22,7 @@ export function PanelSummary({ children }: { children: ReactNode }) {
 
 export function PanelActionGroup({ labelledBy, children }: { labelledBy: string; children: ReactNode }) {
   return (
-    <ButtonGroup aria-labelledby={labelledBy} variant="outlined" color="inherit" size="small"
+    <ButtonGroup aria-labelledby={labelledBy} variant="outlined" color="inherit" size="small" disableFocusRipple
       sx={{
         flexShrink: 0, marginInlineStart: "auto", color: "text.secondary",
         backgroundColor: panelBackground,
@@ -29,8 +30,9 @@ export function PanelActionGroup({ labelledBy, children }: { labelledBy: string;
         "& .MuiButtonGroup-grouped": {
           minWidth: 36, height: 30, px: "6px", borderColor: panelBorder,
           "&.Mui-disabled": { borderColor: panelBorder },
+          "&:not(.Mui-disabled).Mui-focusVisible": activeButtonBorder,
           "@media (hover: hover)": {
-            "&:not(.Mui-disabled):hover": { borderColor: "primary.main", position: "relative", zIndex: 1 },
+            "&:not(.Mui-disabled):hover": activeButtonBorder,
           },
         },
         "& .MuiSvgIcon-root": { fontSize: 20 },

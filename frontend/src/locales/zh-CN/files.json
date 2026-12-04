@@ -98,7 +98,7 @@
     "openNavigation": "打开导航",
     "setDefault": "设为默认",
     "picking": "等待选择…",
-    "browse": "浏览…",
+    "browse": "浏览",
     "pickerFailed": "无法打开文件夹选择器：{{message}}"
   },
   "workspace": {

@@ -11,6 +11,7 @@ import {
   Button,
   ButtonBase,
   Checkbox,
+  IconButton,
   LinearProgress,
   Skeleton,
   Table,
@@ -26,7 +27,6 @@ import {
 import type { DirectoryListing, FileItem, StorageLocation } from "../../types";
 import { FileNameTooltip } from "../../components/FileNameTooltip";
 import { PanelActionGroup, PanelSummary } from "../../components/PanelHeadingControls";
-import { PanelIconButton } from "../../components/PanelIconButton";
 import { TableColumnResizeHandle, type ResizedTableColumns } from "../../components/TableColumnResizeHandle";
 import { useVirtualTable } from "../../hooks/useVirtualTable";
 import { VirtualTableSpacer } from "../../components/VirtualTableSpacer";
@@ -364,11 +364,23 @@ const FileBrowserRow = memo(function FileBrowserRow({ item, rowIndex, selected, 
         {showRename && onRename ? <Tooltip title={t("files:quickRename.title")} arrow>
           <span className="file-rename-action" onClick={(event) => event.stopPropagation()}
             onMouseDown={(event) => event.stopPropagation()}>
-            <PanelIconButton size="small" sx={{ width: 20, height: 20, p: 0, "& .MuiSvgIcon-root": { fontSize: 16 } }}
+            <IconButton
+              size="small"
+              disableTouchRipple
               aria-label={t("files:quickRename.editLabel", { name: item.name })}
-              disabled={disabled || renameDisabled} onClick={() => onRename(item.id)}>
-              <EditRoundedIcon fontSize="small" />
-            </PanelIconButton>
+              disabled={disabled || renameDisabled}
+              onClick={() => onRename(item.id)}
+              sx={{
+                width: 20,
+                height: 20,
+                p: 0,
+                color: "text.secondary",
+                "&:hover, &.Mui-focusVisible": { color: "primary.main", bgcolor: "transparent" },
+                "&:active": { bgcolor: "transparent" },
+              }}
+            >
+              <EditRoundedIcon sx={{ fontSize: 16 }} />
+            </IconButton>
           </span>
         </Tooltip> : onRename && <span className="file-rename-action" aria-hidden="true" />}
       </div>

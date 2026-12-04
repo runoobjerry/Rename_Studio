@@ -1,13 +1,10 @@
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import CloseIcon from "@mui/icons-material/Close";
-import FilterList from "@mui/icons-material/FilterList";
-import FilterListOff from "@mui/icons-material/FilterListOff";
 import SearchIcon from "@mui/icons-material/Search";
 import {
   Autocomplete,
   Box,
-  Button,
   Divider,
   FormControl,
   FormControlLabel,
@@ -15,12 +12,11 @@ import {
   IconButton,
   InputAdornment,
   OutlinedInput,
-  Popover,
   Radio,
   RadioGroup,
   TextField,
-  Tooltip,
 } from "@mui/material";
+import { FilterPopover } from "../../components/FilterPopover";
 
 const fileTypes = [
   { value: "all", labelKey: "files:filters.all" },
@@ -45,44 +41,17 @@ export function FileFilterMenu({ type, keyword, extensions, disabled = false,
   onTypeChange, onKeywordChange, onExtensionsChange }: FileFilterMenuProps) {
   const { t } = useTranslation();
   const id = useId();
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [inputValue, setInputValue] = useState("");
   const [invalidExtension, setInvalidExtension] = useState(false);
   const active = type !== "all" || keyword.trim().length > 0;
-  return <>
-    <Tooltip title={t("common:filterState", {
-      label: t("files:filterItems"), state: t(active ? "common:enabled" : "common:disabled"),
-    })} arrow>
-      <span>
-        <Button
-          id={`${id}-button`}
-          disabled={disabled}
-          aria-label={t("files:filterItems")}
-          aria-haspopup="dialog"
-          aria-expanded={Boolean(anchor)}
-          aria-controls={anchor ? `${id}-panel` : undefined}
-          onClick={(event) => setAnchor(event.currentTarget)}
-          sx={active ? { color: "primary.main" } : undefined}
-        >
-          {active ? <FilterList /> : <FilterListOff />}
-        </Button>
-      </span>
-    </Tooltip>
-    <Popover
-      anchorEl={anchor}
-      open={Boolean(anchor)}
-      onClose={() => setAnchor(null)}
-      anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-      transformOrigin={{ vertical: "top", horizontal: "right" }}
-      slotProps={{ paper: {
-        id: `${id}-panel`, role: "dialog", "aria-labelledby": `${id}-button`,
-        sx: { width: "max-content", maxWidth: "calc(100vw - 32px)", p: 1.5, mt: 0.5,
-          display: "grid", gridTemplateColumns: "minmax(0, max-content)", gap: 1,
-          border: 1, borderColor: "divider", backgroundImage: "none",
-          "& .MuiInputBase-root": { minHeight: 38, fontSize: 13 },
-          "& .MuiChip-root": { fontSize: 13 },
-        },
-      } }}
+  return (
+    <FilterPopover id={id} label={t("files:filterItems")} active={active} disabled={disabled}
+      paperSx={{
+        width: "max-content", maxWidth: "calc(100vw - 32px)",
+        display: "grid", gridTemplateColumns: "minmax(0, max-content)", gap: 1,
+        "& .MuiInputBase-root": { minHeight: 38, fontSize: 13 },
+        "& .MuiChip-root": { fontSize: 13 },
+      }}
     >
       <FormControl disabled={disabled}>
         <FormLabel id={`${id}-type`} sx={{ fontSize: 12, fontWeight: 700 }}>
@@ -162,6 +131,6 @@ export function FileFilterMenu({ type, keyword, extensions, disabled = false,
           </InputAdornment> : undefined}
         />
       </FormControl>
-    </Popover>
-  </>;
+    </FilterPopover>
+  );
 }

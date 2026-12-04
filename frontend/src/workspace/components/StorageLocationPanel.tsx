@@ -1,7 +1,7 @@
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { errorMessage } from "../../i18n/messages";
-import { Alert, Box, Button, IconButton } from "@mui/material";
+import { Alert, Box, Button, IconButton, Tooltip } from "@mui/material";
 import sidebarIcon from "../../assets/icons/ui/sidebar.svg";
 import { PanelActionGroup } from "../../components/PanelHeadingControls";
 import { LocationBreadcrumbs } from "../../features/files/LocationBreadcrumbs";
@@ -60,9 +60,13 @@ export function StorageLocationPanel({
               </Button>
             )}
             {supportsLocalPicker && (
-              <Button onClick={onBrowse} disabled={browseDisabled}>
-                {isPickingFolder ? t("files:location.picking") : t("files:location.browse")}
-              </Button>
+              <Tooltip title={t("storage:browse")} describeChild>
+                <span>
+                  <Button onClick={onBrowse} disabled={browseDisabled}>
+                    {isPickingFolder ? t("files:location.picking") : t("files:location.browse")}
+                  </Button>
+                </span>
+              </Tooltip>
             )}
           </PanelActionGroup>
         )}

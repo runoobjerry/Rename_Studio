@@ -60,7 +60,14 @@ export function SettingsPage({ preference, onPreferenceChange, onBack, executing
   return (
     <Box component="section" aria-label={t("title")} sx={{ width: "100%", maxWidth: 900, mx: "auto", py: 1 }}>
       <Button startIcon={<ArrowBackRoundedIcon />} onClick={onBack}
-        sx={{ mb: 2, color: "text.secondary", "& .MuiButton-startIcon": { ml: 0 } }}>{t("back")}</Button>
+        sx={(theme) => ({
+          mb: 2,
+          color: "text.secondary",
+          "& .MuiButton-startIcon": { ml: 0 },
+          ...(theme.palette.mode === "dark" && {
+            "@media (hover: hover)": { "&:hover": { backgroundColor: "var(--app-item-hover)" } },
+          }),
+        })}>{t("back")}</Button>
       <Stack spacing={3}>
         <Box component="section" aria-labelledby="general-settings-title">
           <Typography id="general-settings-title" component="h2" variant="subtitle1" sx={{ mb: 1.25, fontWeight: 600 }}>{t("general")}</Typography>
