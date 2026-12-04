@@ -28,12 +28,12 @@
 
 - **地址与来源锁定**：发布模式固定监听 `127.0.0.1:8000`，并将 `FRONTEND_ORIGIN` 锁定为 `http://localhost:8000`、`STORAGE_REDIRECT_URI` 锁定为 `http://localhost:8000/auth/storage/callback`，以满足浏览器扩展来源校验与云盘 OAuth 回调要求。
 - **数据目录与配置**：未传入 `--data-dir` 且未设置 `RENAME_STUDIO_DATA_DIR` 时，Windows / Linux 发布版默认以可执行文件所在目录为数据目录，macOS 发布版（包括 `.app` 与终端调试运行）默认使用 `~/Library/Application Support/Rename Studio`，读取 `settings.json` 与可选的 `.env`、`cache.toml`、`providers/*.toml`，并将运行会话与日志写入同级 `.runtime/` 目录。目录缓存仅存放在进程内存中，不写入磁盘。
-- **重复启动复用**：若 `127.0.0.1:8000` 已被占用，程序会结合 `.runtime/session.json` 绕过系统代理探测 `/api/health` 与 `/` 的 `X-Rename-Studio-Instance` 响应头。确认端口属于当前数据目录的运行中实例时，直接打开 `http://localhost:8000` 后退出且不新增托盘图标；若端口被其他程序占用或配置无效，Windows 发布版弹出原生错误对话框展示错误原因与日志目录指引，终端模式则输出错误并在交互式终端等待按回车关闭。
+- **重复启动复用**：若 `127.0.0.1:8000` 已被占用，程序会结合 `.runtime/session.json` 绕过系统代理探测 `/api/health` 与 `/` 的 `X-Rename-Studio-Instance` 响应头。确认端口属于当前数据目录的运行中实例时，直接打开 `http://localhost:8000` 后退出且不新增托盘图标；若端口被其他程序占用或配置无效，Windows 与 macOS 发布版均会弹出原生错误对话框展示排查提示与原始错误信息（日志目录存在时支持直接打开），终端模式则输出错误并在交互式终端等待按回车关闭。
 - **安全退出**：收到退出信号后，服务停止接收新的重命名请求，等待已发出的写入与核对完成，随后关闭存储驱动并删除 `.runtime/session.json`。
 
 ## 查看日志
 
-Windows 发布版与 macOS `.app` 均无终端窗口：Windows 排查问题可直接查看可执行文件同级 `.runtime/logs/` 下的 `app.log`（启动失败时会弹出原生错误对话框提示原因与日志路径）；macOS 可直接查看 `~/Library/Application Support/Rename Studio/.runtime/logs/` 下的 `app.log`。终端启动模式（Linux 及调试终端）下，启动失败的错误会直接输出至终端，服务就绪后会显示当前版本、页面地址 `http://localhost:8000`、本次 `app.log` 路径及安全退出提示。
+Windows 发布版与 macOS `.app` 均无终端窗口，启动失败时会弹出原生错误对话框展示排查提示与原始错误信息，日志目录存在时可直接点击打开。排查问题时，Windows 可查看可执行文件同级 `.runtime/logs/` 下的 `app.log`，macOS 可查看 `~/Library/Application Support/Rename Studio/.runtime/logs/` 下的 `app.log`。终端启动模式（Linux 及调试终端）下，启动失败的错误会直接输出至终端，服务就绪后会显示当前版本、页面地址 `http://localhost:8000`、本次 `app.log` 路径及安全退出提示。
 
 ### 日志内容
 

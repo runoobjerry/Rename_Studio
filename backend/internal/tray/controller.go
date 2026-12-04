@@ -1,7 +1,7 @@
 package tray
 
 import (
-	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -21,9 +21,8 @@ type Labels struct {
 	OpenWebUI     string
 	Quit          string
 	ErrorTitle    string
-	ErrorIntro    string
 	ErrorGuidance string
-	LogDirPrefix  string
+	OpenLogDir    string
 }
 
 // IsChinesePrimaryLangID reports whether a Win32 LANGID has LANG_CHINESE as its
@@ -39,41 +38,45 @@ func LabelsForChinese(isChinese bool) Labels {
 			OpenWebUI:     "打开 WebUI",
 			Quit:          "退出",
 			ErrorTitle:    "Rename Studio 启动失败",
-			ErrorIntro:    "无法启动 Rename Studio：",
 			ErrorGuidance: "请检查端口 8000 是否被其他程序占用，或确认配置文件有效后重试。",
-			LogDirPrefix:  "日志目录：",
+			OpenLogDir:    "打开日志目录",
 		}
 	}
 	return Labels{
 		OpenWebUI:     "Open WebUI",
 		Quit:          "Quit",
 		ErrorTitle:    "Rename Studio Failed to Start",
-		ErrorIntro:    "Unable to start Rename Studio:",
 		ErrorGuidance: "Check whether port 8000 is in use by another program or verify your configuration, then try again.",
-		LogDirPrefix:  "Log directory: ",
+		OpenLogDir:    "Open Log Folder",
 	}
 }
 
-// FormatStartupErrorMessage builds the native error dialog body with both the
-// underlying error and concrete recovery guidance.
-func FormatStartupErrorMessage(isChinese bool, err error, logDir string) string {
+// FormatStartupErrorMessage builds the native error dialog body with recovery
+// guidance first, followed by the underlying error message.
+func FormatStartupErrorMessage(isChinese bool, err error) string {
 	labels := LabelsForChinese(isChinese)
 	reason := ""
 	if err != nil {
 		reason = strings.TrimSpace(err.Error())
 	}
-	var b strings.Builder
-	b.WriteString(labels.ErrorIntro)
-	if reason != "" {
-		b.WriteString("\n")
-		b.WriteString(reason)
+	if reason == "" {
+		return labels.ErrorGuidance
 	}
-	b.WriteString("\n\n")
-	b.WriteString(labels.ErrorGuidance)
-	if trimmedDir := strings.TrimSpace(logDir); trimmedDir != "" {
-		fmt.Fprintf(&b, "\n%s%s", labels.LogDirPrefix, trimmedDir)
+	return labels.ErrorGuidance + "\n\n" + reason
+}
+
+// ExistingLogDir returns a trimmed log directory path if it currently exists on
+// disk as a directory, or an empty string otherwise.
+func ExistingLogDir(logDir string) string {
+	trimmed := strings.TrimSpace(logDir)
+	if trimmed == "" {
+		return ""
 	}
-	return b.String()
+	info, err := os.Stat(trimmed)
+	if err != nil || !info.IsDir() {
+		return ""
+	}
+	return trimmed
 }
 
 // ControllerOptions configures tray interaction callbacks and click debouncing.

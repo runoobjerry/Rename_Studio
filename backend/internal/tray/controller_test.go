@@ -2,7 +2,8 @@ package tray
 
 import (
 	"errors"
-	"strings"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -84,28 +85,50 @@ func TestLocalizationAndStartupErrorMessage(t *testing.T) {
 	}
 
 	zh := LabelsForChinese(true)
-	if zh.OpenWebUI != "打开 WebUI" || zh.Quit != "退出" {
-		t.Fatalf("unexpected Chinese menu labels: %+v", zh)
+	if zh.OpenWebUI != "打开 WebUI" || zh.Quit != "退出" || zh.OpenLogDir != "打开日志目录" {
+		t.Fatalf("unexpected Chinese labels: %+v", zh)
 	}
 	en := LabelsForChinese(false)
-	if en.OpenWebUI != "Open WebUI" || en.Quit != "Quit" {
-		t.Fatalf("unexpected English menu labels: %+v", en)
+	if en.OpenWebUI != "Open WebUI" || en.Quit != "Quit" || en.OpenLogDir != "Open Log Folder" {
+		t.Fatalf("unexpected English labels: %+v", en)
 	}
 
 	sampleErr := errors.New("listen 127.0.0.1:8000: bind failed")
-	logDir := `C:\Apps\Rename_Studio\.runtime\logs`
 
-	zhBody := FormatStartupErrorMessage(true, sampleErr, logDir)
-	for _, want := range []string{zh.ErrorIntro, sampleErr.Error(), zh.ErrorGuidance, logDir} {
-		if !strings.Contains(zhBody, want) {
-			t.Fatalf("Chinese error message missing %q:\n%s", want, zhBody)
-		}
+	zhBody := FormatStartupErrorMessage(true, sampleErr)
+	wantZh := zh.ErrorGuidance + "\n\n" + sampleErr.Error()
+	if zhBody != wantZh {
+		t.Fatalf("Chinese error message = %q, want %q", zhBody, wantZh)
 	}
 
-	enBody := FormatStartupErrorMessage(false, sampleErr, logDir)
-	for _, want := range []string{en.ErrorIntro, sampleErr.Error(), en.ErrorGuidance, logDir} {
-		if !strings.Contains(enBody, want) {
-			t.Fatalf("English error message missing %q:\n%s", want, enBody)
-		}
+	enBody := FormatStartupErrorMessage(false, sampleErr)
+	wantEn := en.ErrorGuidance + "\n\n" + sampleErr.Error()
+	if enBody != wantEn {
+		t.Fatalf("English error message = %q, want %q", enBody, wantEn)
+	}
+
+	if got := FormatStartupErrorMessage(true, nil); got != zh.ErrorGuidance {
+		t.Fatalf("nil error message = %q, want %q", got, zh.ErrorGuidance)
+	}
+}
+
+func TestExistingLogDir(t *testing.T) {
+	dir := t.TempDir()
+	if got := ExistingLogDir(" " + dir + " "); got != dir {
+		t.Fatalf("ExistingLogDir(existing dir) = %q, want %q", got, dir)
+	}
+
+	filePath := filepath.Join(dir, "app.log")
+	if err := os.WriteFile(filePath, []byte("log"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ExistingLogDir(filePath); got != "" {
+		t.Fatalf("ExistingLogDir(file) = %q, want empty", got)
+	}
+	if got := ExistingLogDir(filepath.Join(dir, "missing")); got != "" {
+		t.Fatalf("ExistingLogDir(missing) = %q, want empty", got)
+	}
+	if got := ExistingLogDir("   "); got != "" {
+		t.Fatalf("ExistingLogDir(blank) = %q, want empty", got)
 	}
 }

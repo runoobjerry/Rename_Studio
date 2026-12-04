@@ -4,6 +4,7 @@ package tray
 
 import (
 	"cmp"
+	"encoding/binary"
 	"fmt"
 	"runtime"
 	"sync"
@@ -44,11 +45,11 @@ const (
 	uxthemeOrdinalFlushMenuThemes     = 136
 	preferredAppModeAllowDark         = 1
 	win10DarkModeMinBuild             = 17763
-	wmLButtonUp       = 0x0202
-	wmRButtonUp       = 0x0205
-	wmApp             = 0x8000
-	wmTrayCallback    = wmApp + 1
-	wmTrayStop        = wmApp + 2
+	wmLButtonUp                       = 0x0202
+	wmRButtonUp                       = 0x0205
+	wmApp                             = 0x8000
+	wmTrayCallback                    = wmApp + 1
+	wmTrayStop                        = wmApp + 2
 
 	mfString    = 0x0000
 	mfGrayed    = 0x0001
@@ -66,8 +67,15 @@ const (
 	mbSetForeground = 0x00010000
 	mbTopmost       = 0x00040000
 
-	cmdOpenWebUI = 1001
-	cmdQuit      = 1002
+	tdfAllowDialogCancellation = 0x0008
+	tdcbfOKButton              = 0x0001
+	tdErrorIcon                = uintptr(0xFFFE) // MAKEINTRESOURCEW(-2)
+	idOK                       = 1
+	swShowNormal               = 1
+
+	cmdOpenWebUI  = 1001
+	cmdQuit       = 1002
+	cmdOpenLogDir = 1003
 )
 
 type wndClassExW struct {
@@ -121,6 +129,7 @@ var (
 	kernel32Tray = windows.NewLazySystemDLL("kernel32.dll")
 	user32Tray   = windows.NewLazySystemDLL("user32.dll")
 	shell32Tray  = windows.NewLazySystemDLL("shell32.dll")
+	comctl32Tray = windows.NewLazySystemDLL("comctl32.dll")
 	uxthemeTray  = windows.NewLazySystemDLL("uxtheme.dll")
 
 	procGetModuleHandleW         = kernel32Tray.NewProc("GetModuleHandleW")
@@ -151,6 +160,9 @@ var (
 	procMessageBoxW            = user32Tray.NewProc("MessageBoxW")
 
 	procShellNotifyIconW = shell32Tray.NewProc("Shell_NotifyIconW")
+	procShellExecuteW    = shell32Tray.NewProc("ShellExecuteW")
+
+	procTaskDialogIndirect = comctl32Tray.NewProc("TaskDialogIndirect")
 
 	getTrayProcCB = sync.OnceValue(func() uintptr {
 		return syscall.NewCallback(trayWndProc)
@@ -263,14 +275,89 @@ func (h *Handle) Close() {
 	})
 }
 
-// ShowStartupError displays a native Windows error dialog with the startup
-// error and recovery guidance.
+// ShowStartupError displays a native Windows error dialog with recovery guidance,
+// the raw startup error, and an optional button to open the log directory.
 func ShowStartupError(err error, logDir string) {
 	isChinese := IsChinesePrimaryLangID(getUserDefaultUILanguage())
 	labels := LabelsForChinese(isChinese)
-	body := FormatStartupErrorMessage(isChinese, err, logDir)
+	body := FormatStartupErrorMessage(isChinese, err)
+	validLogDir := ExistingLogDir(logDir)
 
-	titlePtr, titleErr := windows.UTF16PtrFromString(labels.ErrorTitle)
+	if pressed, ok := showStartupTaskDialog(labels, body, validLogDir != ""); ok {
+		if pressed == cmdOpenLogDir && validLogDir != "" {
+			openLogDirectory(validLogDir)
+		}
+		return
+	}
+	showStartupMessageBox(labels.ErrorTitle, body)
+}
+
+func showStartupTaskDialog(labels Labels, body string, canOpenLogDir bool) (int32, bool) {
+	if procTaskDialogIndirect.Find() != nil {
+		return 0, false
+	}
+
+	windowTitlePtr, err := windows.UTF16PtrFromString("Rename Studio")
+	if err != nil {
+		return 0, false
+	}
+	titlePtr, err := windows.UTF16PtrFromString(labels.ErrorTitle)
+	if err != nil {
+		return 0, false
+	}
+	bodyPtr, err := windows.UTF16PtrFromString(body)
+	if err != nil {
+		return 0, false
+	}
+
+	var openLogPtr *uint16
+	var buttonBuf []byte
+	var cButtons uint32
+	var pButtons uintptr
+	if canOpenLogDir {
+		openLogPtr, err = windows.UTF16PtrFromString(labels.OpenLogDir)
+		if err == nil {
+			buttonBuf = packTaskDialogButton(cmdOpenLogDir, uintptr(unsafe.Pointer(openLogPtr)))
+			cButtons = 1
+			pButtons = uintptr(unsafe.Pointer(&buttonBuf[0]))
+		}
+	}
+
+	cfgBuf := packTaskDialogConfig(taskDialogConfigParams{
+		flags:           tdfAllowDialogCancellation,
+		commonButtons:   tdcbfOKButton,
+		windowTitle:     uintptr(unsafe.Pointer(windowTitlePtr)),
+		mainIcon:        tdErrorIcon,
+		mainInstruction: uintptr(unsafe.Pointer(titlePtr)),
+		content:         uintptr(unsafe.Pointer(bodyPtr)),
+		cButtons:        cButtons,
+		pButtons:        pButtons,
+		defaultButton:   idOK,
+	})
+
+	var pressed int32
+	r1, _, _ := procTaskDialogIndirect.Call(
+		uintptr(unsafe.Pointer(&cfgBuf[0])),
+		uintptr(unsafe.Pointer(&pressed)),
+		0,
+		0,
+	)
+
+	runtime.KeepAlive(windowTitlePtr)
+	runtime.KeepAlive(titlePtr)
+	runtime.KeepAlive(bodyPtr)
+	runtime.KeepAlive(openLogPtr)
+	runtime.KeepAlive(buttonBuf)
+	runtime.KeepAlive(cfgBuf)
+
+	if r1 != 0 {
+		return 0, false
+	}
+	return pressed, true
+}
+
+func showStartupMessageBox(title, body string) {
+	titlePtr, titleErr := windows.UTF16PtrFromString(title)
 	bodyPtr, bodyErr := windows.UTF16PtrFromString(body)
 	if titleErr != nil || bodyErr != nil {
 		return
@@ -281,6 +368,99 @@ func ShowStartupError(err error, logDir string) {
 		uintptr(unsafe.Pointer(titlePtr)),
 		mbOK|mbIconError|mbSetForeground|mbTopmost,
 	)
+}
+
+func openLogDirectory(dir string) {
+	verbPtr, err := windows.UTF16PtrFromString("open")
+	if err != nil {
+		return
+	}
+	dirPtr, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return
+	}
+	_, _, _ = procShellExecuteW.Call(
+		0,
+		uintptr(unsafe.Pointer(verbPtr)),
+		uintptr(unsafe.Pointer(dirPtr)),
+		0,
+		0,
+		swShowNormal,
+	)
+	runtime.KeepAlive(verbPtr)
+	runtime.KeepAlive(dirPtr)
+}
+
+type taskDialogConfigParams struct {
+	flags           uint32
+	commonButtons   uint32
+	windowTitle     uintptr
+	mainIcon        uintptr
+	mainInstruction uintptr
+	content         uintptr
+	cButtons        uint32
+	pButtons        uintptr
+	defaultButton   int32
+}
+
+type packedWriter struct {
+	buf []byte
+}
+
+func (w *packedWriter) putUint32(v uint32) {
+	w.buf = binary.LittleEndian.AppendUint32(w.buf, v)
+}
+
+func (w *packedWriter) putInt32(v int32) {
+	w.putUint32(uint32(v))
+}
+
+func (w *packedWriter) putUintptr(v uintptr) {
+	if unsafe.Sizeof(uintptr(0)) == 8 {
+		w.buf = binary.LittleEndian.AppendUint64(w.buf, uint64(v))
+		return
+	}
+	w.buf = binary.LittleEndian.AppendUint32(w.buf, uint32(v))
+}
+
+// packTaskDialogButton encodes a 1-byte-packed TASKDIALOG_BUTTON structure.
+func packTaskDialogButton(id int32, textPtr uintptr) []byte {
+	w := packedWriter{buf: make([]byte, 0, 4+int(unsafe.Sizeof(uintptr(0))))}
+	w.putInt32(id)
+	w.putUintptr(textPtr)
+	return w.buf
+}
+
+// packTaskDialogConfig encodes a 1-byte-packed TASKDIALOGCONFIG structure
+// (160 bytes on 64-bit Windows, 96 bytes on 32-bit Windows).
+func packTaskDialogConfig(p taskDialogConfigParams) []byte {
+	size := uint32(32 + 16*int(unsafe.Sizeof(uintptr(0))))
+	w := packedWriter{buf: make([]byte, 0, size)}
+	w.putUint32(size)               // cbSize
+	w.putUintptr(0)                 // hwndParent
+	w.putUintptr(0)                 // hInstance
+	w.putUint32(p.flags)            // dwFlags
+	w.putUint32(p.commonButtons)    // dwCommonButtons
+	w.putUintptr(p.windowTitle)     // pszWindowTitle
+	w.putUintptr(p.mainIcon)        // pszMainIcon
+	w.putUintptr(p.mainInstruction) // pszMainInstruction
+	w.putUintptr(p.content)         // pszContent
+	w.putUint32(p.cButtons)         // cButtons
+	w.putUintptr(p.pButtons)        // pButtons
+	w.putInt32(p.defaultButton)     // nDefaultButton
+	w.putUint32(0)                  // cRadioButtons
+	w.putUintptr(0)                 // pRadioButtons
+	w.putInt32(0)                   // nDefaultRadioButton
+	w.putUintptr(0)                 // pszVerificationText
+	w.putUintptr(0)                 // pszExpandedInformation
+	w.putUintptr(0)                 // pszExpandedControlText
+	w.putUintptr(0)                 // pszCollapsedControlText
+	w.putUintptr(0)                 // pszFooterIcon
+	w.putUintptr(0)                 // pszFooter
+	w.putUintptr(0)                 // pfCallback
+	w.putUintptr(0)                 // lpCallbackData
+	w.putUint32(0)                  // cxWidth
+	return w.buf
 }
 
 func runTrayLoop(tooltip string, ctrl *Controller, started chan<- trayStartResult, done chan<- struct{}) {
