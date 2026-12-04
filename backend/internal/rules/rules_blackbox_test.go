@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
@@ -241,6 +242,14 @@ func TestGoNativeValidationDiagnostics(t *testing.T) {
 }
 
 func TestNativeUnicode17(t *testing.T) {
+	major, _, _ := strings.Cut(unicode.Version, ".")
+	v, err := strconv.Atoi(major)
+	if err != nil {
+		t.Fatalf("parse unicode.Version %q: %v", unicode.Version, err)
+	}
+	if v < 17 {
+		t.Skipf("requires stdlib Unicode 17+ (Go 1.27+); current unicode.Version is %s", unicode.Version)
+	}
 	r, err := rules.NewRegistry()
 	if err != nil {
 		t.Fatal(err)
