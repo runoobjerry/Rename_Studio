@@ -18,14 +18,17 @@ import (
 )
 
 const (
-	trayIconID      = 1
-	idiApplication  = 32512
-	imageIcon       = 1
-	lrDefaultColor  = 0x0000
-	lrShared        = 0x8000
-	smCXSmIcon      = 49
-	smCYSmIcon      = 50
-	defaultIconSize = 16
+	trayIconID        = 1
+	idiApplication    = 32512
+	imageIcon         = 1
+	lrDefaultColor    = 0x0000
+	lrShared          = 0x8000
+	smCXIcon          = 11
+	smCYIcon          = 12
+	smCXSmIcon        = 49
+	smCYSmIcon        = 50
+	defaultIconSize   = 32
+	defaultSmIconSize = 16
 
 	nimAdd     = 0x00000000
 	nimDelete  = 0x00000002
@@ -40,6 +43,9 @@ const (
 	wmEndSession      = 0x0016
 	wmSettingChange   = 0x001A
 	wmContextMenu     = 0x007B
+	wmSetIcon         = 0x0080
+	iconSmall         = 0
+	iconBig           = 1
 
 	uxthemeOrdinalSetPreferredAppMode = 135
 	uxthemeOrdinalFlushMenuThemes     = 136
@@ -70,7 +76,9 @@ const (
 	tdfAllowDialogCancellation = 0x0008
 	tdcbfOKButton              = 0x0001
 	tdErrorIcon                = uintptr(0xFFFE) // MAKEINTRESOURCEW(-2)
+	tdnCreated                 = 0
 	idOK                       = 1
+	startupErrorDialogWidthDLU = 280
 	swShowNormal               = 1
 
 	cmdOpenWebUI  = 1001
@@ -144,6 +152,7 @@ var (
 	procTranslateMessage       = user32Tray.NewProc("TranslateMessage")
 	procDispatchMessageW       = user32Tray.NewProc("DispatchMessageW")
 	procPostMessageW           = user32Tray.NewProc("PostMessageW")
+	procSendMessageW           = user32Tray.NewProc("SendMessageW")
 	procPostQuitMessage        = user32Tray.NewProc("PostQuitMessage")
 	procRegisterWindowMessageW = user32Tray.NewProc("RegisterWindowMessageW")
 	procLoadImageW             = user32Tray.NewProc("LoadImageW")
@@ -166,6 +175,9 @@ var (
 
 	getTrayProcCB = sync.OnceValue(func() uintptr {
 		return syscall.NewCallback(trayWndProc)
+	})
+	getTaskDialogIconCB = sync.OnceValue(func() uintptr {
+		return syscall.NewCallback(taskDialogIconCallback)
 	})
 	classSeq atomic.Uint64
 
@@ -333,6 +345,8 @@ func showStartupTaskDialog(labels Labels, body string, canOpenLogDir bool) (int3
 		cButtons:        cButtons,
 		pButtons:        pButtons,
 		defaultButton:   idOK,
+		callback:        getTaskDialogIconCB(),
+		cxWidth:         startupErrorDialogWidthDLU,
 	})
 
 	var pressed int32
@@ -391,6 +405,20 @@ func openLogDirectory(dir string) {
 	runtime.KeepAlive(dirPtr)
 }
 
+func taskDialogIconCallback(hwnd windows.HWND, notification uint32, _, _, _ uintptr) uintptr {
+	if notification != tdnCreated {
+		return 0
+	}
+	hInst := getModuleHandle()
+	if h := loadSharedEmbeddedIcon(hInst, smCXSmIcon, smCYSmIcon, defaultSmIconSize); h != 0 {
+		_, _, _ = procSendMessageW.Call(uintptr(hwnd), wmSetIcon, iconSmall, uintptr(h))
+	}
+	if h := loadSharedEmbeddedIcon(hInst, smCXIcon, smCYIcon, defaultIconSize); h != 0 {
+		_, _, _ = procSendMessageW.Call(uintptr(hwnd), wmSetIcon, iconBig, uintptr(h))
+	}
+	return 0
+}
+
 type taskDialogConfigParams struct {
 	flags           uint32
 	commonButtons   uint32
@@ -401,6 +429,8 @@ type taskDialogConfigParams struct {
 	cButtons        uint32
 	pButtons        uintptr
 	defaultButton   int32
+	callback        uintptr
+	cxWidth         uint32
 }
 
 type packedWriter struct {
@@ -457,9 +487,9 @@ func packTaskDialogConfig(p taskDialogConfigParams) []byte {
 	w.putUintptr(0)                 // pszCollapsedControlText
 	w.putUintptr(0)                 // pszFooterIcon
 	w.putUintptr(0)                 // pszFooter
-	w.putUintptr(0)                 // pfCallback
+	w.putUintptr(p.callback)        // pfCallback
 	w.putUintptr(0)                 // lpCallbackData
-	w.putUint32(0)                  // cxWidth
+	w.putUint32(p.cxWidth)          // cxWidth
 	return w.buf
 }
 
@@ -709,39 +739,49 @@ func registerTaskbarCreatedMessage() uint32 {
 	return uint32(r1)
 }
 
-func smallIconSize() (int32, int32) {
+func iconMetricSize(cxMetric, cyMetric, fallback int32) (int32, int32) {
 	if procGetDpiForSystem.Find() == nil && procGetSystemMetricsForDpi.Find() == nil {
 		dpi, _, _ := procGetDpiForSystem.Call()
 		if dpi > 0 {
-			cx, _, _ := procGetSystemMetricsForDpi.Call(smCXSmIcon, dpi)
-			cy, _, _ := procGetSystemMetricsForDpi.Call(smCYSmIcon, dpi)
+			cx, _, _ := procGetSystemMetricsForDpi.Call(uintptr(cxMetric), dpi)
+			cy, _, _ := procGetSystemMetricsForDpi.Call(uintptr(cyMetric), dpi)
 			if int32(cx) > 0 && int32(cy) > 0 {
 				return int32(cx), int32(cy)
 			}
 		}
 	}
-	cx, _, _ := procGetSystemMetrics.Call(smCXSmIcon)
-	cy, _, _ := procGetSystemMetrics.Call(smCYSmIcon)
+	cx, _, _ := procGetSystemMetrics.Call(uintptr(cxMetric))
+	cy, _, _ := procGetSystemMetrics.Call(uintptr(cyMetric))
 	if int32(cx) > 0 && int32(cy) > 0 {
 		return int32(cx), int32(cy)
 	}
-	return defaultIconSize, defaultIconSize
+	return fallback, fallback
+}
+
+func loadEmbeddedIcon(hInst windows.Handle, cx, cy int32, flags uintptr) windows.Handle {
+	if hInst == 0 {
+		return 0
+	}
+	r1, _, _ := procLoadImageW.Call(
+		uintptr(hInst),
+		idiApplication,
+		imageIcon,
+		uintptr(cx),
+		uintptr(cy),
+		flags,
+	)
+	return windows.Handle(r1)
+}
+
+func loadSharedEmbeddedIcon(hInst windows.Handle, cxMetric, cyMetric, fallback int32) windows.Handle {
+	cx, cy := iconMetricSize(cxMetric, cyMetric, fallback)
+	return loadEmbeddedIcon(hInst, cx, cy, lrShared)
 }
 
 func loadTrayIcon(hInst windows.Handle) (windows.Handle, bool) {
-	cx, cy := smallIconSize()
-	if hInst != 0 {
-		r1, _, _ := procLoadImageW.Call(
-			uintptr(hInst),
-			idiApplication,
-			imageIcon,
-			uintptr(cx),
-			uintptr(cy),
-			lrDefaultColor,
-		)
-		if r1 != 0 {
-			return windows.Handle(r1), true
-		}
+	cx, cy := iconMetricSize(smCXSmIcon, smCYSmIcon, defaultSmIconSize)
+	if hIcon := loadEmbeddedIcon(hInst, cx, cy, lrDefaultColor); hIcon != 0 {
+		return hIcon, true
 	}
 	r1, _, _ := procLoadImageW.Call(
 		0,
