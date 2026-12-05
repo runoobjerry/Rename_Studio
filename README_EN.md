@@ -1,7 +1,7 @@
 <div align="center">
   <img src="extensions/browser/icons/brand/brand-mark-128.png" alt="Rename Studio Logo" width="96" />
   <h1>Rename Studio</h1>
-  <p>A cross-platform WebUI for batch file renaming across local folders, OneDrive Personal, and Google Drive "My Drive"</p>
+  <p>A cross-platform WebUI application for batch formatted file renaming across local and cloud files</p>
 
   <p>
     <a href="https://github.com/runoobjerry/Rename_Studio/releases/tag/v1.0.0-alpha4"><img src="https://img.shields.io/badge/Version-v1.0.0--alpha4-10B981?style=flat-square&logo=github&logoColor=white" alt="Version v1.0.0-alpha4" /></a>
@@ -28,10 +28,16 @@ Sections: [Features](#features) · [Compatibility](#compatibility) · [Quick Sta
 
 ## Features
 
-- **Local & Cloud Support**: Supports independent configuration and authorization across multiple connections for local folders, OneDrive Personal, and Google Drive "My Drive".
-- **Batch & Single Rename**: Supports rule-chain batch renaming and quick single-item renaming with execution locking isolated by connection and resource.
-- **Custom Rule Chains**: Supports Padding, Replace, Remove, Insert, Delete, Case, Serialize, and Custom rules applied in the order defined in the editor.
-- **Preview & Pre-Write Verification**: Provides live rename previews and verifies directory state, filename validity, and naming conflicts before batch execution.
+### Cloud Storage Support
+
+Currently supports the following third-party cloud drives, with multiple accounts able to be authorized and configured:
+
+- OneDrive Personal
+- Google Drive
+
+### Custom Rule Chains
+
+Currently supports Padding, Replace, Remove, Insert, Delete, Case, Serialize, and Custom input naming rules, which can be reordered and combined in the editor.
 
 ## Compatibility
 
@@ -39,7 +45,6 @@ Sections: [Features](#features) · [Compatibility](#compatibility) · [Quick Sta
 | --- | --- |
 | Browser | Chrome 117+, Edge 121+, Firefox 121+, Safari 17.0+ (macOS) |
 | Platform | Windows x64 (`windows/amd64`), macOS Apple Silicon (`darwin/arm64`); other architectures and operating systems require building and verifying from source |
-| Network | Local file operations work offline; cloud authorization and directory operations require an internet connection |
 
 > Minimum browser versions are based on the [MUI 9 supported browsers](https://mui.com/material-ui/migration/upgrade-to-v9/#supported-browsers-and-versions) and modern browser APIs used by the project.
 
@@ -47,39 +52,28 @@ Sections: [Features](#features) · [Compatibility](#compatibility) · [Quick Sta
 
 Release packages provide a single standalone executable with embedded frontend assets, requiring no additional runtime installation.
 
-### 1. Download & Install
+### Download & Install
 
-1. Download the release package for your platform from [GitHub Releases](https://github.com/runoobjerry/Rename_Studio/releases) (`Rename_Studio-v...-windows-amd64.zip` for Windows, or `Rename_Studio-v...-darwin-arm64.dmg` for macOS; the auto-generated GitHub Source code ZIP does not include built frontend assets).
+1. Download the release package for your platform from [GitHub Releases](https://github.com/runoobjerry/Rename_Studio/releases)
 2. **Windows**: Extract the full ZIP archive into a writable directory (contains `Rename Studio.exe`).
 3. **macOS** (macOS 12.0+): Open the `.dmg` image and drag `Rename Studio.app` into `Applications`.
 
-### 2. Launch
+### Launch
 
-- **Windows**: Double-click `Rename Studio.exe`. The backend runs in the background without opening a terminal window, and a system tray icon appears (left-click to open WebUI; right-click for **Open WebUI** and **Quit**). For debug logs, run `& '.\Rename Studio.exe' --debug` in PowerShell and inspect `app.log` under `.runtime/logs/`.
+- **Windows**: Double-click `Rename Studio.exe` to launch. The backend runs persistently in the background, and a system tray icon appears (click the icon to open the WebUI).
 
-- **macOS**: Double-click `Rename Studio.app`. The backend runs in the background without opening a Terminal window, and a menu bar icon appears with **Open WebUI** and **Quit** actions.
+- **macOS**: Double-click `Rename Studio.app` to launch. The backend runs persistently in the background, and an application icon appears in the top menu bar.
 
-Once ready on `127.0.0.1:8000`, the application automatically opens your default browser at `http://localhost:8000`. Launching the app again while an instance is already running brings up the browser page directly without reporting a port conflict.
+When `127.0.0.1:8000` is available, the application automatically opens your default browser at `http://localhost:8000`. Launching the app again while an instance is already running brings up the browser page directly.
 
-### 3. Safe Shutdown & Upgrade
+### Safe Shutdown & Upgrade
 
 - **Safe Shutdown**: On Windows, right-click the system tray icon and choose **Quit**; on macOS, click the menu bar icon and choose **Quit**. Before shutting down, the application waits for in-flight rename writes and state persistence to finish. Closing the browser tab does not stop the backend service.
-- **Data & Upgrades**: On Windows, `settings.json` and `.runtime/logs/` are stored alongside the executable by default; on macOS, the `.app` stores them in `~/Library/Application Support/Rename Studio`. To upgrade, safely shut down the running instance and replace the app or executable while keeping your existing configuration.
-
-### 4. Common Launch Flags
-
-| Flag | Description |
-| --- | --- |
-| `--debug` | Record `DEBUG`-level diagnostic logs |
-| `--no-log` | Disable file logging (cannot be combined with `--debug`) |
-| `--no-browser` | Do not automatically open the default browser when ready |
-| `--data-dir <dir>` | Specify the directory for configuration and `.runtime` logs |
-
-For more details on runtime boundaries, single-instance behavior, and logging, see [Launcher & Logging](docs/LAUNCHER.md) (in Chinese).
+- **Data & Upgrades**: On Windows, `settings.json` and `.runtime/logs/` are stored alongside the executable by default; on macOS, the `.app` stores them in `~/Library/Application Support/Rename Studio`. To upgrade, safely shut down the running instance and replace the app or executable.
 
 ## Development & Documentation
 
-- Environment setup, Go checks, single-binary packaging, and full-stack local development: [Development & Release](docs/DEVELOPMENT.md) and [Launcher & Logging](docs/LAUNCHER.md) (in Chinese).
+- Environment setup, runtime checks, binary builds, and release workflows: [Development & Release](docs/DEVELOPMENT.md) and [Launcher & Logging](docs/LAUNCHER.md) (in Chinese).
 - System architecture, backend architecture, HTTP contracts, testing guides, and browser extension documentation: [Documentation Index](docs/README.md) (in Chinese).
 - Browser extension installation and usage: [Browser Extension README](docs/browser-extensions/README.md) (in Chinese).
 - AI agent collaboration rules: [AGENTS.md](AGENTS.md) (in Chinese).

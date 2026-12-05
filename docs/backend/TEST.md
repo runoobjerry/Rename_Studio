@@ -44,7 +44,7 @@
 | 本地目录选择与文件边界 | 在 Windows（NTFS）与 macOS（APFS）分别核对原生目录选择、取消、DPI 显示、符号链接与 Junction 拒绝、无覆盖改名及仅大小写改名 |
 | 目录 / 缓存 | 核对根目录、子目录、真实 ID、完整分页、手动刷新、浏览器扩展外部导航与改名后缓存协调；执行前复核不使用旧缓存 |
 | 未知结果 / 断连与关闭 | 优先通过自动化边界模拟核对响应丢失、按 ID 确认、停止派发后续写入、前端断连后后台完成与停机宽限收尾；真实环境仅记录实际故障并核对文件，不盲目重放写请求 |
-| 发布包启动与日志 | 在 Windows（ZIP 单二进制）与 macOS（`.dmg` / `.app` 菜单栏常驻）分别按[启动与日志说明](../LAUNCHER.md)与[发布流程](../DEVELOPMENT.md#发布流程)启动发布包，核对内嵌 WebUI、单实例复用、普通/调试模式 `app.log` 的级别与字段（对照[日志内容](../LAUNCHER.md#日志内容)）、安全退出与重启后状态保留；前端与扩展检查见[前端测试](../frontend/TEST.md)与[扩展开发](../browser-extensions/DEVELOPMENT.md#验证) |
+| 发布包启动与日志 | 在 Windows（ZIP 单二进制）与 macOS（`.dmg` / `.app` 菜单栏常驻）分别按[发布包启动与日志](../LAUNCHER.md)与[发布流程](../DEVELOPMENT.md#发布流程)启动发布包，核对内嵌 WebUI、单实例复用、普通/调试模式 `app.log` 的级别与字段（对照[日志内容](../LAUNCHER.md#日志内容)）、安全退出与重启后状态保留；前端与扩展检查见[前端测试](../frontend/TEST.md)与[扩展开发](../browser-extensions/DEVELOPMENT.md#验证) |
 
 ## 验收记录
 

@@ -1,6 +1,6 @@
 # 浏览器扩展开发
 
-[文档索引](../README.md) · [扩展 README](README.md) · [扩展架构](ARCHITECTURE.md) · [本体开发环境](../DEVELOPMENT.md) · [本体发布流程](../DEVELOPMENT.md#发布流程)
+[文档索引](../README.md) · [扩展 README](README.md) · [扩展架构](ARCHITECTURE.md) · [开发与发布](../DEVELOPMENT.md) · [本体发布流程](../DEVELOPMENT.md#发布流程)
 
 本页维护浏览器扩展的源码构建、本地调试、回归验证、版本管理与独立发布流程。模块职责、消息协议与安全约束见[扩展架构](ARCHITECTURE.md)，最终用户安装方式见 [README](README.md#快速开始)。以下依赖安装、测试、构建与浏览器验收由用户执行，AI 权限边界见[根级指令](../../AGENTS.md#验证与交付)。
 

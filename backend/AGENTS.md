@@ -2,6 +2,10 @@
 
 适用于 `backend/` 及其子目录。运行、Git 和文档维护权限见 [根级 AGENTS.md](../AGENTS.md)。
 
+## 技能使用
+
+- 编写和审查 go 代码时按需使用仓库中的 golang skill ，优先遵守对话指令。
+
 ## 实现约定
 
 - 优先使用标准库与现有组件。服务显式装配，接口围绕实际调用方定义。核心通过 `storage.Driver` 和 `storage.AuthService` 使用存储与授权能力，服务商差异留在对应 Provider。内置 Provider 沿用 `builtin.go` 和 `builtin.json` 的显式注册。云盘复用 `provider/cloud` 的 HTTP、OAuth、请求预算和连接级限流冷却，保持禁用自动重定向。

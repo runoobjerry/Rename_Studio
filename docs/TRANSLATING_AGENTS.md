@@ -57,7 +57,7 @@
 
 ## 用户验证与交付
 
-用户按[开发环境说明](DEVELOPMENT.md#环境与开发启动)准备依赖并启动应用。在 Windows PowerShell 中进入仓库的 `frontend/` 目录，纯翻译改动运行 `npm run i18n:check`。涉及新增 UI 键或功能时，按[前端测试与验收](frontend/TEST.md#测试定位与验证)运行 `npm run check`，其中已包含翻译检查。
+用户按[开发与发布](DEVELOPMENT.md#环境与开发启动)准备依赖并启动应用。在 Windows PowerShell 中进入仓库的 `frontend/` 目录，纯翻译改动运行 `npm run i18n:check`。涉及新增 UI 键或功能时，按[前端测试与验收](frontend/TEST.md#测试定位与验证)运行 `npm run check`，其中已包含翻译检查。
 
 在「设置」的「语言」中切换目标语言，确认受影响的文件来源、文件工作区、规则、存储服务表单和通知文案。添加社区语言时核对菜单中的语言自称和缺词的英文回退。检查长译文和窄窗口布局，以及本次变更涉及的动态键和 MUI 自带文案。
 
