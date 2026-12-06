@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -41,17 +42,28 @@ func (a *fakeDriveAuth) Status() storage.AuthorizationStatus {
 	return storage.AuthorizationStatus{Configured: true, Connected: true}
 }
 
-func (a *fakeDriveAuth) Disconnect() error {
-	return errors.New("unexpected disconnect during driver operation")
+func (a *fakeDriveAuth) BuildAuthorizationURL(string, string, string) (string, error) {
+	return "", errors.New("unexpected build authorization url")
 }
 
-func (a *fakeDriveAuth) StartAuthorization(string) (storage.AuthorizationStart, error) {
-	return storage.AuthorizationStart{}, errors.New("unexpected start authorization")
+func (a *fakeDriveAuth) ExchangeAndLoadProfile(context.Context, string, string, string) (storage.TokenSet, storage.AccountProfile, error) {
+	return storage.TokenSet{}, storage.AccountProfile{}, errors.New("unexpected exchange")
 }
 
-func (a *fakeDriveAuth) FinishAuthorization(context.Context, string, string) error {
-	return errors.New("unexpected finish authorization")
+func (a *fakeDriveAuth) RefreshTokens(context.Context, string, string) (storage.TokenSet, error) {
+	return storage.TokenSet{}, errors.New("unexpected refresh")
 }
+
+func (a *fakeDriveAuth) TokenSnapshot() (storage.TokenSnapshot, error) {
+	return storage.TokenSnapshot{
+		AccessToken: fmt.Sprintf("fixture-access-%d", a.refreshes.Load()),
+		Usable:      true,
+	}, nil
+}
+
+func (a *fakeDriveAuth) ApplyCredentials(storage.TokenSet, storage.AccountProfile) {}
+func (a *fakeDriveAuth) ApplyTokens(storage.TokenSet)                              {}
+func (a *fakeDriveAuth) ClearCredentials()                                         {}
 
 func (a *fakeDriveAuth) AccessToken(_ context.Context, forceRefresh bool) (string, error) {
 	if forceRefresh {
@@ -76,17 +88,9 @@ func makeDriveFile(id, name string, parent *string, mimeType string, overrides m
 			"canListChildren": mimeType == googledrive.FolderMIME,
 		},
 	}
-	for k, v := range overrides {
-		if v == deleteKey {
-			delete(item, k)
-		} else {
-			item[k] = v
-		}
-	}
+	maps.Copy(item, overrides)
 	return item
 }
-
-var deleteKey = &struct{}{}
 
 func rootFileObj() map[string]any {
 	return makeDriveFile("root-id", "My Drive", nil, googledrive.FolderMIME, nil)
@@ -100,16 +104,13 @@ func makeFilePage(files []map[string]any, overrides map[string]any) *http.Respon
 		"kind":  "drive#fileList",
 		"files": files,
 	}
-	for k, v := range overrides {
-		body[k] = v
-	}
+	maps.Copy(body, overrides)
 	return jsonResp(http.StatusOK, body)
 }
 
 type recordedRequest struct {
 	Method string
 	Path   string
-	Query  url.Values
 }
 
 func cloneFileMap(src map[string]any) map[string]any {
@@ -168,7 +169,6 @@ func (s *mockDriveServer) record(r *http.Request) {
 	s.requests = append(s.requests, recordedRequest{
 		Method: r.Method,
 		Path:   r.URL.Path,
-		Query:  r.URL.Query(),
 	})
 }
 
@@ -266,14 +266,14 @@ func (s *mockDriveServer) handleLocked(r *http.Request, body []byte) (*http.Resp
 	return textResp(http.StatusMethodNotAllowed, "unsupported"), nil
 }
 
-func newTestDriver(handler func(*http.Request) (*http.Response, error), auth storage.AuthService, clk cloud.Clock) *googledrive.Driver {
-	if auth == nil {
-		auth = &fakeDriveAuth{}
+func newTestDriver(handler func(*http.Request) (*http.Response, error), tokens storage.TokenSource, clk cloud.Clock) *googledrive.Driver {
+	if tokens == nil {
+		tokens = &fakeDriveAuth{}
 	}
 	if clk == nil {
 		clk = newInstantClock(time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC))
 	}
-	return googledrive.NewDriver(auth, googledrive.DriverOptions{
+	return googledrive.NewDriver(tokens, googledrive.DriverOptions{
 		HTTPClient: &http.Client{
 			Transport: roundTripFunc(handler),
 			CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -323,10 +323,10 @@ func setupDriveServices(
 			CacheDirectories:    cacheDirectories,
 			AcceptsClientSecret: true,
 			ValidateConfig:      googledrive.ValidateConfig,
-			AuthFactory: func(storage.Record, storage.AuthPersistFunc, storage.AuthGuardFunc) (storage.AuthService, error) {
+			AuthFactory: func(storage.Record) (storage.AuthService, error) {
 				return &fakeDriveAuth{}, nil
 			},
-			DriverFactory: func(storage.Record, storage.AuthService) (storage.Driver, error) {
+			DriverFactory: func(storage.Record, storage.TokenSource) (storage.Driver, error) {
 				return drv, nil
 			},
 		},
@@ -344,12 +344,11 @@ func setupDriveServices(
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = mgr.Close(context.Background()) })
-	secret := testClientSecret
 	info, err := mgr.Create(storage.CreateRequest{
 		ProviderType: "google_drive",
 		Name:         "Drive",
 		Config:       map[string]any{"client_id": "client-1"},
-		ClientSecret: &secret,
+		ClientSecret: new(testClientSecret),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -439,7 +438,7 @@ func TestGoogleRootPaginationEmptyPageTypesPermissionsAndVerify(t *testing.T) {
 	srv.pages["last"] = makeFilePage([]map[string]any{doc, shortcut, readonly, unknown}, nil)
 
 	drv := newTestDriver(srv.handle, nil, nil)
-	listing, err := drv.ReadDirectory(context.Background(), storage.RootLocation(), storage.DirectoryReadOptions{})
+	listing, err := drv.ReadDirectory(t.Context(), storage.RootLocation(), storage.DirectoryReadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +486,7 @@ func TestGoogleRootPaginationEmptyPageTypesPermissionsAndVerify(t *testing.T) {
 
 	// Verify mode lists children directly without root metadata or fabricated paths.
 	srv.requests = nil
-	verified, err := drv.ReadDirectory(context.Background(), storage.RootLocation(), storage.DirectoryReadOptions{Verify: true})
+	verified, err := drv.ReadDirectory(t.Context(), storage.RootLocation(), storage.DirectoryReadOptions{Verify: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -524,7 +523,7 @@ func TestGoogleSameNameFoldersSlashNamesAncestryAndListingPermission(t *testing.
 	storageID, _, dirs := setupDriveServices(t, drv, true)
 	loc := storage.IDLocation("child")
 
-	listing, err := dirs.ListDirectory(context.Background(), storageID, loc, directory.ListOptions{})
+	listing, err := dirs.ListDirectory(t.Context(), storageID, loc, directory.ListOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -538,12 +537,12 @@ func TestGoogleSameNameFoldersSlashNamesAncestryAndListingPermission(t *testing.
 		{Name: "same", Location: storage.IDLocation("b")},
 		{Name: "with/slash", Location: storage.IDLocation("child")},
 	}
-	if !reflect.DeepEqual(listing.Breadcrumbs, wantCrumbs) {
+	if !slices.Equal(listing.Breadcrumbs, wantCrumbs) {
 		t.Fatalf("breadcrumbs=%+v want=%+v", listing.Breadcrumbs, wantCrumbs)
 	}
 
 	// Second call hits directory cache with no extra network requests.
-	cached, err := dirs.ListDirectory(context.Background(), storageID, loc, directory.ListOptions{})
+	cached, err := dirs.ListDirectory(t.Context(), storageID, loc, directory.ListOptions{})
 	if err != nil || !reflect.DeepEqual(cached, listing) {
 		t.Fatalf("cached listing mismatch: %+v %v", cached, err)
 	}
@@ -552,15 +551,15 @@ func TestGoogleSameNameFoldersSlashNamesAncestryAndListingPermission(t *testing.
 		gotPaths[i] = req.Path
 	}
 	wantPaths := []string{"/drive/v3/files/root", "/drive/v3/files/child", "/drive/v3/files/b", "/drive/v3/files"}
-	if !reflect.DeepEqual(gotPaths, wantPaths) {
+	if !slices.Equal(gotPaths, wantPaths) {
 		t.Fatalf("request paths=%v want=%v", gotPaths, wantPaths)
 	}
 
-	item, err := drv.GetMetadata(context.Background(), "child")
+	item, err := drv.GetMetadata(t.Context(), "child")
 	if err != nil || *item.Location != *listing.Location || *item.ParentLocation != *listing.ParentLocation {
 		t.Fatalf("get metadata child mismatch: %+v %v", item, err)
 	}
-	rootItem, err := drv.GetMetadata(context.Background(), "root")
+	rootItem, err := drv.GetMetadata(t.Context(), "root")
 	if err != nil || *rootItem.Location != storage.RootLocation() || rootItem.ParentLocation != nil || rootItem.CanRename == nil || *rootItem.CanRename {
 		t.Fatalf("get metadata root mismatch: %+v %v", rootItem, err)
 	}
@@ -568,9 +567,8 @@ func TestGoogleSameNameFoldersSlashNamesAncestryAndListingPermission(t *testing.
 	srv.mu.Lock()
 	srv.files["child"]["capabilities"] = map[string]any{"canRename": true, "canListChildren": false}
 	srv.mu.Unlock()
-	_, err = drv.ReadDirectory(context.Background(), loc, storage.DirectoryReadOptions{})
-	var fe *fault.Error
-	if !errors.As(err, &fe) || fe.Code != fault.PermissionDenied {
+	_, err = drv.ReadDirectory(t.Context(), loc, storage.DirectoryReadOptions{})
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.PermissionDenied {
 		t.Fatalf("expected PERMISSION_DENIED when canListChildren=false, got %v", err)
 	}
 }
@@ -582,9 +580,8 @@ func TestGoogleDirectoryBoundaryRejectsUnsupportedLocationsAndPaths(t *testing.T
 		return nil, nil
 	}, nil, nil)
 	for _, loc := range []storage.Location{storage.PathLocation(""), storage.PathLocation("same/child")} {
-		_, err := noNet.ReadDirectory(context.Background(), loc, storage.DirectoryReadOptions{})
-		var fe *fault.Error
-		if !errors.As(err, &fe) || fe.Code != fault.Validation {
+		_, err := noNet.ReadDirectory(t.Context(), loc, storage.DirectoryReadOptions{})
+		if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.Validation {
 			t.Fatalf("expected VALIDATION_ERROR for %+v, got %v", loc, err)
 		}
 	}
@@ -612,7 +609,7 @@ func TestGoogleDirectoryBoundaryRejectsUnsupportedLocationsAndPaths(t *testing.T
 			}
 			srv := newMockDriveServer(t, []map[string]any{folder, parent}, false)
 			drv := newTestDriver(srv.handle, nil, nil)
-			_, err := drv.ReadDirectory(context.Background(), storage.IDLocation("folder"), storage.DirectoryReadOptions{})
+			_, err := drv.ReadDirectory(t.Context(), storage.IDLocation("folder"), storage.DirectoryReadOptions{})
 			if err == nil {
 				t.Fatalf("expected boundary rejection for %s", failure)
 			}
@@ -651,9 +648,8 @@ func TestGoogleListingFailureNeverReturnsPartialDirectory(t *testing.T) {
 				srv.pages["next"] = jsonResp(http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "invalid page token"}})
 			}
 			drv := newTestDriver(srv.handle, nil, nil)
-			_, err := drv.ReadDirectory(context.Background(), storage.RootLocation(), storage.DirectoryReadOptions{})
-			var fe *fault.Error
-			if !errors.As(err, &fe) || (fe.Code != fault.Provider && fe.Code != fault.Validation) {
+			_, err := drv.ReadDirectory(t.Context(), storage.RootLocation(), storage.DirectoryReadOptions{})
+			if fe, ok := errors.AsType[*fault.Error](err); !ok || (fe.Code != fault.Provider && fe.Code != fault.Validation) {
 				t.Fatalf("expected PROVIDER/VALIDATION error for %s, got %v", failure, err)
 			}
 		})
@@ -677,7 +673,7 @@ func TestGoogleMetadataReadsKeepOrderReuseAncestorsAndEnforceBoundaries(t *testi
 		files = append(files, makeDriveFile(strconv.Itoa(i), fmt.Sprintf("file-%d", i), p, "text/plain", nil))
 	}
 	srv := newMockDriveServer(t, files, false)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	var readMu sync.Mutex
 	var active, peak int
@@ -738,7 +734,7 @@ func TestGoogleMetadataReadsKeepOrderReuseAncestorsAndEnforceBoundaries(t *testi
 	for i, item := range items {
 		gotIDs[i] = item.ID
 	}
-	if !reflect.DeepEqual(gotIDs, requested) {
+	if !slices.Equal(gotIDs, requested) {
 		t.Fatalf("order mismatch: got %v want %v", gotIDs, requested)
 	}
 
@@ -778,7 +774,7 @@ func TestGoogleMetadataReadsKeepOrderReuseAncestorsAndEnforceBoundaries(t *testi
 				}
 				return subSrv.handle(r)
 			}, nil, nil)
-			items, err := subDrv.GetMetadataMany(context.Background(), []string{"first", "second"})
+			items, err := subDrv.GetMetadataMany(t.Context(), []string{"first", "second"})
 			if err == nil || items != nil {
 				t.Fatalf("expected boundary error without partial results, got items=%v err=%v", items, err)
 			}
@@ -826,9 +822,9 @@ func TestGoogleReadErrorsBoundedAndCooldownApplied(t *testing.T) {
 				return resp, nil
 			}, auth, clk)
 
-			_, err := drv.ReadDirectory(context.Background(), storage.RootLocation(), storage.DirectoryReadOptions{})
-			var fe *fault.Error
-			if !errors.As(err, &fe) || fe.Code != tc.wantCode {
+			_, err := drv.ReadDirectory(t.Context(), storage.RootLocation(), storage.DirectoryReadOptions{})
+			fe, ok := errors.AsType[*fault.Error](err)
+			if !ok || fe.Code != tc.wantCode {
 				t.Fatalf("expected %s, got %v", tc.wantCode, err)
 			}
 			if strings.Contains(fe.Message, "fixture-secret-must-not-echo") {
@@ -847,7 +843,7 @@ func TestGoogleReadErrorsBoundedAndCooldownApplied(t *testing.T) {
 			if tc.wantCode == fault.RateLimit {
 				done := make(chan error, 1)
 				go func() {
-					_, e := drv.GetSingleMetadata(context.Background(), "after")
+					_, e := drv.GetSingleMetadata(t.Context(), "after")
 					done <- e
 				}()
 				if wait := clk.NextWait(t); wait != 60*time.Second {
@@ -891,10 +887,9 @@ func TestGoogleDirectoryBrowsingCacheHintsNavigateRefreshAndConflictRetry(t *tes
 	for i, loc := range chain {
 		var pLoc *storage.Location
 		if i > 0 {
-			p := chain[i-1]
-			pLoc = &p
+			pLoc = new(chain[i-1])
 		}
-		listing, err = dirs.ListDirectory(context.Background(), storageID, loc, directory.ListOptions{ParentLocation: pLoc})
+		listing, err = dirs.ListDirectory(t.Context(), storageID, loc, directory.ListOptions{ParentLocation: pLoc})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -903,7 +898,7 @@ func TestGoogleDirectoryBrowsingCacheHintsNavigateRefreshAndConflictRetry(t *tes
 		t.Fatalf("unexpected nested path: %q", listing.Items[0].Path)
 	}
 	// Root alias by real root-id hits cached root.
-	rootAlias, err := dirs.ListDirectory(context.Background(), storageID, storage.IDLocation("root-id"), directory.ListOptions{})
+	rootAlias, err := dirs.ListDirectory(t.Context(), storageID, storage.IDLocation("root-id"), directory.ListOptions{})
 	if err != nil || *rootAlias.Location != storage.RootLocation() {
 		t.Fatalf("root alias mismatch: %+v %v", rootAlias, err)
 	}
@@ -912,15 +907,14 @@ func TestGoogleDirectoryBrowsingCacheHintsNavigateRefreshAndConflictRetry(t *tes
 		gotShortPaths[i] = strings.TrimPrefix(r.Path, "/drive/v3/")
 	}
 	wantShortPaths := []string{"files/root", "files", "files", "files", "files", "files"}
-	if !reflect.DeepEqual(gotShortPaths, wantShortPaths) {
+	if !slices.Equal(gotShortPaths, wantShortPaths) {
 		t.Fatalf("browsing request paths=%v want=%v", gotShortPaths, wantShortPaths)
 	}
 
 	// Missing target does not evict cached root.
 	srv.requests = nil
-	_, err = dirs.ListDirectory(context.Background(), storageID, storage.IDLocation("missing"), directory.ListOptions{})
-	var fe *fault.Error
-	if !errors.As(err, &fe) || fe.Code != fault.NotFound {
+	_, err = dirs.ListDirectory(t.Context(), storageID, storage.IDLocation("missing"), directory.ListOptions{})
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.NotFound {
 		t.Fatalf("expected NOT_FOUND for missing folder, got %v", err)
 	}
 	if len(srv.requests) != 1 || srv.requests[0].Path != "/drive/v3/files/missing" {
@@ -935,7 +929,7 @@ func TestGoogleDirectoryBrowsingCacheHintsNavigateRefreshAndConflictRetry(t *tes
 	}, true)
 	emptyDrv := newTestDriver(emptySrv.handle, nil, nil)
 	emptySID, _, emptyDirs := setupDriveServices(t, emptyDrv, true)
-	rootListing, err := emptyDirs.ListDirectory(context.Background(), emptySID, storage.RootLocation(), directory.ListOptions{})
+	rootListing, err := emptyDirs.ListDirectory(t.Context(), emptySID, storage.RootLocation(), directory.ListOptions{})
 	if err != nil || rootListing.Items[0].CanListChildren != nil {
 		t.Fatalf("unexpected root listing: %+v %v", rootListing, err)
 	}
@@ -944,7 +938,7 @@ func TestGoogleDirectoryBrowsingCacheHintsNavigateRefreshAndConflictRetry(t *tes
 	emptySrv.requests = nil
 	emptySrv.mu.Unlock()
 	pRoot := storage.RootLocation()
-	openedEmpty, err := emptyDirs.ListDirectory(context.Background(), emptySID, storage.IDLocation("folder"), directory.ListOptions{ParentLocation: &pRoot})
+	openedEmpty, err := emptyDirs.ListDirectory(t.Context(), emptySID, storage.IDLocation("folder"), directory.ListOptions{ParentLocation: &pRoot})
 	if err != nil || len(openedEmpty.Items) != 0 || *openedEmpty.ParentLocation != storage.RootLocation() {
 		t.Fatalf("unexpected empty folder listing: %+v %v", openedEmpty, err)
 	}
@@ -971,11 +965,11 @@ func TestGoogleDirectoryBrowsingCacheHintsNavigateRefreshAndConflictRetry(t *tes
 		return resp, hErr
 	}, nil, nil)
 	cSID, _, cDirs := setupDriveServices(t, conflictDrv, true)
-	if _, err := cDirs.ListDirectory(context.Background(), cSID, storage.RootLocation(), directory.ListOptions{}); err != nil {
+	if _, err := cDirs.ListDirectory(t.Context(), cSID, storage.RootLocation(), directory.ListOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	conflictSrv.requests = nil
-	opened, err := cDirs.ListDirectory(context.Background(), cSID, storage.IDLocation("folder"), directory.ListOptions{ParentLocation: &pRoot})
+	opened, err := cDirs.ListDirectory(t.Context(), cSID, storage.IDLocation("folder"), directory.ListOptions{ParentLocation: &pRoot})
 	if err != nil || len(opened.Items) != 1 || opened.Items[0].ID != "child" {
 		t.Fatalf("structural conflict retry failed: %+v %v", opened, err)
 	}
@@ -984,7 +978,7 @@ func TestGoogleDirectoryBrowsingCacheHintsNavigateRefreshAndConflictRetry(t *tes
 		gotConflictPaths[i] = strings.TrimPrefix(r.Path, "/drive/v3/")
 	}
 	wantConflictPaths := []string{"files", "files/root", "files/folder", "files"}
-	if !reflect.DeepEqual(gotConflictPaths, wantConflictPaths) {
+	if !slices.Equal(gotConflictPaths, wantConflictPaths) {
 		t.Fatalf("conflict retry paths=%v want=%v", gotConflictPaths, wantConflictPaths)
 	}
 }
@@ -1014,7 +1008,7 @@ func TestGoogleNamePolicyAndSingleRenameContract(t *testing.T) {
 		t.Fatal("Google Drive NormalizeName must remain case-sensitive")
 	}
 
-	item, err := drv.RenameSingle(context.Background(), "doc/?", "预算/2026")
+	item, err := drv.RenameSingle(t.Context(), "doc/?", "预算/2026")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1028,7 +1022,7 @@ func TestGoogleNamePolicyAndSingleRenameContract(t *testing.T) {
 	if len(srv.requests) != 1 || srv.requests[0].Method != http.MethodPatch {
 		t.Fatalf("expected single PATCH request, got %+v", srv.requests)
 	}
-	meta, err := drv.GetSingleMetadata(context.Background(), item.ID)
+	meta, err := drv.GetSingleMetadata(t.Context(), item.ID)
 	if err != nil || !reflect.DeepEqual(meta, item) {
 		t.Fatalf("GetSingleMetadata mismatch: %+v vs %+v (%v)", meta, item, err)
 	}
@@ -1062,14 +1056,13 @@ func TestGoogleNamePolicyAndSingleRenameContract(t *testing.T) {
 				return resp, hErr
 			}, nil, nil)
 
-			res, err := fDrv.RenameSingle(context.Background(), "a", "AA")
+			res, err := fDrv.RenameSingle(t.Context(), "a", "AA")
 			if faultKind == "moved" {
 				if err != nil || res.Name != "AA" || res.ParentLocation == nil || *res.ParentLocation != storage.IDLocation("elsewhere") || res.Path != nil {
 					t.Fatalf("moved single rename unexpected: %+v %v", res, err)
 				}
 			} else {
-				var fe *fault.Error
-				if !errors.As(err, &fe) || fe.Code != fault.RenameOutcomeUnknown {
+				if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.RenameOutcomeUnknown {
 					t.Fatalf("expected RENAME_OUTCOME_UNKNOWN for %s, got %v", faultKind, err)
 				}
 			}
@@ -1099,7 +1092,7 @@ func TestGoogleNamePolicyAndSingleRenameContract(t *testing.T) {
 			if status == 429 {
 				done := make(chan struct{})
 				go func() {
-					res, err = rDrv.RenameSingle(context.Background(), "a", "AA")
+					res, err = rDrv.RenameSingle(t.Context(), "a", "AA")
 					close(done)
 				}()
 				if wait := clk.NextWait(t); wait != 60*time.Second {
@@ -1108,7 +1101,7 @@ func TestGoogleNamePolicyAndSingleRenameContract(t *testing.T) {
 				clk.Advance(60 * time.Second)
 				<-done
 			} else {
-				res, err = rDrv.RenameSingle(context.Background(), "a", "AA")
+				res, err = rDrv.RenameSingle(t.Context(), "a", "AA")
 			}
 			if err != nil || res.Name != "AA" || len(rSrv.writes) != 2 {
 				t.Fatalf("single retry failed: res=%+v err=%v writes=%d", res, err, len(rSrv.writes))
@@ -1143,7 +1136,7 @@ func TestGoogleRenameServicesIntegrationAndLostWriteReconciliation(t *testing.T)
 		}, nil, nil)
 		sid, mgr, dirs := setupDriveServices(t, drv, false)
 		singleSvc := rename.NewSingleRenameService(mgr, dirs, scheduler.New(nil), rename.SingleOptions{})
-		res, err := singleSvc.Execute(context.Background(), sid, rename.SingleExecuteRequest{
+		res, err := singleSvc.Execute(t.Context(), sid, rename.SingleExecuteRequest{
 			OperationID:  "op-1",
 			Revision:     1,
 			FileID:       "a",
@@ -1185,7 +1178,7 @@ func TestGoogleRenameServicesIntegrationAndLostWriteReconciliation(t *testing.T)
 			previewSvc := rename.NewPreviewService(mgr, dirs, mapEngine{names: tc.names}, store, rename.ServiceOptions{})
 			execSvc := rename.NewExecuteService(mgr, dirs, store, previewSvc, scheduler.New(nil), rename.ExecuteOptions{})
 			rootLoc := storage.RootLocation()
-			prev, err := previewSvc.Preview(context.Background(), rename.PreviewRequest{
+			prev, err := previewSvc.Preview(t.Context(), rename.PreviewRequest{
 				StorageID: sid,
 				Location:  &rootLoc,
 				FileIDs:   []string{"a", "b", "c"},
@@ -1197,7 +1190,7 @@ func TestGoogleRenameServicesIntegrationAndLostWriteReconciliation(t *testing.T)
 				t.Fatalf("names=%v: valid=%v want=%v writes=%d", tc.names, prev.Valid, tc.valid, len(srv.writes))
 			}
 			if tc.names["Old"] == "New" && len(tc.names) == 1 {
-				execResp, err := execSvc.Execute(context.Background(), prev.PreviewID)
+				execResp, err := execSvc.Execute(t.Context(), prev.PreviewID)
 				if err != nil || execResp.Status != rename.ExecutionCompleted ||
 					execResp.Items[0].Status != rename.StatusSkipped ||
 					execResp.Items[1].Status != rename.StatusSkipped ||
@@ -1225,17 +1218,17 @@ func TestGoogleRenameServicesIntegrationAndLostWriteReconciliation(t *testing.T)
 
 			folderLoc := storage.IDLocation(folderID)
 			rootLoc := storage.RootLocation()
-			if _, err := dirs.ListDirectory(context.Background(), sid, rootLoc, directory.ListOptions{}); err != nil {
+			if _, err := dirs.ListDirectory(t.Context(), sid, rootLoc, directory.ListOptions{}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := dirs.ListDirectory(context.Background(), sid, folderLoc, directory.ListOptions{ParentLocation: &rootLoc}); err != nil {
+			if _, err := dirs.ListDirectory(t.Context(), sid, folderLoc, directory.ListOptions{ParentLocation: &rootLoc}); err != nil {
 				t.Fatal(err)
 			}
-			prev, err := previewSvc.Preview(context.Background(), rename.PreviewRequest{
+			prev, err := previewSvc.Preview(t.Context(), rename.PreviewRequest{
 				StorageID:  sid,
 				Location:   &folderLoc,
 				FileIDs:    []string{"a"},
-				TargetName: strPtr("B"),
+				TargetName: new("B"),
 			})
 			if err != nil || !prev.Valid {
 				t.Fatalf("preview failed: %+v %v", prev, err)
@@ -1249,9 +1242,8 @@ func TestGoogleRenameServicesIntegrationAndLostWriteReconciliation(t *testing.T)
 			srv.requests = nil
 			srv.mu.Unlock()
 
-			_, err = execSvc.Execute(context.Background(), prev.PreviewID)
-			var fe *fault.Error
-			if !errors.As(err, &fe) || fe.Code != fault.PreviewExpired {
+			_, err = execSvc.Execute(t.Context(), prev.PreviewID)
+			if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.PreviewExpired {
 				t.Fatalf("expected PREVIEW_EXPIRED, got %v", err)
 			}
 			if len(srv.writes) != 0 {

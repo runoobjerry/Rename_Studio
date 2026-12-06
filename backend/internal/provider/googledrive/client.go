@@ -27,12 +27,12 @@ type Client struct {
 }
 
 // NewClient constructs a Google Drive API client.
-func NewClient(auth storage.AuthService, opts ClientOptions) *Client {
+func NewClient(tokens storage.TokenSource, opts ClientOptions) *Client {
 	return &Client{
 		Client: cloud.NewClient(cloud.ClientConfig{
 			ProviderType:           ProviderType,
 			LogModule:              "GoogleDrive",
-			Auth:                   auth,
+			Auth:                   tokens,
 			HTTPClient:             opts.HTTPClient,
 			Timeout:                opts.Timeout,
 			Clock:                  opts.Clock,

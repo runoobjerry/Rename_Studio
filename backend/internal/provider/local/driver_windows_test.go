@@ -3,7 +3,6 @@
 package local
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,7 +30,7 @@ func TestWindowsDirectoryJunctionIsListedAsNonRenamableAndRejected(t *testing.T)
 	}
 
 	driver := mustNewDriver(t, root)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	items, err := driver.ListFiles(ctx, "")
 	if err != nil {
@@ -103,18 +102,18 @@ func TestWindowsFileInUseReturnsProviderErrorWithWinError32(t *testing.T) {
 	defer windows.CloseHandle(h)
 
 	driver := mustNewDriver(t, root)
-	_, err = driver.Rename(context.Background(), "locked.txt", "renamed.txt")
+	_, err = driver.Rename(t.Context(), "locked.txt", "renamed.txt")
 	fe := assertFaultCode(t, err, fault.Provider)
 	if fe.Message != "Local file is in use" || fe.Details["winerror"] != int(windows.ERROR_SHARING_VIOLATION) {
 		t.Fatalf("expected Local file is in use with winerror=32, got %+v", fe)
 	}
 
 	// Invalid name check still happens before failing on sharing violation.
-	_, err = driver.Rename(context.Background(), "locked.txt", "bad?.txt")
+	_, err = driver.Rename(t.Context(), "locked.txt", "bad?.txt")
 	assertFaultCode(t, err, fault.Validation)
 
 	// Same-name no-op succeeds even while file is open.
-	item, err := driver.Rename(context.Background(), "locked.txt", "locked.txt")
+	item, err := driver.Rename(t.Context(), "locked.txt", "locked.txt")
 	if err != nil || item.ID != "locked.txt" {
 		t.Fatalf("same-name rename on open file should succeed: %+v %v", item, err)
 	}

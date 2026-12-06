@@ -17,34 +17,33 @@ const maxLocalRootPathRunes = 4096
 // DefaultWriteLimits defines the default write concurrency limits for the local provider.
 var DefaultWriteLimits = scheduler.Limits{MaxConcurrency: 10}
 
-// Config holds validated configuration for a local storage connection.
-type Config struct {
+type config struct {
 	RootPath string
 }
 
-func (c Config) toMap() map[string]any {
+func (c config) toMap() map[string]any {
 	return map[string]any{"root_path": c.RootPath}
 }
 
-func parseConfig(raw map[string]any) (Config, error) {
+func parseConfig(raw map[string]any) (config, error) {
 	for k := range raw {
 		if k != "root_path" {
-			return Config{}, fmt.Errorf("unexpected local config field %q", k)
+			return config{}, fmt.Errorf("unexpected local config field %q", k)
 		}
 	}
 	val, ok := raw["root_path"]
 	if !ok {
-		return Config{}, errors.New("missing root_path")
+		return config{}, errors.New("missing root_path")
 	}
 	pathStr, ok := val.(string)
 	if !ok {
-		return Config{}, errors.New("root_path must be a string")
+		return config{}, errors.New("root_path must be a string")
 	}
 	n := utf8.RuneCountInString(pathStr)
 	if n < 1 || n > maxLocalRootPathRunes {
-		return Config{}, errors.New("invalid root_path length")
+		return config{}, errors.New("invalid root_path length")
 	}
-	return Config{RootPath: pathStr}, nil
+	return config{RootPath: pathStr}, nil
 }
 
 // Definition binds the local configuration validator and driver factory to its public metadata.
@@ -53,7 +52,7 @@ func Definition(info storage.ProviderInfo) storage.ProviderDefinition {
 		Info:           info,
 		ValidateConfig: validateConfig,
 		RenameScope:    renameScope,
-		DriverFactory: func(record storage.Record, _ storage.AuthService) (storage.Driver, error) {
+		DriverFactory: func(record storage.Record, _ storage.TokenSource) (storage.Driver, error) {
 			cfg, err := parseConfig(record.Config)
 			if err != nil {
 				return nil, &fault.Error{

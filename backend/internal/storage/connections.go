@@ -1,7 +1,7 @@
 package storage
 
 import (
-	"log/slog"
+	"maps"
 	"reflect"
 	"slices"
 
@@ -19,32 +19,10 @@ func (m *Manager) UpdateAppSettings(patch AppSettingsPatch) (AppSettings, error)
 	m.commitMu.Lock()
 	defer m.commitMu.Unlock()
 
-	type connMeta struct {
-		providerType string
-		accountID    string
-		hasAccount   bool
-	}
-
 	m.mu.RLock()
-	prefs := ClonePreferences(m.state.Preferences)
-	var patchedConns map[string]connMeta
-	if patch.CloudDefaultLocsSet {
-		patchedConns = make(map[string]connMeta, len(patch.CloudDefaultLocations))
-		for storageID, loc := range patch.CloudDefaultLocations {
-			if loc == nil {
-				continue
-			}
-			if rec, ok := m.state.Connections[storageID]; ok {
-				accID, hasAcc := rec.Credentials["account_id"]
-				patchedConns[storageID] = connMeta{
-					providerType: rec.ProviderType,
-					accountID:    accID,
-					hasAccount:   hasAcc,
-				}
-			}
-		}
-	}
+	current := m.state
 	m.mu.RUnlock()
+	prefs := ClonePreferences(current.Preferences)
 
 	if patch.LanguageSet {
 		prefs.Language = patch.Language
@@ -61,17 +39,18 @@ func (m *Manager) UpdateAppSettings(patch AppSettingsPatch) (AppSettings, error)
 				delete(prefs.CloudDefaultLocations, storageID)
 				continue
 			}
-			meta, ok := patchedConns[storageID]
+			rec, ok := current.Connections[storageID]
 			if !ok {
 				return AppSettings{}, notFoundError()
 			}
-			if !meta.hasAccount || loc.AccountID != meta.accountID {
+			accountID, hasAccount := rec.Credentials["account_id"]
+			if !hasAccount || loc.AccountID != accountID {
 				return AppSettings{}, &fault.Error{
 					Code:    fault.StorageChanged,
 					Message: "Default location belongs to a different account",
 				}
 			}
-			def, err := m.registry.Definition(meta.providerType)
+			def, err := m.registry.Definition(rec.ProviderType)
 			if err != nil {
 				return AppSettings{}, err
 			}
@@ -93,13 +72,10 @@ func (m *Manager) UpdateAppSettings(patch AppSettingsPatch) (AppSettings, error)
 		}
 	}
 
-	m.mu.RLock()
-	if EqualPreferences(prefs, m.state.Preferences) {
-		m.mu.RUnlock()
+	if EqualPreferences(prefs, current.Preferences) {
 		return AppSettings{Preferences: prefs}, nil
 	}
-	nextState := CloneState(m.state)
-	m.mu.RUnlock()
+	nextState := CloneState(current)
 	nextState.Preferences = prefs
 
 	if err := m.repo.Save(nextState); err != nil {
@@ -110,7 +86,7 @@ func (m *Manager) UpdateAppSettings(patch AppSettingsPatch) (AppSettings, error)
 	m.state = nextState
 	m.mu.Unlock()
 
-	m.log(slog.LevelInfo, "App", "Application preferences updated")
+	m.logInfo("App", "Application preferences updated")
 	return AppSettings{Preferences: ClonePreferences(prefs)}, nil
 }
 
@@ -157,7 +133,7 @@ func (m *Manager) Create(req CreateRequest) (StorageInfo, error) {
 	info := rec.Info(m.busy[id])
 	m.mu.Unlock()
 
-	m.log(slog.LevelInfo, "Storage", "Storage connection created provider=%s storage_id=%s", rec.ProviderType, rec.StorageID)
+	m.logInfo("Storage", "Storage connection created provider=%s storage_id=%s", rec.ProviderType, rec.StorageID)
 	return info, nil
 }
 
@@ -259,6 +235,9 @@ func (m *Manager) Update(storageID string, req UpdateRequest) (StorageInfo, erro
 	rec := nextState.Connections[storageID]
 	if changed {
 		delete(m.auths, storageID)
+		maps.DeleteFunc(m.authSessions, func(_ string, sess authSession) bool {
+			return sess.storageID == storageID
+		})
 		driverToClose = m.retireDriverLocked(storageID)
 	}
 	info := rec.Info(m.busy[storageID])
@@ -273,7 +252,7 @@ func (m *Manager) Update(storageID string, req UpdateRequest) (StorageInfo, erro
 		}
 	}
 
-	m.log(slog.LevelInfo, "Storage", "Storage connection updated provider=%s revision=%d storage_id=%s", rec.ProviderType, rec.Revision, rec.StorageID)
+	m.logInfo("Storage", "Storage connection updated provider=%s revision=%d storage_id=%s", rec.ProviderType, rec.Revision, rec.StorageID)
 	return info, nil
 }
 
@@ -293,7 +272,9 @@ func (m *Manager) Delete(storageID string) error {
 		}
 		providerType = cur.ProviderType
 		delete(st.Connections, storageID)
-		st.ConnectionOrder = removeString(st.ConnectionOrder, storageID)
+		st.ConnectionOrder = slices.DeleteFunc(st.ConnectionOrder, func(id string) bool {
+			return id == storageID
+		})
 		pruneMismatchedCloudDefault(st, storageID, nil)
 		return nil
 	})
@@ -315,6 +296,9 @@ func (m *Manager) Delete(storageID string) error {
 	m.mu.Lock()
 	m.state = nextState
 	delete(m.auths, storageID)
+	maps.DeleteFunc(m.authSessions, func(_ string, sess authSession) bool {
+		return sess.storageID == storageID
+	})
 	driverToClose := m.retireDriverLocked(storageID)
 	m.finishCommitLocked(storageID, false, commitDone)
 	committed = true
@@ -325,7 +309,7 @@ func (m *Manager) Delete(storageID string) error {
 		m.closeDriverEntry(driverToClose)
 	}
 
-	m.log(slog.LevelInfo, "Storage", "Storage connection deleted provider=%s storage_id=%s", providerType, storageID)
+	m.logInfo("Storage", "Storage connection deleted provider=%s storage_id=%s", providerType, storageID)
 	return nil
 }
 
@@ -405,7 +389,7 @@ func (m *Manager) Reset() (AppSettings, error) {
 		m.closeDriverEntry(entry)
 	}
 
-	m.log(slog.LevelInfo, "Storage", "Application settings reset")
+	m.logInfo("Storage", "Application settings reset")
 	return AppSettings{Preferences: ClonePreferences(nextState.Preferences)}, nil
 }
 
@@ -424,14 +408,4 @@ func (m *Manager) resolveClientSecret(providerType string, secret *string) (stri
 		}
 	}
 	return *secret, nil
-}
-
-func removeString(items []string, target string) []string {
-	out := make([]string, 0, len(items))
-	for _, item := range items {
-		if item != target {
-			out = append(out, item)
-		}
-	}
-	return out
 }

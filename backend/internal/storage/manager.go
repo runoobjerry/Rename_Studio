@@ -140,7 +140,7 @@ func Bootstrap(registry *Registry, repo Repository, localRoot string, opts Manag
 	}
 
 	m := NewManager(registry, repo, initial, defaultRec, opts)
-	m.log(slog.LevelInfo, "Storage", "Storage connections loaded connection_count=%d", len(initial.Connections))
+	m.logInfo("Storage", "Storage connections loaded connection_count=%d", len(initial.Connections))
 	return m, nil
 }
 
@@ -173,20 +173,14 @@ func NewManager(registry *Registry, repo Repository, state State, defaultConnect
 	}
 }
 
-func (m *Manager) log(level slog.Level, module, format string, args ...any) {
+func (m *Manager) logInfo(module, format string, args ...any) {
 	if m.logger != nil {
-		m.logger.Printf(level, module, format, args...)
+		m.logger.Printf(slog.LevelInfo, module, format, args...)
 	}
 }
 
-func (m *Manager) Registry() *Registry { return m.registry }
-
 func (m *Manager) ProviderDefinitions() []ProviderInfo {
 	return m.registry.Definitions()
-}
-
-func (m *Manager) ValidateConfig(providerType string, config map[string]any) (map[string]any, error) {
-	return m.registry.ValidateConfig(providerType, config)
 }
 
 func (m *Manager) StateSnapshot() State {
@@ -267,21 +261,14 @@ func (m *Manager) DirectoryCacheEnabled(storageID string) (bool, error) {
 	if !def.CacheDirectories {
 		return false, nil
 	}
-	auth, err := m.Auth(storageID, false)
+	if !def.Info.BrowserAuth {
+		return true, nil
+	}
+	status, err := m.AuthStatus(storageID)
 	if err != nil {
 		return false, err
 	}
-	if auth == nil {
-		if !def.Info.BrowserAuth {
-			return true, nil
-		}
-		rec, err := m.Record(storageID)
-		if err != nil {
-			return false, err
-		}
-		return rec.Credentials["refresh_token"] != "" && rec.Credentials["account_id"] != "", nil
-	}
-	return auth.Status().Connected, nil
+	return status.Connected, nil
 }
 
 func (m *Manager) beginConnectionCommit(

@@ -159,7 +159,7 @@ func newTestEnv(t *testing.T, driver storage.Driver, opts testEnvOptions) *testE
 		ValidateConfig: func(cfg map[string]any) (map[string]any, error) {
 			return storage.CloneConfig(cfg), nil
 		},
-		DriverFactory: func(storage.Record, storage.AuthService) (storage.Driver, error) {
+		DriverFactory: func(storage.Record, storage.TokenSource) (storage.Driver, error) {
 			return driver, nil
 		},
 	}})

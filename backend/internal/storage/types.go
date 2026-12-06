@@ -7,6 +7,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"time"
 	"unicode/utf8"
 )
 
@@ -142,6 +143,36 @@ type AuthorizationStart struct {
 	State            string `json:"state"`
 }
 
+// TokenSet stores in-memory OAuth access and refresh tokens. Access tokens are never persisted.
+type TokenSet struct {
+	AccessToken  string
+	RefreshToken string
+	ExpiresAt    time.Time
+	Scope        string
+	ScopePresent bool
+}
+
+// ExpiresSoon reports whether the token is expired or within skew of expiring.
+func (t TokenSet) ExpiresSoon(now time.Time, skew time.Duration) bool {
+	return !t.ExpiresAt.After(now.Add(skew))
+}
+
+// AccountProfile holds verified provider account identity returned during OAuth completion.
+type AccountProfile struct {
+	ID          string
+	DisplayName *string
+	Email       *string
+}
+
+// TokenSnapshot is a point-in-time read of an AuthService's in-memory token cache.
+type TokenSnapshot struct {
+	Version      uint64
+	AccessToken  string
+	RefreshToken string
+	Scope        string
+	Usable       bool
+}
+
 // Info builds a sanitized public StorageInfo copy from a Record.
 func (r Record) Info(busy bool) StorageInfo {
 	return StorageInfo{
@@ -163,8 +194,7 @@ func credPtr(creds map[string]string, key string) *string {
 	if !ok {
 		return nil
 	}
-	copyVal := v
-	return &copyVal
+	return new(v)
 }
 
 // ValidatePreferencesSize checks connection count, key lengths, and serialized UTF-8 byte size.

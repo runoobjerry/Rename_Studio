@@ -1,6 +1,7 @@
 package onedrive
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -45,17 +46,14 @@ type Driver struct {
 }
 
 // NewDriver constructs an OneDrive storage driver.
-func NewDriver(auth storage.AuthService, opts DriverOptions) *Driver {
-	root := strings.TrimRight(opts.GraphRoot, "/")
-	if root == "" {
-		root = GraphRoot
-	}
+func NewDriver(tokens storage.TokenSource, opts DriverOptions) *Driver {
+	root := cmp.Or(strings.TrimRight(opts.GraphRoot, "/"), GraphRoot)
 	parsed, err := url.Parse(root)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 		panic(fmt.Sprintf("onedrive: invalid GraphRoot %q", root))
 	}
 	return &Driver{
-		client: NewClient(auth, ClientOptions{
+		client: NewClient(tokens, ClientOptions{
 			HTTPClient: opts.HTTPClient,
 			Timeout:    opts.Timeout,
 			Clock:      opts.Clock,
@@ -106,21 +104,20 @@ func (d *Driver) readDirectoryVerify(ctx context.Context, loc storage.Location) 
 	if err != nil {
 		return storage.DirectoryListing{}, err
 	}
-	if dirID == "" && len(items) > 0 && items[0].ParentLocation != nil && items[0].ParentLocation.Kind == storage.LocationID {
+	if dirID == "" && len(items) > 0 {
 		dirID = items[0].ParentLocation.Value
 	}
 	for i := range items {
 		items[i].Path = ""
 		items[i].ParentPath = ""
 	}
-	locCopy := loc
 	var dirIDPtr *string
 	if dirID != "" {
-		dirIDPtr = &dirID
+		dirIDPtr = new(dirID)
 	}
 	return storage.DirectoryListing{
 		Provider:    ProviderType,
-		Location:    &locCopy,
+		Location:    new(loc),
 		DirectoryID: dirIDPtr,
 		Items:       items,
 	}, nil
@@ -160,9 +157,6 @@ func (d *Driver) readDirectoryFromHint(
 	if parentPath != "" {
 		displayPath = parentPath + "/" + folder.Name
 	}
-	locCopy := loc
-	dirID := folder.ID
-	parentLoc := hint.ParentLocation
 	var rootID string
 	if hint.RootID != nil {
 		rootID = *hint.RootID
@@ -172,10 +166,10 @@ func (d *Driver) readDirectoryFromHint(
 		Provider:       ProviderType,
 		Path:           displayPath,
 		ParentPath:     &parentPath,
-		Location:       &locCopy,
-		DirectoryID:    &dirID,
+		Location:       new(loc),
+		DirectoryID:    new(folder.ID),
 		DriveID:        storage.ClonePtr(hint.DriveID),
-		ParentLocation: &parentLoc,
+		ParentLocation: new(hint.ParentLocation),
 		Items:          items,
 		Breadcrumbs:    breadcrumbs,
 	}, nil
@@ -194,16 +188,14 @@ func (d *Driver) readDirectoryFromTarget(
 		return storage.DirectoryListing{}, err
 	}
 
-	dirID := summary.DirID
-	canonical := summary.Canonical
 	return storage.DirectoryListing{
 		RootID:         summary.RootID,
 		Provider:       ProviderType,
 		Path:           summary.DisplayPath,
 		ParentPath:     summary.ParentPath,
-		Location:       &canonical,
+		Location:       new(summary.Canonical),
 		ParentLocation: summary.ParentLocation,
-		DirectoryID:    &dirID,
+		DirectoryID:    new(summary.DirID),
 		DriveID:        storage.ClonePtr(target.DriveID),
 		Breadcrumbs:    target.Breadcrumbs(),
 		Items:          items,
@@ -266,15 +258,13 @@ func (d *Driver) readDirectoryLive(
 		return storage.DirectoryListing{}, err
 	}
 
-	dirID := dir.ID
-	canonical := summary.Canonical
 	return storage.DirectoryListing{
 		RootID:         root.ID,
 		Provider:       ProviderType,
 		Path:           displayPath,
 		ParentPath:     parentPathPtr,
-		Location:       &canonical,
-		DirectoryID:    &dirID,
+		Location:       new(summary.Canonical),
+		DirectoryID:    new(dir.ID),
 		DriveID:        storage.ClonePtr(root.DriveID),
 		ParentLocation: summary.ParentLocation,
 		Items:          items,
@@ -347,11 +337,10 @@ func (d *Driver) loadFolder(ctx context.Context, directoryID string, ancestor bo
 	if raw.ParentReference.DriveID != nil && *raw.ParentReference.DriveID == "" {
 		return storage.DirectoryMetadata{}, storage.NewDirectoryMetadataConflict("Microsoft Graph returned an invalid drive ID")
 	}
-	parentID := item.ParentLocation.Value
 	return storage.DirectoryMetadata{
 		ID:         item.ID,
 		Name:       item.Name,
-		ParentID:   &parentID,
+		ParentID:   new(item.ParentLocation.Value),
 		ParentPath: item.ParentPath,
 		DriveID:    storage.ClonePtr(raw.ParentReference.DriveID),
 	}, nil
@@ -368,24 +357,21 @@ func (d *Driver) children(ctx context.Context, directoryID string) ([]storage.Fi
 	}
 	var parent *storage.Location
 	if directoryID != "" {
-		p := storage.IDLocation(directoryID)
-		parent = &p
+		parent = new(storage.IDLocation(directoryID))
 	}
 	for i := range items {
 		if parent == nil {
 			if items[i].ParentLocation == nil {
 				return nil, storage.NewDirectoryMetadataConflict("Microsoft Graph returned a missing root parent ID")
 			}
-			p := *items[i].ParentLocation
-			parent = &p
+			parent = new(*items[i].ParentLocation)
 		}
 		if items[i].ID == parent.Value ||
 			items[i].Location.Kind == storage.LocationRoot ||
 			(items[i].ParentLocation != nil && *items[i].ParentLocation != *parent) {
 			return nil, storage.NewDirectoryMetadataConflict("Microsoft Graph returned an item outside the requested directory")
 		}
-		p := *parent
-		items[i].ParentLocation = &p
+		items[i].ParentLocation = new(*parent)
 	}
 	return items, nil
 }

@@ -112,11 +112,7 @@ func TestCaseFold(t *testing.T) {
 }
 
 func TestDirectoryListingAndFileItemJSONContract(t *testing.T) {
-	sz := int64(2048)
-	mt := time.Date(2026, 10, 31, 2, 0, 0, 0, time.UTC)
-	loc := storage.PathLocation("IMG_1.jpg")
 	rootLoc := storage.RootLocation()
-	canRename := true
 
 	item := storage.FileItem{
 		ID:             "IMG_1.jpg",
@@ -124,11 +120,11 @@ func TestDirectoryListingAndFileItemJSONContract(t *testing.T) {
 		Path:           "IMG_1.jpg",
 		ParentPath:     "",
 		IsDirectory:    false,
-		Size:           &sz,
-		ModifiedAt:     &mt,
-		Location:       &loc,
+		Size:           new(int64(2048)),
+		ModifiedAt:     new(time.Date(2026, 10, 31, 2, 0, 0, 0, time.UTC)),
+		Location:       new(storage.PathLocation("IMG_1.jpg")),
 		ParentLocation: &rootLoc,
-		CanRename:      &canRename,
+		CanRename:      new(true),
 	}
 	listing := storage.DirectoryListing{
 		RootID:   "internal-secret-root-id",

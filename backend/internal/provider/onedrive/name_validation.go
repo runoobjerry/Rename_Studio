@@ -44,8 +44,7 @@ func ValidateName(name string) *storage.NameValidationIssue {
 	return nil
 }
 
-// ValidateNameInContext validates OneDrive filename restrictions that depend on the item's parent or type.
-func ValidateNameInContext(item storage.FileItem, name string) *storage.NameValidationIssue {
+func validateNameInContext(item storage.FileItem, name string) *storage.NameValidationIssue {
 	if item.ParentPath == "" && storage.CaseFold(name) == reservedRootName {
 		return &storage.NameValidationIssue{
 			Reason:  "NAME_RESERVED_IN_ROOT",
@@ -80,5 +79,5 @@ func ValidateTargetName(item storage.FileItem, name string) *storage.NameValidat
 	if issue := ValidateName(name); issue != nil {
 		return issue
 	}
-	return ValidateNameInContext(item, name)
+	return validateNameInContext(item, name)
 }

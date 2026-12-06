@@ -2,36 +2,114 @@ package storage
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
-	"reflect"
 	"sync"
 	"time"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 )
 
+const authSessionTTL = 10 * time.Minute
+
 type authEntry struct {
-	id      uint64
-	svc     AuthService
-	startMu sync.Mutex // Keeps provider state creation and manager session registration in order.
+	id          uint64
+	generation  uint64 // Monotonic fence incremented on StartAuthorization, login commit, disconnect, or revocation.
+	svc         AuthService
+	tokenSource *ManagedTokenSource
 }
 
 type authSession struct {
-	storageID string
-	revision  int
-	authID    uint64
-	expiresAt time.Time
+	storageID    string
+	revision     int
+	authID       uint64
+	generation   uint64
+	codeVerifier string
+	redirectURI  string
+	expiresAt    time.Time
 }
 
-// Auth returns the active AuthService for a connection, creating it lazily if needed.
-func (m *Manager) Auth(storageID string, required bool) (AuthService, error) {
-	entry, err := m.authEntry(storageID, required, false)
+// ManagedTokenSource orchestrates token retrieval, single-flight refresh, disk persistence
+// on refresh-token rotation, and revocation cleanup without allowing AuthService to call back
+// into Manager.
+//
+// Lock ordering: refreshMu -> Manager.commitMu -> Manager.mu -> AuthService.mu.
+type ManagedTokenSource struct {
+	manager   *Manager
+	storageID string
+	authID    uint64
+	svc       AuthService
+
+	refreshMu sync.Mutex
+}
+
+// AccessToken returns a valid access token, coalescing concurrent refreshes into a single call.
+func (s *ManagedTokenSource) AccessToken(ctx context.Context, forceRefresh bool) (string, error) {
+	// Fast path: read valid cached access token directly from memory.
+	snap, err := s.svc.TokenSnapshot()
+	if err != nil {
+		return "", err
+	}
+	if !forceRefresh && snap.Usable {
+		return snap.AccessToken, nil
+	}
+
+	// Slow path: serialize refreshes so rotating refresh tokens are never replayed.
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+
+	cur, err := s.svc.TokenSnapshot()
+	if err != nil {
+		return "", err
+	}
+	if cur.Version != snap.Version && cur.AccessToken != "" {
+		return cur.AccessToken, nil
+	}
+	if !forceRefresh && cur.Usable {
+		return cur.AccessToken, nil
+	}
+
+	generation, err := s.manager.authGeneration(s.storageID, s.authID)
+	if err != nil {
+		return "", err
+	}
+
+	tokens, err := s.svc.RefreshTokens(ctx, cur.RefreshToken, cur.Scope)
+	if err != nil {
+		if fe, ok := errors.AsType[*fault.Error](err); ok && fe.Code == fault.Authentication {
+			if expireErr := s.manager.expireAuthorization(s.storageID, s.authID, generation); expireErr != nil {
+				return "", expireErr
+			}
+		}
+		return "", err
+	}
+
+	if err := s.manager.saveRefreshedToken(s.storageID, s.authID, generation, tokens); err != nil {
+		return "", err
+	}
+	return tokens.AccessToken, nil
+}
+
+// AuthStatus returns the committed authorization status for a browser-auth connection.
+func (m *Manager) AuthStatus(storageID string) (AuthorizationStatus, error) {
+	entry, err := m.authEntry(storageID, true, false)
+	if err != nil {
+		return AuthorizationStatus{}, err
+	}
+	return entry.svc.Status(), nil
+}
+
+// TokenSource returns the managed TokenSource for a connection, or (nil, nil) if the provider
+// does not use browser authentication.
+func (m *Manager) TokenSource(storageID string) (TokenSource, error) {
+	entry, err := m.authEntry(storageID, false, false)
 	if err != nil || entry == nil {
 		return nil, err
 	}
-	return entry.svc, nil
+	return entry.tokenSource, nil
 }
 
 func (m *Manager) authEntry(storageID string, required, requireMutable bool) (*authEntry, error) {
@@ -51,17 +129,7 @@ func (m *Manager) authEntry(storageID string, required, requireMutable bool) (*a
 	}
 	if def.AuthFactory == nil {
 		if required {
-			if !def.Info.BrowserAuth {
-				return nil, &fault.Error{
-					Code:    fault.Validation,
-					Message: "This storage does not use browser authentication",
-				}
-			}
-			return nil, &fault.Error{
-				Code:    fault.Provider,
-				Message: fmt.Sprintf("Storage authentication is not available for provider %q", rec.ProviderType),
-				Details: map[string]any{"provider_type": rec.ProviderType},
-			}
+			return nil, authUnsupportedError()
 		}
 		return nil, nil
 	}
@@ -71,90 +139,160 @@ func (m *Manager) authEntry(storageID string, required, requireMutable bool) (*a
 
 	m.authSeq++
 	authID := m.authSeq
-	guard := func() error {
-		return m.checkAuthGuard(storageID, authID)
-	}
-	persist := func(config map[string]any, credentials map[string]string, opts AuthPersistOptions) error {
-		return m.persistAuthFor(storageID, authID, config, credentials, opts)
-	}
-	svc, err := def.AuthFactory(CloneRecord(rec), persist, guard)
+	svc, err := def.AuthFactory(CloneRecord(rec))
 	if err != nil {
 		return nil, err
 	}
-	entry := &authEntry{id: authID, svc: svc}
+	entry := &authEntry{
+		id:  authID,
+		svc: svc,
+	}
+	entry.tokenSource = &ManagedTokenSource{
+		manager:   m,
+		storageID: storageID,
+		authID:    authID,
+		svc:       svc,
+	}
 	m.auths[storageID] = entry
 	return entry, nil
 }
 
-func (m *Manager) checkAuthGuard(storageID string, authID uint64) error {
+func (m *Manager) authGeneration(storageID string, authID uint64) (uint64, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	cur, ok := m.auths[storageID]
 	if !ok || cur.id != authID {
-		return &fault.Error{
-			Code:    fault.StorageChanged,
-			Message: "Authorization belongs to an old storage configuration",
-		}
+		return 0, storageChangedDuringRefreshError()
+	}
+	return cur.generation, nil
+}
+
+// StartAuthorization generates a one-time OAuth state and PKCE verifier, builds the provider
+// authorization URL, and records the session in Manager.
+func (m *Manager) StartAuthorization(storageID, redirectURI string) (AuthorizationStart, error) {
+	entry, err := m.authEntry(storageID, true, true)
+	if err != nil {
+		return AuthorizationStart{}, err
+	}
+
+	state := generateRandomToken()
+	codeVerifier := generateRandomToken()
+	authURL, err := entry.svc.BuildAuthorizationURL(redirectURI, state, codeVerifier)
+	if err != nil {
+		return AuthorizationStart{}, err
+	}
+
+	now := m.now()
+	m.mu.Lock()
+	curRec, ok := m.state.Connections[storageID]
+	curAuth := m.auths[storageID]
+	if !ok || curAuth != entry {
+		m.mu.Unlock()
+		return AuthorizationStart{}, storageChangedDuringAuthError()
 	}
 	if m.busy[storageID] {
-		return storageBusyError()
+		m.mu.Unlock()
+		return AuthorizationStart{}, storageBusyError()
 	}
-	return nil
+	entry.generation++
+	maps.DeleteFunc(m.authSessions, func(_ string, sess authSession) bool {
+		return sess.storageID == storageID || !sess.expiresAt.After(now)
+	})
+	m.authSessions[state] = authSession{
+		storageID:    storageID,
+		revision:     curRec.Revision,
+		authID:       entry.id,
+		generation:   entry.generation,
+		codeVerifier: codeVerifier,
+		redirectURI:  redirectURI,
+		expiresAt:    now.Add(authSessionTTL),
+	}
+	m.mu.Unlock()
+
+	m.logInfo("Auth", "Storage authorization started storage_id=%s", storageID)
+	return AuthorizationStart{
+		AuthorizationURL: authURL,
+		State:            state,
+	}, nil
 }
 
-// PersistAuth updates a connection's config and credentials directly (for auth providers and tests).
-func (m *Manager) PersistAuth(storageID string, config map[string]any, credentials map[string]string, opts AuthPersistOptions) error {
-	return m.persistAuthInternal(storageID, 0, false, config, credentials, opts)
+// FinishAuthorization consumes the one-time OAuth state, exchanges the code and loads the account
+// profile without holding locks, then atomically verifies revision/uniqueness, persists settings.json,
+// and applies the credentials in memory.
+func (m *Manager) FinishAuthorization(ctx context.Context, code, state, oauthError string) (string, error) {
+	now := m.now()
+
+	m.mu.Lock()
+	session, ok := m.authSessions[state]
+	delete(m.authSessions, state)
+	if !ok || !session.expiresAt.After(now) || oauthError != "" || code == "" {
+		m.mu.Unlock()
+		return "", &fault.Error{
+			Code:    fault.Authentication,
+			Message: "Authorization is invalid, expired or cancelled",
+		}
+	}
+	rec, exists := m.state.Connections[session.storageID]
+	if !exists || rec.Revision != session.revision {
+		m.mu.Unlock()
+		return session.storageID, storageChangedDuringAuthError()
+	}
+	if m.busy[session.storageID] {
+		m.mu.Unlock()
+		return session.storageID, storageBusyError()
+	}
+	entry := m.auths[session.storageID]
+	if entry == nil ||
+		entry.id != session.authID ||
+		entry.generation != session.generation {
+		m.mu.Unlock()
+		return session.storageID, storageChangedDuringAuthError()
+	}
+	m.mu.Unlock()
+
+	// Network I/O runs strictly outside Manager locks.
+	tokens, profile, err := entry.svc.ExchangeAndLoadProfile(ctx, code, session.codeVerifier, session.redirectURI)
+	if err != nil {
+		return session.storageID, err
+	}
+
+	if err := m.commitAuthorization(session, entry, tokens, profile); err != nil {
+		return session.storageID, err
+	}
+	return session.storageID, nil
 }
 
-func (m *Manager) persistAuthFor(storageID string, authID uint64, config map[string]any, credentials map[string]string, opts AuthPersistOptions) error {
-	return m.persistAuthInternal(storageID, authID, true, config, credentials, opts)
-}
-
-func (m *Manager) persistAuthInternal(
-	storageID string,
-	authID uint64,
-	checkAuthID bool,
-	config map[string]any,
-	credentials map[string]string,
-	opts AuthPersistOptions,
+func (m *Manager) commitAuthorization(
+	session authSession,
+	entry *authEntry,
+	tokens TokenSet,
+	profile AccountProfile,
 ) error {
 	m.commitMu.Lock()
 	defer m.commitMu.Unlock()
 
 	m.mu.RLock()
-	if checkAuthID {
-		cur, ok := m.auths[storageID]
-		if !ok || cur.id != authID {
-			m.mu.RUnlock()
-			return &fault.Error{
-				Code:    fault.StorageChanged,
-				Message: "Authorization belongs to an old storage configuration",
-			}
-		}
-	}
-	before, ok := m.state.Connections[storageID]
-	if !ok {
-		m.mu.RUnlock()
-		return notFoundError()
-	}
-	providerType := before.ProviderType
+	_, connExists := m.state.Connections[session.storageID]
 	m.mu.RUnlock()
-
-	validatedConfig, err := m.registry.ValidateConfig(providerType, config)
-	if err != nil {
-		return err
+	if !connExists {
+		return storageChangedDuringAuthError()
 	}
 
 	var changed bool
-	commitDone, nextState, err := m.beginConnectionCommit(storageID, opts.RequireMutable, func(st *State, cur Record) error {
-		newCreds := CloneCredentials(credentials)
-		newAccountID := newCreds["account_id"]
-		if newAccountID != "" && newAccountID != cur.Credentials["account_id"] {
+	commitDone, nextState, err := m.beginConnectionCommit(session.storageID, true, func(st *State, cur Record) error {
+		curAuth := m.auths[session.storageID]
+		if curAuth == nil ||
+			curAuth.id != session.authID ||
+			curAuth.generation != session.generation ||
+			cur.Revision != session.revision {
+			return storageChangedDuringAuthError()
+		}
+
+		if profile.ID != "" && profile.ID != cur.Credentials["account_id"] {
 			for _, other := range st.Connections {
-				if other.StorageID != storageID &&
+				if other.StorageID != session.storageID &&
 					other.ProviderType == cur.ProviderType &&
-					other.Credentials["account_id"] == newAccountID {
+					other.Credentials["account_id"] == profile.ID {
 					return &fault.Error{
 						Code:    fault.AccountAlreadyConnected,
 						Message: fmt.Sprintf("This account is already connected to %q. Use the existing connection.", other.Name),
@@ -167,17 +305,76 @@ func (m *Manager) persistAuthInternal(
 			}
 		}
 
-		// Refresh-token rotation keeps the same account identity and revision.
-		changed = !reflect.DeepEqual(validatedConfig, cur.Config) ||
-			newCreds["account_id"] != cur.Credentials["account_id"] ||
-			newCreds["client_secret"] != cur.Credentials["client_secret"] ||
+		newCreds := buildAuthorizedCredentials(cur.Credentials, tokens, profile)
+		changed = newCreds["account_id"] != cur.Credentials["account_id"] ||
 			(newCreds["refresh_token"] != "") != (cur.Credentials["refresh_token"] != "")
-		cur.Config = validatedConfig
 		cur.Credentials = newCreds
 		if changed {
 			cur.Revision++
 		}
+		st.Connections[session.storageID] = cur
+		pruneMismatchedCloudDefault(st, session.storageID, &cur)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
 
+	committed := false
+	defer func() {
+		if !committed {
+			m.abortConnectionCommit(session.storageID, commitDone)
+		}
+	}()
+
+	if err := m.repo.Save(nextState); err != nil {
+		return err
+	}
+
+	var driverToClose *driverEntry
+	m.mu.Lock()
+	m.state = nextState
+	entry.generation++
+	entry.svc.ApplyCredentials(tokens, profile)
+	if changed {
+		driverToClose = m.retireDriverLocked(session.storageID)
+	}
+	m.finishCommitLocked(session.storageID, false, commitDone)
+	committed = true
+	m.mu.Unlock()
+
+	if changed {
+		m.cache.InvalidateConnection(session.storageID)
+		if driverToClose != nil {
+			m.closeDriverEntry(driverToClose)
+		}
+	}
+	return nil
+}
+
+// DisconnectAuthorization bumps the connection revision, clears persisted account credentials
+// while preserving configured client credentials, and clears in-memory auth state.
+func (m *Manager) DisconnectAuthorization(storageID string) error {
+	m.commitMu.Lock()
+	defer m.commitMu.Unlock()
+
+	m.mu.RLock()
+	before, ok := m.state.Connections[storageID]
+	m.mu.RUnlock()
+	if !ok {
+		return notFoundError()
+	}
+	def, err := m.registry.Definition(before.ProviderType)
+	if err != nil {
+		return err
+	}
+	if def.AuthFactory == nil {
+		return authUnsupportedError()
+	}
+
+	commitDone, nextState, err := m.beginConnectionCommit(storageID, true, func(st *State, cur Record) error {
+		cur.Credentials = clearAccountCredentials(cur.Credentials)
+		cur.Revision++
 		st.Connections[storageID] = cur
 		pruneMismatchedCloudDefault(st, storageID, &cur)
 		return nil
@@ -200,104 +397,175 @@ func (m *Manager) persistAuthInternal(
 	var driverToClose *driverEntry
 	m.mu.Lock()
 	m.state = nextState
-	if changed {
-		driverToClose = m.retireDriverLocked(storageID)
+	maps.DeleteFunc(m.authSessions, func(_ string, sess authSession) bool {
+		return sess.storageID == storageID
+	})
+	if entry := m.auths[storageID]; entry != nil {
+		entry.generation++
+		entry.svc.ClearCredentials()
 	}
+	driverToClose = m.retireDriverLocked(storageID)
 	m.finishCommitLocked(storageID, false, commitDone)
 	committed = true
 	m.mu.Unlock()
 
-	if changed {
-		m.cache.InvalidateConnection(storageID)
-		if driverToClose != nil {
-			m.closeDriverEntry(driverToClose)
-		}
+	m.cache.InvalidateConnection(storageID)
+	if driverToClose != nil {
+		m.closeDriverEntry(driverToClose)
 	}
 	return nil
 }
 
-// StartAuthorization begins a one-time OAuth session bound to the current connection revision.
-func (m *Manager) StartAuthorization(storageID, redirectURI string) (AuthorizationStart, error) {
-	entry, err := m.authEntry(storageID, true, true)
-	if err != nil {
-		return AuthorizationStart{}, err
-	}
-	entry.startMu.Lock()
-	defer entry.startMu.Unlock()
+func (m *Manager) saveRefreshedToken(storageID string, authID, generation uint64, tokens TokenSet) error {
+	m.commitMu.Lock()
+	defer m.commitMu.Unlock()
 
-	result, err := entry.svc.StartAuthorization(redirectURI)
-	if err != nil {
-		return AuthorizationStart{}, err
-	}
-
-	now := m.now()
 	m.mu.Lock()
-	curRec, ok := m.state.Connections[storageID]
-	curAuth := m.auths[storageID]
-	if !ok || curAuth != entry {
+	curAuth, ok := m.auths[storageID]
+	if !ok || curAuth.id != authID || curAuth.generation != generation {
 		m.mu.Unlock()
-		return AuthorizationStart{}, &fault.Error{
-			Code:    fault.StorageChanged,
-			Message: "Storage changed during authorization",
-		}
+		return storageChangedDuringRefreshError()
 	}
-	if m.busy[storageID] {
+	cur := m.state.Connections[storageID]
+	needSave := cur.Credentials["refresh_token"] != tokens.RefreshToken ||
+		cur.Credentials["scope"] != tokens.Scope
+	if !needSave {
+		curAuth.svc.ApplyTokens(tokens)
 		m.mu.Unlock()
-		return AuthorizationStart{}, storageBusyError()
+		return nil
 	}
-	maps.DeleteFunc(m.authSessions, func(_ string, sess authSession) bool {
-		return sess.storageID == storageID || !sess.expiresAt.After(now)
-	})
-	m.authSessions[result.State] = authSession{
-		storageID: storageID,
-		revision:  curRec.Revision,
-		authID:    entry.id,
-		expiresAt: now.Add(10 * time.Minute),
+
+	nextState := CloneState(m.state)
+	nextCreds := nextState.Connections[storageID].Credentials
+	nextCreds["refresh_token"] = tokens.RefreshToken
+	if tokens.Scope != "" {
+		nextCreds["scope"] = tokens.Scope
+	} else {
+		delete(nextCreds, "scope")
 	}
 	m.mu.Unlock()
 
-	m.log(slog.LevelInfo, "Auth", "Storage authorization started storage_id=%s", storageID)
-	return result, nil
+	if err := m.repo.Save(nextState); err != nil {
+		return err
+	}
+
+	m.mu.Lock()
+	m.state = nextState
+	curAuth.svc.ApplyTokens(tokens)
+	m.mu.Unlock()
+	return nil
 }
 
-// FinishAuthorization consumes a one-time OAuth state and delegates token exchange outside locks.
-func (m *Manager) FinishAuthorization(ctx context.Context, code, state, oauthError string) (string, error) {
-	now := m.now()
+func (m *Manager) expireAuthorization(storageID string, authID, generation uint64) error {
+	m.commitMu.Lock()
+	defer m.commitMu.Unlock()
 
+	m.mu.RLock()
+	_, connExists := m.state.Connections[storageID]
+	m.mu.RUnlock()
+	if !connExists {
+		return storageChangedDuringRefreshError()
+	}
+
+	var curAuth *authEntry
+	commitDone, nextState, err := m.beginConnectionCommit(storageID, false, func(st *State, cur Record) error {
+		entry, ok := m.auths[storageID]
+		if !ok || entry.id != authID || entry.generation != generation {
+			return storageChangedDuringRefreshError()
+		}
+		curAuth = entry
+		cur.Credentials = clearAccountCredentials(cur.Credentials)
+		cur.Revision++
+		st.Connections[storageID] = cur
+		pruneMismatchedCloudDefault(st, storageID, &cur)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+
+	committed := false
+	defer func() {
+		if !committed {
+			m.abortConnectionCommit(storageID, commitDone)
+		}
+	}()
+
+	if err := m.repo.Save(nextState); err != nil {
+		return err
+	}
+
+	var driverToClose *driverEntry
 	m.mu.Lock()
-	session, ok := m.authSessions[state]
-	delete(m.authSessions, state)
-	if !ok || !session.expiresAt.After(now) || oauthError != "" || code == "" {
-		m.mu.Unlock()
-		return "", &fault.Error{
-			Code:    fault.Authentication,
-			Message: "Authorization is invalid, expired or cancelled",
-		}
-	}
-	rec, exists := m.state.Connections[session.storageID]
-	if !exists || rec.Revision != session.revision {
-		m.mu.Unlock()
-		return session.storageID, &fault.Error{
-			Code:    fault.StorageChanged,
-			Message: "Storage changed during authorization",
-		}
-	}
-	if m.busy[session.storageID] {
-		m.mu.Unlock()
-		return session.storageID, storageBusyError()
-	}
-	auth := m.auths[session.storageID]
-	if auth == nil || auth.id != session.authID {
-		m.mu.Unlock()
-		return session.storageID, &fault.Error{
-			Code:    fault.StorageChanged,
-			Message: "Storage changed during authorization",
-		}
-	}
+	m.state = nextState
+	maps.DeleteFunc(m.authSessions, func(_ string, sess authSession) bool {
+		return sess.storageID == storageID
+	})
+	curAuth.generation++
+	curAuth.svc.ClearCredentials()
+	driverToClose = m.retireDriverLocked(storageID)
+	m.finishCommitLocked(storageID, false, commitDone)
+	committed = true
 	m.mu.Unlock()
 
-	if err := auth.svc.FinishAuthorization(ctx, code, state); err != nil {
-		return session.storageID, err
+	m.cache.InvalidateConnection(storageID)
+	if driverToClose != nil {
+		m.closeDriverEntry(driverToClose)
 	}
-	return session.storageID, nil
+	return nil
+}
+
+func buildAuthorizedCredentials(existing map[string]string, tokens TokenSet, profile AccountProfile) map[string]string {
+	creds := clearAccountCredentials(existing)
+	if tokens.RefreshToken != "" {
+		creds["refresh_token"] = tokens.RefreshToken
+	}
+	if tokens.Scope != "" {
+		creds["scope"] = tokens.Scope
+	}
+	if profile.ID != "" {
+		creds["account_id"] = profile.ID
+	}
+	if profile.DisplayName != nil {
+		creds["account_display_name"] = *profile.DisplayName
+	}
+	if profile.Email != nil {
+		creds["account_email"] = *profile.Email
+	}
+	return creds
+}
+
+func clearAccountCredentials(existing map[string]string) map[string]string {
+	creds := map[string]string{}
+	if secret := existing["client_secret"]; secret != "" {
+		creds["client_secret"] = secret
+	}
+	return creds
+}
+
+func generateRandomToken() string {
+	var raw [32]byte
+	_, _ = rand.Read(raw[:])
+	return base64.RawURLEncoding.EncodeToString(raw[:])
+}
+
+func authUnsupportedError() error {
+	return &fault.Error{
+		Code:    fault.Validation,
+		Message: "This storage does not use browser authentication",
+	}
+}
+
+func storageChangedDuringAuthError() error {
+	return &fault.Error{
+		Code:    fault.StorageChanged,
+		Message: "Storage changed during authorization",
+	}
+}
+
+func storageChangedDuringRefreshError() error {
+	return &fault.Error{
+		Code:    fault.StorageChanged,
+		Message: "Storage changed during token refresh",
+	}
 }

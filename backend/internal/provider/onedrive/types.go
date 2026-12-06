@@ -73,16 +73,14 @@ func (g graphItem) toFileItem() (storage.FileItem, error) {
 			parent = strings.Trim(after, "/")
 		}
 		if g.ParentReference.ID != "" {
-			p := storage.IDLocation(g.ParentReference.ID)
-			parentLoc = &p
+			parentLoc = new(storage.IDLocation(g.ParentReference.ID))
 		}
 	}
 
 	var modifiedAt *time.Time
 	if g.LastModifiedDateTime != nil {
 		if parsed, err := time.Parse(time.RFC3339Nano, *g.LastModifiedDateTime); err == nil {
-			t := parsed.UTC()
-			modifiedAt = &t
+			modifiedAt = new(parsed.UTC())
 		}
 	}
 
@@ -96,8 +94,7 @@ func (g graphItem) toFileItem() (storage.FileItem, error) {
 	var canRename *bool
 	if len(g.Root) > 0 {
 		loc = storage.RootLocation()
-		f := false
-		canRename = &f
+		canRename = new(false)
 	}
 
 	var resource, resourceParent storage.RenameResource

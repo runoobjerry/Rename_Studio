@@ -393,13 +393,8 @@ func parseRelativePath(raw string) ([]string, error) {
 		return nil, outsideRootError()
 	}
 	normalized := strings.ReplaceAll(raw, "\\", "/")
-	trimmed := strings.Trim(normalized, "/")
-	if trimmed == "" {
-		return nil, nil
-	}
-	rawParts := strings.Split(trimmed, "/")
-	parts := make([]string, 0, len(rawParts))
-	for _, seg := range rawParts {
+	var parts []string
+	for seg := range strings.SplitSeq(normalized, "/") {
 		if seg == "" {
 			continue
 		}

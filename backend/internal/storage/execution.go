@@ -40,7 +40,6 @@ type ExecutionGuard struct {
 	once        sync.Once
 }
 
-func (g *ExecutionGuard) StorageID() string { return g.storageID }
 func (g *ExecutionGuard) Release() {
 	g.once.Do(func() {
 		m := g.manager
@@ -136,11 +135,11 @@ func (m *Manager) AcquireDriver(storageID string) (*DriverLease, error) {
 				Details: map[string]any{"provider_type": recCopy.ProviderType},
 			}
 		}
-		auth, err := m.Auth(storageID, false)
+		tokens, err := m.TokenSource(storageID)
 		if err != nil {
 			return nil, err
 		}
-		driver, err := def.DriverFactory(recCopy, auth)
+		driver, err := def.DriverFactory(recCopy, tokens)
 		if err != nil {
 			return nil, err
 		}

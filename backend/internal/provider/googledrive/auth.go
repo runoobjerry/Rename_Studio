@@ -1,6 +1,7 @@
 package googledrive
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"net/url"
@@ -46,9 +47,9 @@ type googleUser struct {
 	EmailAddress *string `json:"emailAddress"`
 }
 
-// AuthService manages Google OAuth 2.0 PKCE authorization with a client secret,
-// Drive /about account verification, required metadata scope validation, and
-// single-flight access token refresh.
+// AuthService implements Google OAuth 2.0 PKCE protocol exchange with a client secret,
+// Drive /about account verification, required metadata scope validation, and in-memory
+// token caching.
 type AuthService struct {
 	*cloud.OAuthService
 }
@@ -57,22 +58,11 @@ type AuthService struct {
 func NewAuthService(
 	redirectURI string,
 	initialState map[string]string,
-	persist storage.AuthPersistFunc,
-	guard storage.AuthGuardFunc,
 	opts AuthOptions,
 ) *AuthService {
-	authorizeURL := opts.AuthorizeURL
-	if authorizeURL == "" {
-		authorizeURL = AuthorizeURL
-	}
-	tokenURL := opts.TokenURL
-	if tokenURL == "" {
-		tokenURL = TokenURL
-	}
-	aboutURL := opts.AboutURL
-	if aboutURL == "" {
-		aboutURL = AboutURL
-	}
+	authorizeURL := cmp.Or(opts.AuthorizeURL, AuthorizeURL)
+	tokenURL := cmp.Or(opts.TokenURL, TokenURL)
+	aboutURL := cmp.Or(opts.AboutURL, AboutURL)
 	return &AuthService{
 		OAuthService: cloud.NewOAuthService(cloud.OAuthServiceConfig{
 			ProviderType: ProviderType,
@@ -93,8 +83,6 @@ func NewAuthService(
 			LoadProfile: func(ctx context.Context, httpClient *http.Client, accessToken string) (cloud.AccountProfile, error) {
 				return loadAccountProfile(ctx, httpClient, aboutURL, accessToken)
 			},
-			Persist:             persist,
-			Guard:               guard,
 			HTTPClient:          opts.HTTPClient,
 			Timeout:             opts.Timeout,
 			Clock:               opts.Clock,
@@ -102,11 +90,8 @@ func NewAuthService(
 			RequireClientSecret: true,
 			RequiredScope:       Scope,
 			MissingCredsMsg:     "Configure both Google OAuth Client ID and Client Secret first",
-			InvalidStateMsg:     "Google authorization state is invalid or expired",
 			NotConnectedMsg:     "Google Drive account is not connected",
 			MissingScopeMsg:     "Google Drive metadata permission was not granted; connect again",
-			StorageChangedMsg:   "Storage changed during Google authorization",
-			RefreshChangedMsg:   "Storage changed during Google authorization",
 		}, initialState),
 	}
 }

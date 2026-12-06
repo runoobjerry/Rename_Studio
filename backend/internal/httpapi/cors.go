@@ -9,6 +9,11 @@ import (
 const corsMethods = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
 const corsHeaders = "Accept, Accept-Language, Content-Language, Content-Type"
 
+var (
+	allowedCORSMethods = strings.Split(corsMethods, ", ")
+	allowedCORSHeaders = strings.Split(strings.ToLower(corsHeaders), ", ")
+)
+
 func cors(w http.ResponseWriter, r *http.Request, allowed string) (int, bool) {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
@@ -31,13 +36,12 @@ func cors(w http.ResponseWriter, r *http.Request, allowed string) (int, bool) {
 	if origin != allowed {
 		failures = append(failures, "origin")
 	}
-	if !slices.Contains(strings.Split(corsMethods, ", "), method) {
+	if !slices.Contains(allowedCORSMethods, method) {
 		failures = append(failures, "method")
 	}
 	if headers := r.Header.Get("Access-Control-Request-Headers"); headers != "" {
-		allowedHeaders := strings.Split(strings.ToLower(corsHeaders), ", ")
 		for header := range strings.SplitSeq(strings.ToLower(headers), ",") {
-			if !slices.Contains(allowedHeaders, strings.TrimSpace(header)) {
+			if !slices.Contains(allowedCORSHeaders, strings.TrimSpace(header)) {
 				failures = append(failures, "headers")
 				break
 			}

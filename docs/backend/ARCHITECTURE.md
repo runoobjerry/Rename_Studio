@@ -15,9 +15,9 @@
 | [`internal/webui/`](../../backend/internal/webui) | 发布版内嵌 WebUI，并在启动前校验入口与静态资源 |
 | [`internal/httpapi/`](../../backend/internal/httpapi) | 根路径与 `/api` 双路由分发、请求 ID、实例标识头、CORS、JSON 严格编解码、错误映射、OAuth 回调页与静态资源托管 |
 | [`internal/storage/manager.go`](../../backend/internal/storage/manager.go)、[`connections.go`](../../backend/internal/storage/connections.go)、[`auth.go`](../../backend/internal/storage/auth.go) | 连接配置、应用偏好、revision、驱动引用租约与认证实例生命周期、OAuth 会话与工厂重置协调 |
-| [`internal/storage/execution.go`](../../backend/internal/storage/execution.go)、[`rename_scope.go`](../../backend/internal/storage/rename_scope.go)、[`files.go`](../../backend/internal/storage/files.go)、[`name.go`](../../backend/internal/storage/name.go) | 统一 `Driver` 与 `AuthService` 端口、文件与位置模型、Unicode 大小写折叠、连接与资源级重命名占用 |
+| [`internal/storage/execution.go`](../../backend/internal/storage/execution.go)、[`rename_scope.go`](../../backend/internal/storage/rename_scope.go)、[`files.go`](../../backend/internal/storage/files.go)、[`name.go`](../../backend/internal/storage/name.go) | 统一 `Driver`、`TokenSource` 与 `AuthService` 端口、文件与位置模型、Unicode 大小写折叠、连接与资源级重命名占用 |
 | [`internal/storage/registry.go`](../../backend/internal/storage/registry.go)、[`internal/provider/builtin.go`](../../backend/internal/provider/builtin.go)、[`builtin.json`](../../backend/internal/provider/builtin.json) | Provider 定义与能力一致性校验、内置 Provider 显式注册与默认写入限流汇总 |
-| [`internal/provider/cloud/`](../../backend/internal/provider/cloud) | 云盘共用 OAuth 2.0 PKCE 状态机、HTTP/2 客户端、请求重试预算、连接级限流冷却、祖先解析与脱敏日志 |
+| [`internal/provider/cloud/`](../../backend/internal/provider/cloud) | 云盘共用 OAuth 2.0 PKCE 协议客户端与内存令牌缓存、HTTP/2 客户端、请求重试预算、连接级限流冷却、祖先解析与脱敏日志 |
 | [`internal/provider/local/`](../../backend/internal/provider/local)、[`onedrive/`](../../backend/internal/provider/onedrive)、[`googledrive/`](../../backend/internal/provider/googledrive) | 本地文件系统、OneDrive 个人账号与 Google Drive（My Drive）的驱动、名称校验与认证实现 |
 | [`internal/folderpicker/`](../../backend/internal/folderpicker) | 本地原生目录选择服务（Windows DPI 与对话框置顶协调、macOS 与 Linux 系统对话框映射） |
 | [`internal/directory/`](../../backend/internal/directory) | 目录四模式读取、TLRU 缓存、祖先反向索引、并发请求合并、代次围栏与写后缓存修补/失效 |
@@ -47,7 +47,7 @@ flowchart LR
 
 | 所有者 | 同步边界与状态约束 |
 | --- | --- |
-| `storage.Manager` | `commitMu` 串行化持久化提交，`mu` 保护内存状态；加锁顺序固定为 `commitMu` 先于 `mu`。磁盘写入、目录路径检查、OAuth 网络请求和驱动 `Close()` 在 `mu` 外执行，持久化成功后才发布内存状态与缓存失效。`AcquireDriver` 使用引用计数租约延迟关闭已被替换的驱动。 |
+| `storage.Manager` | 单向编排 OAuth 会话（`state` 与 PKCE `codeVerifier`）、Revision 与凭据代次围栏、跨连接账号去重、原子落盘与外层 `ManagedTokenSource` 单飞刷新；加锁顺序固定为 `ManagedTokenSource.refreshMu` → `commitMu` → `mu` → `AuthService.mu`。磁盘写入、目录路径检查、OAuth 网络请求和驱动 `Close()` 在 `mu` 外执行，持久化成功后才发布内存状态与缓存失效。`AcquireDriver` 使用引用计数租约延迟关闭已被替换的驱动。 |
 | `directory.Service` / `Cache` | 在途读取占位、等待者计数、写入标记、连接代次与缓存发布共享 `Cache.mu` 同一同步边界，所有驱动 I/O 在锁外执行。 |
 | `rename` 与 `scheduler` | 快照与进度对外返回独立副本。`PreviewStore` 维护重置代次 `epoch`，阻断工厂重置前的并发预览发布。`scheduler.Scheduler` 管理在途执行计数、Provider 写入并发与间隔，以及停机期间的新任务准入与收尾等待。 |
 
@@ -76,7 +76,7 @@ flowchart TB
 
 云盘共用能力位于 [`cloud`](../../backend/internal/provider/cloud)：
 
-- **OAuth 状态机**：`OAuthService` 基于 `golang.org/x/oauth2`（强制 `AuthStyleInParams`）统一实现单槽 PKCE（S256）会话管理、`refreshMu` → `commitMu` → `mu` 锁分层、代次围栏、先持久化后发布内存状态与并发单飞刷新，并按配置支持 `client_secret` 隔离与必选 `scope` 校验。
+- **OAuth 协议与令牌缓存**：`OAuthService` 基于 `golang.org/x/oauth2`（强制 `AuthStyleInParams`）封装 PKCE（S256）授权 URL 拼装、授权码换取、账号身份拉取、刷新请求与纯内存锁 `mu` 保护的令牌缓存，按配置支持 `client_secret` 隔离与必选 `scope` 校验，不持有 `pendingAuth`、`commitMu` 或上层回调。会话过期、版本与凭据代次校验、跨连接去重、原子落盘及 `ManagedTokenSource` 并发单飞刷新统一由 `storage.Manager` 编排。
 - **HTTP 传输边界**：业务与 OAuth 请求共用传输配置。TLS 握手优先协商 HTTP/2，否则使用 HTTP/1.1。客户端禁用自动重定向以防止凭据跨源转发，并限制响应体读取量。
 - **重试、冷却与不确定写入**：[`Client`](../../backend/internal/provider/cloud/client.go) 按请求计重试预算，并根据 `Retry-After` 等信息维护连接级限流冷却。OAuth Token 交换、刷新与账号信息读取不自动重试。写入遇到传输错误、HTTP 408 或 5xx 时，原写入可能仍在进行，由执行服务按文件 ID 限次核对。见[操作结果](../api/executions/index.md#execution-outcomes)。
 
@@ -84,7 +84,7 @@ flowchart TB
 
 - **职责边界**：各 Provider 复用云盘共享能力，自行实现服务商协议、账号身份核验、完整分页校验、名称约束与元数据映射。代码入口见 [OneDrive](../../backend/internal/provider/onedrive)与 [Google Drive](../../backend/internal/provider/googledrive)。
 - **读写调度**：单项与多文件重命名均逐文件调用远端改名接口。按多个 ID 读取元数据时使用有界并发。需要补齐父目录显示路径的云盘可在多文件写入前通过 `storage.RenameParentResolver` 解析父路径。
-- **接入新 Provider**：实现 `storage.Driver`（云盘同时实现 `storage.AuthService`），在对应包的 `definition.go` 中声明配置校验、能力、`RenameScope` 与工厂，再在 [`builtin.json`](../../backend/internal/provider/builtin.json) 与 [`builtin.go`](../../backend/internal/provider/builtin.go) 中显式注册；注册表在启动时校验 `BrowserAuth`、`AuthFactory` 与 `AcceptsClientSecret` 等元数据一致性。
+- **接入新 Provider**：实现 `storage.Driver`（云盘通过 `storage.TokenSource` 获取访问令牌，并实现 `storage.AuthService` 供 `storage.Manager` 编排），在对应包的 `definition.go` 中声明配置校验、能力、`RenameScope` 与工厂，再在 [`builtin.json`](../../backend/internal/provider/builtin.json) 与 [`builtin.go`](../../backend/internal/provider/builtin.go) 中显式注册；注册表在启动时校验 `BrowserAuth`、`AuthFactory` 与 `AcceptsClientSecret` 等元数据一致性。
 
 ## 预览与执行
 
@@ -185,4 +185,4 @@ flowchart TB
 | Rule | [`internal/rules/builtin.json`](../../backend/internal/rules/builtin.json)、[`builtin.go`](../../backend/internal/rules/builtin.go)、[`registry.go`](../../backend/internal/rules/registry.go) 及具体规则实现文件 | [规则 API](../api/rules/index.md)、[前端 RuleFields](../../frontend/src/features/rules/RuleFields.tsx)、[i18n 检查器](../../frontend/scripts/check-i18n.mjs) 及语言词条 |
 | Provider | [`internal/storage/files.go`](../../backend/internal/storage/files.go)、[`registry.go`](../../backend/internal/storage/registry.go)、[`internal/provider/builtin.json`](../../backend/internal/provider/builtin.json)、[`builtin.go`](../../backend/internal/provider/builtin.go) 及对应 Provider 包 | [Provider API](../api/providers/index.md)、[`providers/*.toml`](../../backend/providers)、前端字段/能力适配与 i18n 词条，必要时扩展浏览器导航适配器 |
 
-Rule 接收有序名称切片与目录标志，不访问存储或自行排序，序列编号按输入顺序取值。Provider 负责位置、完整分页、名称约束、认证、错误映射、资源级占用与读写策略，核心服务通过 `storage.Driver` 和 `storage.AuthService` 访问这些能力。Provider 定义通过 `AcceptsClientSecret` 声明是否接收 OAuth 客户端密钥，通过 `config_fields` 描述表单字段与提交目标。修改跨端字段或接口时，需同步更新 `httpapi`、[`frontend/src/types/index.ts`](../../frontend/src/types/index.ts)、[`frontend/src/api/client.ts`](../../frontend/src/api/client.ts) 与对应 API 文档。
+Rule 接收有序名称切片与目录标志，不访问存储或自行排序，序列编号按输入顺序取值。Provider 负责位置、完整分页、名称约束、认证、错误映射、资源级占用与读写策略，核心服务通过 `storage.Driver`、`storage.TokenSource` 和 `storage.AuthService` 访问这些能力。Provider 定义通过 `AcceptsClientSecret` 声明是否接收 OAuth 客户端密钥，通过 `config_fields` 描述表单字段与提交目标。修改跨端字段或接口时，需同步更新 `httpapi`、[`frontend/src/types/index.ts`](../../frontend/src/types/index.ts)、[`frontend/src/api/client.ts`](../../frontend/src/api/client.ts) 与对应 API 文档。

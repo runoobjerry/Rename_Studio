@@ -2,9 +2,8 @@ package cloud
 
 import (
 	"bytes"
+	"cmp"
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +15,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
 const (
@@ -29,32 +29,14 @@ const (
 	defaultTokenTTLSeconds int64 = 3600
 )
 
-// TokenSet stores in-memory OAuth access and refresh tokens. Access tokens are never persisted.
-type TokenSet struct {
-	AccessToken  string
-	RefreshToken string
-	ExpiresAt    time.Time
-	Scope        string
-	ScopePresent bool
-}
-
-// ExpiresSoon reports whether the token is expired or within skew of expiring.
-func (t TokenSet) ExpiresSoon(now time.Time, skew time.Duration) bool {
-	return !t.ExpiresAt.After(now.Add(skew))
-}
+// TokenSet aliases storage.TokenSet for OAuth token exchange and refresh helpers.
+type TokenSet = storage.TokenSet
 
 // OAuthTokenEndpoint holds sanitized provider diagnostics for token endpoint calls.
 type OAuthTokenEndpoint struct {
 	ProviderType   string
 	Service        string
 	UnavailableMsg string
-}
-
-// GenerateState returns a cryptographically random URL-safe OAuth state string.
-func GenerateState() string {
-	var raw [32]byte
-	rand.Read(raw[:])
-	return base64.RawURLEncoding.EncodeToString(raw[:])
 }
 
 // NewOAuthConfig constructs an oauth2.Config pinned to AuthStyleInParams so
@@ -140,10 +122,7 @@ func tokenSetFromOAuth2(tok *oauth2.Token, fallbackRefresh string, now time.Time
 			Message: "Identity provider did not return an access token",
 		}
 	}
-	refresh := tok.RefreshToken
-	if refresh == "" {
-		refresh = fallbackRefresh
-	}
+	refresh := cmp.Or(tok.RefreshToken, fallbackRefresh)
 	if refresh == "" {
 		return TokenSet{}, &fault.Error{
 			Code:    fault.Provider,
@@ -173,13 +152,11 @@ func tokenSetFromOAuth2(tok *oauth2.Token, fallbackRefresh string, now time.Time
 }
 
 func tokenTTL(tok *oauth2.Token) time.Duration {
-	if raw := tok.Extra("expires_in"); raw != nil {
-		if f, ok := raw.(float64); ok {
-			if f <= 0 {
-				return 0
-			}
-			return time.Duration(int64(f)) * time.Second
+	if f, ok := tok.Extra("expires_in").(float64); ok {
+		if f <= 0 {
+			return 0
 		}
+		return time.Duration(int64(f)) * time.Second
 	}
 	if !tok.Expiry.IsZero() {
 		return max(time.Until(tok.Expiry), 0)

@@ -246,7 +246,7 @@ func storageServicesFor(
 					CanRename:    true,
 				},
 				CacheDirectories: cacheDirectories,
-				DriverFactory: func(storage.Record, storage.AuthService) (storage.Driver, error) {
+				DriverFactory: func(storage.Record, storage.TokenSource) (storage.Driver, error) {
 					return driverInst, nil
 				},
 			})

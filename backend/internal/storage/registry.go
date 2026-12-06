@@ -31,31 +31,27 @@ type ProviderInfo struct {
 	LocalPicker       bool            `json:"local_picker"`
 }
 
-// AuthPersistOptions controls how an AuthService commit interacts with execution occupancy.
-type AuthPersistOptions struct {
-	// RequireMutable rejects commits while the connection is busy (used by
-	// user-initiated OAuth callback and disconnect; false for in-flight token refresh).
-	RequireMutable bool
-}
-
-// AuthPersistFunc persists updated provider config and credentials atomically.
-type AuthPersistFunc func(config map[string]any, credentials map[string]string, opts AuthPersistOptions) error
-
-// AuthGuardFunc verifies the auth instance is still active and the connection is not busy.
-type AuthGuardFunc func() error
-
-// AuthService manages OAuth authorization and token refresh for a cloud connection.
-type AuthService interface {
-	Status() AuthorizationStatus
-	Disconnect() error
-	StartAuthorization(redirectURI string) (AuthorizationStart, error)
-	FinishAuthorization(ctx context.Context, code, state string) error
+// TokenSource provides valid access tokens for cloud storage API requests.
+type TokenSource interface {
 	AccessToken(ctx context.Context, forceRefresh bool) (string, error)
 }
 
+// AuthService is a lightweight protocol and in-memory token cache component
+// orchestrated by Manager. Implementations must not call back into Manager.
+type AuthService interface {
+	Status() AuthorizationStatus
+	BuildAuthorizationURL(redirectURI, state, codeVerifier string) (string, error)
+	ExchangeAndLoadProfile(ctx context.Context, code, codeVerifier, redirectURI string) (TokenSet, AccountProfile, error)
+	RefreshTokens(ctx context.Context, refreshToken, prevScope string) (TokenSet, error)
+	TokenSnapshot() (TokenSnapshot, error)
+	ApplyCredentials(tokens TokenSet, profile AccountProfile)
+	ApplyTokens(tokens TokenSet)
+	ClearCredentials()
+}
+
 type ConfigValidator func(config map[string]any) (map[string]any, error)
-type DriverFactory func(record Record, auth AuthService) (Driver, error)
-type AuthFactory func(record Record, persist AuthPersistFunc, guard AuthGuardFunc) (AuthService, error)
+type DriverFactory func(record Record, tokens TokenSource) (Driver, error)
+type AuthFactory func(record Record) (AuthService, error)
 
 // ProviderDefinition combines public provider metadata with runtime hooks.
 type ProviderDefinition struct {
@@ -119,10 +115,7 @@ func (r *Registry) Register(def ProviderDefinition) error {
 	if def.Info.ConfigSchema != nil {
 		def.Info.ConfigSchema = slices.Clone(def.Info.ConfigSchema)
 	}
-	if def.Info.BrowserNavigation != nil {
-		nav := *def.Info.BrowserNavigation
-		def.Info.BrowserNavigation = &nav
-	}
+	def.Info.BrowserNavigation = ClonePtr(def.Info.BrowserNavigation)
 	r.order = append(r.order, def.Info.ProviderType)
 	r.definitions[def.Info.ProviderType] = def
 	return nil

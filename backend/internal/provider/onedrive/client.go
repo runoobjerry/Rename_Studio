@@ -31,22 +31,20 @@ type Client struct {
 }
 
 // NewClient constructs a OneDrive Graph API client.
-func NewClient(auth storage.AuthService, opts ClientOptions) *Client {
+func NewClient(tokens storage.TokenSource, opts ClientOptions) *Client {
 	return &Client{
 		Client: cloud.NewClient(cloud.ClientConfig{
-			ProviderType:           ProviderType,
-			LogModule:              "OneDrive",
-			Auth:                   auth,
-			HTTPClient:             opts.HTTPClient,
-			Timeout:                opts.Timeout,
-			Clock:                  opts.Clock,
-			Logger:                 opts.Logger,
-			TransportReadErrorMsg:  "Microsoft Graph request failed",
-			TransportWriteErrorMsg: "Remote write outcome is unknown; metadata must be checked",
+			ProviderType:          ProviderType,
+			LogModule:             "OneDrive",
+			Auth:                  tokens,
+			HTTPClient:            opts.HTTPClient,
+			Timeout:               opts.Timeout,
+			Clock:                 opts.Clock,
+			Logger:                opts.Logger,
+			TransportReadErrorMsg: "Microsoft Graph request failed",
 			MapError: func(status int, _ http.Header, body []byte) *fault.Error {
 				return MapGraphError(status, ExtractGraphCodes(body))
 			},
-			IsRetryableStatus: cloud.DefaultRetryableStatus,
 		}),
 	}
 }

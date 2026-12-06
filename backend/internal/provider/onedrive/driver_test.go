@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -28,24 +28,26 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
-type fixedAuth struct {
-	token string
-}
+type fixedAuth struct{}
 
 func (a fixedAuth) Status() storage.AuthorizationStatus {
-	id := "acc-1"
-	return storage.AuthorizationStatus{Configured: true, Connected: true, AccountID: &id}
+	return storage.AuthorizationStatus{Configured: true, Connected: true, AccountID: new("acc-1")}
 }
-func (a fixedAuth) Disconnect() error { return nil }
-func (a fixedAuth) StartAuthorization(string) (storage.AuthorizationStart, error) {
-	return storage.AuthorizationStart{}, nil
+func (a fixedAuth) BuildAuthorizationURL(string, string, string) (string, error) { return "", nil }
+func (a fixedAuth) ExchangeAndLoadProfile(context.Context, string, string, string) (storage.TokenSet, storage.AccountProfile, error) {
+	return storage.TokenSet{}, storage.AccountProfile{}, nil
 }
-func (a fixedAuth) FinishAuthorization(context.Context, string, string) error { return nil }
+func (a fixedAuth) RefreshTokens(context.Context, string, string) (storage.TokenSet, error) {
+	return storage.TokenSet{}, nil
+}
+func (a fixedAuth) TokenSnapshot() (storage.TokenSnapshot, error) {
+	return storage.TokenSnapshot{AccessToken: "fixture-token", Usable: true}, nil
+}
+func (a fixedAuth) ApplyCredentials(storage.TokenSet, storage.AccountProfile) {}
+func (a fixedAuth) ApplyTokens(storage.TokenSet)                              {}
+func (a fixedAuth) ClearCredentials()                                         {}
 func (a fixedAuth) AccessToken(context.Context, bool) (string, error) {
-	if a.token == "" {
-		return "fixture-token", nil
-	}
-	return a.token, nil
+	return "fixture-token", nil
 }
 
 type cooldownClock struct {
@@ -212,9 +214,8 @@ func TestSinglePatchIncompleteMetadataIsUnknown(t *testing.T) {
 		}),
 	}
 	drv := onedrive.NewDriver(fixedAuth{}, onedrive.DriverOptions{HTTPClient: httpClient})
-	_, err := drv.RenameSingle(context.Background(), "opaque-id", "new.txt")
-	var fe *fault.Error
-	if !errors.As(err, &fe) || fe.Code != fault.RenameOutcomeUnknown || calls.Load() != 1 {
+	_, err := drv.RenameSingle(t.Context(), "opaque-id", "new.txt")
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.RenameOutcomeUnknown || calls.Load() != 1 {
 		t.Fatalf("expected RENAME_OUTCOME_UNKNOWN after 1 call, got err=%v calls=%d", err, calls.Load())
 	}
 }
@@ -277,7 +278,7 @@ func TestSinglePatchRetryAfterCooldownAndErrorMapping(t *testing.T) {
 
 				renameDone := make(chan error, 1)
 				go func() {
-					_, err := drv.Rename(context.Background(), "opaque-id", "new.txt")
+					_, err := drv.Rename(t.Context(), "opaque-id", "new.txt")
 					renameDone <- err
 				}()
 
@@ -289,12 +290,12 @@ func TestSinglePatchRetryAfterCooldownAndErrorMapping(t *testing.T) {
 				}
 
 				err := <-renameDone
-				var fe *fault.Error
 				wantCode := fault.PermissionDenied
 				if finalStatus == 429 {
 					wantCode = fault.RateLimit
 				}
-				if !errors.As(err, &fe) || fe.Code != wantCode {
+				fe, ok := errors.AsType[*fault.Error](err)
+				if !ok || fe.Code != wantCode {
 					t.Fatalf("expected %s, got %v", wantCode, err)
 				}
 				if fe.Details["provider_status"] != finalStatus || fe.Details["graph_status"] != finalStatus {
@@ -305,7 +306,7 @@ func TestSinglePatchRetryAfterCooldownAndErrorMapping(t *testing.T) {
 					metaDone := make(chan storage.FileItem, 1)
 					metaErr := make(chan error, 1)
 					go func() {
-						item, err := drv.GetMetadata(context.Background(), "after")
+						item, err := drv.GetMetadata(t.Context(), "after")
 						if err != nil {
 							metaErr <- err
 							return
@@ -331,9 +332,9 @@ func TestSinglePatchRetryAfterCooldownAndErrorMapping(t *testing.T) {
 					wantMethods = []string{"PATCH", "PATCH", "PATCH", "PATCH", "GET"}
 				}
 				mu.Lock()
-				gotMethods := append([]string(nil), methods...)
+				gotMethods := slices.Clone(methods)
 				mu.Unlock()
-				if !reflect.DeepEqual(gotMethods, wantMethods) {
+				if !slices.Equal(gotMethods, wantMethods) {
 					t.Fatalf("methods=%v want %v", gotMethods, wantMethods)
 				}
 			})
@@ -357,9 +358,7 @@ func TestGetMetadataManyConcurrentAndOrderPreserving(t *testing.T) {
 
 			mu.Lock()
 			active++
-			if active > peak {
-				peak = active
-			}
+			peak = max(peak, active)
 			mu.Unlock()
 			started <- id
 			<-release
@@ -376,7 +375,7 @@ func TestGetMetadataManyConcurrentAndOrderPreserving(t *testing.T) {
 
 	drv := onedrive.NewDriver(fixedAuth{}, onedrive.DriverOptions{HTTPClient: httpClient})
 
-	empty, err := drv.GetMetadataMany(context.Background(), nil)
+	empty, err := drv.GetMetadataMany(t.Context(), nil)
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("empty input: got items=%v err=%v", empty, err)
 	}
@@ -384,7 +383,7 @@ func TestGetMetadataManyConcurrentAndOrderPreserving(t *testing.T) {
 	done := make(chan []storage.FileItem, 1)
 	errCh := make(chan error, 1)
 	go func() {
-		items, err := drv.GetMetadataMany(context.Background(), []string{"1", "2", "3", "4", "5"})
+		items, err := drv.GetMetadataMany(t.Context(), []string{"1", "2", "3", "4", "5"})
 		if err != nil {
 			errCh <- err
 			return
@@ -412,14 +411,13 @@ func TestGetMetadataManyConcurrentAndOrderPreserving(t *testing.T) {
 		for i, item := range items {
 			gotIDs[i] = item.ID
 		}
-		if !reflect.DeepEqual(gotIDs, []string{"1", "2", "3", "4", "5"}) {
+		if !slices.Equal(gotIDs, []string{"1", "2", "3", "4", "5"}) {
 			t.Fatalf("order mismatch: %v", gotIDs)
 		}
 	}
 
-	_, err = drv.GetMetadataMany(context.Background(), []string{"1", "missing"})
-	var fe *fault.Error
-	if !errors.As(err, &fe) || fe.Code != fault.NotFound {
+	_, err = drv.GetMetadataMany(t.Context(), []string{"1", "missing"})
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.NotFound {
 		t.Fatalf("expected NOT_FOUND error, got %v", err)
 	}
 }
@@ -491,7 +489,7 @@ func TestPaginationValidationAndDuplicateIDs(t *testing.T) {
 			}),
 		}
 		drv := onedrive.NewDriver(fixedAuth{}, onedrive.DriverOptions{HTTPClient: httpClient})
-		listing, err := drv.ReadDirectory(context.Background(), storage.RootLocation(), storage.DirectoryReadOptions{Verify: true})
+		listing, err := drv.ReadDirectory(t.Context(), storage.RootLocation(), storage.DirectoryReadOptions{Verify: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -544,9 +542,8 @@ func TestPaginationValidationAndDuplicateIDs(t *testing.T) {
 				}),
 			}
 			drv := onedrive.NewDriver(fixedAuth{}, onedrive.DriverOptions{HTTPClient: httpClient})
-			_, err := drv.ReadDirectory(context.Background(), storage.RootLocation(), storage.DirectoryReadOptions{Verify: true})
-			var fe *fault.Error
-			if !errors.As(err, &fe) || fe.Code != fault.Provider || !errors.Is(err, storage.ErrDirectoryMetadataConflict) {
+			_, err := drv.ReadDirectory(t.Context(), storage.RootLocation(), storage.DirectoryReadOptions{Verify: true})
+			if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.Provider || !errors.Is(err, storage.ErrDirectoryMetadataConflict) {
 				t.Fatalf("%s: expected directory metadata conflict PROVIDER_ERROR, got %v", tc.name, err)
 			}
 		})
@@ -590,14 +587,8 @@ func (g *directoryGraph) payloadLocked(key string) map[string]any {
 		parent, _ = pRef["id"].(string)
 	}
 	slices.Reverse(names)
-	out := make(map[string]any, len(item))
-	for k, v := range item {
-		out[k] = v
-	}
-	newRef := make(map[string]any, len(ref))
-	for k, v := range ref {
-		newRef[k] = v
-	}
+	out := maps.Clone(item)
+	newRef := maps.Clone(ref)
 	newRef["path"] = "/drive/root:/" + strings.Join(names, "/")
 	out["parentReference"] = newRef
 	return out
@@ -636,7 +627,7 @@ func (g *directoryGraph) RoundTrip(r *http.Request) (*http.Response, error) {
 func (g *directoryGraph) popRequests() []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	out := append([]string(nil), g.requests...)
+	out := slices.Clone(g.requests)
 	g.requests = nil
 	return out
 }
@@ -663,7 +654,7 @@ func TestDirectoryNavigationCacheHintsAncestryAndRevalidation(t *testing.T) {
 	}
 	// Replace AuthFactory with always-connected fixedAuth for directory graph testing.
 	def, _ := reg.Definition("onedrive")
-	def.AuthFactory = func(storage.Record, storage.AuthPersistFunc, storage.AuthGuardFunc) (storage.AuthService, error) {
+	def.AuthFactory = func(storage.Record) (storage.AuthService, error) {
 		return fixedAuth{}, nil
 	}
 	reg2, err := storage.NewRegistry([]storage.ProviderDefinition{def})
@@ -700,10 +691,9 @@ func TestDirectoryNavigationCacheHintsAncestryAndRevalidation(t *testing.T) {
 	for i, loc := range chain {
 		var parent *storage.Location
 		if i > 0 {
-			p := chain[i-1]
-			parent = &p
+			parent = new(chain[i-1])
 		}
-		listing, err := dirs.ListDirectory(context.Background(), "drive", loc, directory.ListOptions{
+		listing, err := dirs.ListDirectory(t.Context(), "drive", loc, directory.ListOptions{
 			Mode:           directory.ModeCached,
 			ParentLocation: parent,
 		})
@@ -719,13 +709,13 @@ func TestDirectoryNavigationCacheHintsAncestryAndRevalidation(t *testing.T) {
 		lastListing = listing
 	}
 	wantWalk := []string{"GET root", "GET items/root-id/children", "GET items/a/children", "GET items/b/children", "GET items/c/children", "GET items/d/children"}
-	if got := graph.popRequests(); !reflect.DeepEqual(got, wantWalk) {
+	if got := graph.popRequests(); !slices.Equal(got, wantWalk) {
 		t.Fatalf("walk requests=%v want %v", got, wantWalk)
 	}
 
 	// Repeated breadcrumb jumps hit cache without hitting Graph.
 	for _, idx := range []int{1, 4, 2, 4, 1} {
-		if _, err := dirs.ListDirectory(context.Background(), "drive", lastListing.Breadcrumbs[idx].Location, directory.ListOptions{Mode: directory.ModeCached}); err != nil {
+		if _, err := dirs.ListDirectory(t.Context(), "drive", lastListing.Breadcrumbs[idx].Location, directory.ListOptions{Mode: directory.ModeCached}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -742,7 +732,7 @@ func TestDirectoryNavigationCacheHintsAncestryAndRevalidation(t *testing.T) {
 	graph.folders["nested"] = folderItem("nested", "D", "d")
 	graph.mu.Unlock()
 
-	deep, err := dirs.ListDirectory(context.Background(), "drive", storage.IDLocation("d"), directory.ListOptions{Mode: directory.ModeCached})
+	deep, err := dirs.ListDirectory(t.Context(), "drive", storage.IDLocation("d"), directory.ListOptions{Mode: directory.ModeCached})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -750,7 +740,7 @@ func TestDirectoryNavigationCacheHintsAncestryAndRevalidation(t *testing.T) {
 		t.Fatalf("unexpected deep listing: path=%q crumbs=%+v", deep.Path, deep.Breadcrumbs)
 	}
 	wantDeep := []string{"GET root", "GET items/d", "GET items/c", "GET items/b", "GET items/a", "GET items/d/children"}
-	if got := graph.popRequests(); !reflect.DeepEqual(got, wantDeep) {
+	if got := graph.popRequests(); !slices.Equal(got, wantDeep) {
 		t.Fatalf("deep cold requests=%v want %v", got, wantDeep)
 	}
 
@@ -758,16 +748,16 @@ func TestDirectoryNavigationCacheHintsAncestryAndRevalidation(t *testing.T) {
 	graph.mu.Lock()
 	graph.folders["branch"] = folderItem("branch", "Branch", "a")
 	graph.mu.Unlock()
-	if _, err := dirs.ListDirectory(context.Background(), "drive", storage.IDLocation("branch"), directory.ListOptions{Mode: directory.ModeNavigate}); err != nil {
+	if _, err := dirs.ListDirectory(t.Context(), "drive", storage.IDLocation("branch"), directory.ListOptions{Mode: directory.ModeNavigate}); err != nil {
 		t.Fatal(err)
 	}
-	if got := graph.popRequests(); !reflect.DeepEqual(got, []string{"GET items/branch", "GET items/branch/children"}) {
+	if got := graph.popRequests(); !slices.Equal(got, []string{"GET items/branch", "GET items/branch/children"}) {
 		t.Fatalf("navigate did not reuse cached ancestor: %v", got)
 	}
 
 	// 3. Stale hint displays old path, while ExecuteService revalidates live membership (verify=true).
 	dirCache.InvalidateConnection("drive")
-	if _, err := dirs.ListDirectory(context.Background(), "drive", storage.IDLocation("a"), directory.ListOptions{Mode: directory.ModeCached}); err != nil {
+	if _, err := dirs.ListDirectory(t.Context(), "drive", storage.IDLocation("a"), directory.ListOptions{Mode: directory.ModeCached}); err != nil {
 		t.Fatal(err)
 	}
 	graph.mu.Lock()
@@ -778,7 +768,7 @@ func TestDirectoryNavigationCacheHintsAncestryAndRevalidation(t *testing.T) {
 	graph.popRequests()
 
 	parentA := storage.IDLocation("a")
-	stale, err := dirs.ListDirectory(context.Background(), "drive", storage.IDLocation("b"), directory.ListOptions{
+	stale, err := dirs.ListDirectory(t.Context(), "drive", storage.IDLocation("b"), directory.ListOptions{
 		Mode:           directory.ModeCached,
 		ParentLocation: &parentA,
 	})
@@ -788,7 +778,7 @@ func TestDirectoryNavigationCacheHintsAncestryAndRevalidation(t *testing.T) {
 	if stale.ParentLocation == nil || *stale.ParentLocation != parentA {
 		t.Fatalf("expected hinted parent A, got %+v", stale.ParentLocation)
 	}
-	if got := graph.popRequests(); !reflect.DeepEqual(got, []string{"GET items/b/children"}) {
+	if got := graph.popRequests(); !slices.Equal(got, []string{"GET items/b/children"}) {
 		t.Fatalf("expected single hinted children call, got %v", got)
 	}
 
@@ -796,13 +786,11 @@ func TestDirectoryNavigationCacheHintsAncestryAndRevalidation(t *testing.T) {
 	store := rename.NewPreviewStore(rename.StoreOptions{})
 	previewSvc := rename.NewPreviewService(mgr, dirs, ruleReg, store, rename.ServiceOptions{})
 	execSvc := rename.NewExecuteService(mgr, dirs, store, previewSvc, scheduler.New(nil), rename.ExecuteOptions{})
-	targetName := "Renamed"
-	locB := storage.IDLocation("b")
-	snap, err := previewSvc.Preview(context.Background(), rename.PreviewRequest{
+	snap, err := previewSvc.Preview(t.Context(), rename.PreviewRequest{
 		StorageID:  "drive",
-		Location:   &locB,
+		Location:   new(storage.IDLocation("b")),
 		FileIDs:    []string{"c"},
-		TargetName: &targetName,
+		TargetName: new("Renamed"),
 	})
 	if err != nil || !snap.Valid {
 		t.Fatalf("preview failed: %+v %v", snap, err)
@@ -812,12 +800,11 @@ func TestDirectoryNavigationCacheHintsAncestryAndRevalidation(t *testing.T) {
 	graph.folders["c"]["parentReference"].(map[string]any)["id"] = "other"
 	graph.mu.Unlock()
 	graph.popRequests()
-	_, err = execSvc.Execute(context.Background(), snap.PreviewID)
-	var fe *fault.Error
-	if !errors.As(err, &fe) || fe.Code != fault.PreviewExpired {
+	_, err = execSvc.Execute(t.Context(), snap.PreviewID)
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.PreviewExpired {
 		t.Fatalf("expected PREVIEW_EXPIRED after live revalidation, got %v", err)
 	}
-	if got := graph.popRequests(); !reflect.DeepEqual(got, []string{"GET items/b/children"}) {
+	if got := graph.popRequests(); !slices.Equal(got, []string{"GET items/b/children"}) {
 		t.Fatalf("expected single verify children call, got %v", got)
 	}
 
@@ -829,7 +816,7 @@ func TestDirectoryNavigationCacheHintsAncestryAndRevalidation(t *testing.T) {
 	graph.folders["a"]["name"] = "New connection"
 	graph.mu.Unlock()
 	graph.popRequests()
-	reopened, err := dirs.ListDirectory(context.Background(), "drive", storage.IDLocation("a"), directory.ListOptions{Mode: directory.ModeCached})
+	reopened, err := dirs.ListDirectory(t.Context(), "drive", storage.IDLocation("a"), directory.ListOptions{Mode: directory.ModeCached})
 	if err != nil {
 		t.Fatal(err)
 	}

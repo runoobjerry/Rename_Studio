@@ -1,8 +1,8 @@
 package cloud
 
 import (
+	"cmp"
 	"context"
-	"errors"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -18,16 +18,11 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
-const pendingAuthTTL = 10 * time.Minute
+// AccountProfile aliases storage.AccountProfile for cloud provider profile loaders.
+type AccountProfile = storage.AccountProfile
 
-// AccountProfile holds verified provider account identity returned during OAuth completion.
-type AccountProfile struct {
-	ID          string
-	DisplayName *string
-	Email       *string
-}
-
-// OAuthServiceConfig configures a shared OAuth 2.0 PKCE AuthService for a cloud provider.
+// OAuthServiceConfig configures a shared OAuth 2.0 PKCE protocol and token-cache
+// component for a cloud provider.
 type OAuthServiceConfig struct {
 	ProviderType        string
 	RedirectURI         string
@@ -38,8 +33,6 @@ type OAuthServiceConfig struct {
 	ExchangeParams      []oauth2.AuthCodeOption
 	TokenEndpoint       OAuthTokenEndpoint
 	LoadProfile         func(ctx context.Context, httpClient *http.Client, accessToken string) (AccountProfile, error)
-	Persist             storage.AuthPersistFunc
-	Guard               storage.AuthGuardFunc
 	HTTPClient          *http.Client
 	Timeout             time.Duration
 	Clock               Clock
@@ -47,45 +40,26 @@ type OAuthServiceConfig struct {
 	RequireClientSecret bool
 	RequiredScope       string
 	MissingCredsMsg     string
-	InvalidStateMsg     string
 	NotConnectedMsg     string
 	MissingScopeMsg     string
-	StorageChangedMsg   string
-	RefreshChangedMsg   string
-	FinishingMsg        string
 }
 
-type pendingAuth struct {
-	state        string
-	codeVerifier string
-	expiresAt    time.Time
-	redirectURI  string
-	generation   uint64
-}
-
-// OAuthService implements storage.AuthService with single-slot PKCE state,
-// generation-fenced commits, atomic persistence before memory publication,
-// and single-flight access token refresh.
+// OAuthService implements storage.AuthService as a lightweight OAuth 2.0 PKCE protocol
+// client and in-memory token cache. State orchestration and persistence belong to storage.Manager;
+// OAuthService never calls back into upper layers.
 type OAuthService struct {
 	cfg        OAuthServiceConfig
 	httpClient *http.Client
 	clock      Clock
 
-	// Lock hierarchy: refreshMu -> commitMu -> mu.
-	// Network requests must run strictly outside commitMu and mu.
-	refreshMu sync.Mutex
-	commitMu  sync.Mutex
-
 	mu                 sync.Mutex
-	generation         uint64
-	finishing          uint64
+	tokenSeq           uint64
 	clientID           string
 	clientSecret       string
 	tokens             *TokenSet
 	accountID          string
 	accountDisplayName *string
 	accountEmail       *string
-	pending            *pendingAuth
 }
 
 // NewOAuthService constructs an OAuthService initialized from persisted key-value state.
@@ -102,24 +76,9 @@ func NewOAuthService(cfg OAuthServiceConfig, initialState map[string]string) *OA
 	cfg.Scopes = slices.Clone(cfg.Scopes)
 	cfg.AuthURLParams = slices.Clone(cfg.AuthURLParams)
 	cfg.ExchangeParams = slices.Clone(cfg.ExchangeParams)
-	if cfg.MissingCredsMsg == "" {
-		cfg.MissingCredsMsg = "Configure OAuth credentials first"
-	}
-	if cfg.InvalidStateMsg == "" {
-		cfg.InvalidStateMsg = "Authorization state is invalid or expired"
-	}
-	if cfg.NotConnectedMsg == "" {
-		cfg.NotConnectedMsg = "Account is not connected"
-	}
-	if cfg.MissingScopeMsg == "" {
-		cfg.MissingScopeMsg = "Required OAuth scope was not granted"
-	}
-	if cfg.StorageChangedMsg == "" {
-		cfg.StorageChangedMsg = "Storage changed during authorization"
-	}
-	if cfg.RefreshChangedMsg == "" {
-		cfg.RefreshChangedMsg = cfg.StorageChangedMsg
-	}
+	cfg.MissingCredsMsg = cmp.Or(cfg.MissingCredsMsg, "Configure OAuth credentials first")
+	cfg.NotConnectedMsg = cmp.Or(cfg.NotConnectedMsg, "Account is not connected")
+	cfg.MissingScopeMsg = cmp.Or(cfg.MissingScopeMsg, "Required OAuth scope was not granted")
 
 	svc := &OAuthService{
 		cfg:        cfg,
@@ -166,219 +125,97 @@ func (a *OAuthService) hasClientCredentials(clientID, clientSecret string) bool 
 	return clientID != ""
 }
 
+func (a *OAuthService) effectiveRedirectURI(redirectURI string) string {
+	return cmp.Or(redirectURI, a.cfg.RedirectURI)
+}
+
 func (a *OAuthService) oauthConfig(clientID, clientSecret, redirectURI string) *oauth2.Config {
 	return NewOAuthConfig(clientID, clientSecret, redirectURI, a.cfg.AuthorizeURL, a.cfg.TokenURL, a.cfg.Scopes)
 }
 
-func (a *OAuthService) log(level slog.Level, format string, args ...any) {
+func (a *OAuthService) logDebug(format string, args ...any) {
 	if a.cfg.Logger != nil {
-		a.cfg.Logger.Printf(level, "Auth", format, args...)
+		a.cfg.Logger.Printf(slog.LevelDebug, "Auth", format, args...)
 	}
 }
 
-func (a *OAuthService) checkGuard() error {
-	if a.cfg.Guard != nil {
-		return a.cfg.Guard()
-	}
-	return nil
-}
-
-func (a *OAuthService) checkGeneration(expected uint64, message string) error {
-	a.mu.Lock()
-	cur := a.generation
-	a.mu.Unlock()
-	if cur != expected {
-		return &fault.Error{
-			Code:    fault.StorageChanged,
-			Message: message,
-		}
-	}
-	return nil
-}
-
-func (a *OAuthService) persistCleared(clientID, clientSecret string, requireMutable bool) error {
-	if a.cfg.Persist == nil {
-		return nil
-	}
-	if !a.cfg.RequireClientSecret && clientID == "" {
-		return nil
-	}
-	st := persistedAuthState{
-		clientID: clientID,
-	}
-	if a.cfg.RequireClientSecret {
-		st.clientSecret = clientSecret
-	}
-	cfgMap, creds := st.encode()
-	return a.cfg.Persist(cfgMap, creds, storage.AuthPersistOptions{RequireMutable: requireMutable})
-}
-
-func (a *OAuthService) clearSessionLocked() {
-	a.generation++
-	a.finishing = 0
-	a.pending = nil
-	a.tokens = nil
-	a.accountID = ""
-	a.accountDisplayName = nil
-	a.accountEmail = nil
-}
-
-// Status returns the currently committed authorization status without making network calls.
+// Status returns the current in-memory authorization status without making network calls.
 func (a *OAuthService) Status() storage.AuthorizationStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	var accountID *string
 	if a.accountID != "" {
-		id := a.accountID
-		accountID = &id
+		accountID = new(a.accountID)
 	}
-	connected := a.tokens != nil && (a.cfg.FinishingMsg == "" || a.finishing == 0)
 	return storage.AuthorizationStatus{
 		Configured:         a.hasClientCredentials(a.clientID, a.clientSecret),
-		Connected:          connected,
+		Connected:          a.tokens != nil,
 		AccountID:          accountID,
 		AccountDisplayName: storage.ClonePtr(a.accountDisplayName),
 		AccountEmail:       storage.ClonePtr(a.accountEmail),
 	}
 }
 
-// Disconnect removes saved account authorization while preserving configured client credentials.
-func (a *OAuthService) Disconnect() error {
-	a.commitMu.Lock()
-	defer a.commitMu.Unlock()
-	if err := a.checkGuard(); err != nil {
-		return err
-	}
-
+// BuildAuthorizationURL constructs the provider authorization URL with PKCE S256 parameters.
+func (a *OAuthService) BuildAuthorizationURL(redirectURI, state, codeVerifier string) (string, error) {
 	a.mu.Lock()
 	clientID := a.clientID
 	clientSecret := a.clientSecret
 	a.mu.Unlock()
 
-	if err := a.persistCleared(clientID, clientSecret, true); err != nil {
-		// Failed persistence preserves the last committed session in memory.
-		return err
-	}
-
-	a.mu.Lock()
-	a.clearSessionLocked()
-	a.mu.Unlock()
-	return nil
-}
-
-// StartAuthorization creates a new single-slot PKCE OAuth authorization flow.
-func (a *OAuthService) StartAuthorization(redirectURI string) (storage.AuthorizationStart, error) {
-	a.mu.Lock()
-	clientID := a.clientID
-	clientSecret := a.clientSecret
-	a.mu.Unlock()
 	if !a.hasClientCredentials(clientID, clientSecret) {
-		return storage.AuthorizationStart{}, a.missingCredsError()
+		return "", a.missingCredsError()
 	}
 
-	state := GenerateState()
-	verifier := oauth2.GenerateVerifier()
-	effectiveRedirect := redirectURI
-	if effectiveRedirect == "" {
-		effectiveRedirect = a.cfg.RedirectURI
-	}
-
-	a.commitMu.Lock()
-	defer a.commitMu.Unlock()
-	// Keep the committed account until the replacement authorization is accepted.
-	if err := a.checkGuard(); err != nil {
-		return storage.AuthorizationStart{}, err
-	}
-	a.mu.Lock()
-	a.generation++
-	a.finishing = 0
-	a.pending = &pendingAuth{
-		state:        state,
-		codeVerifier: verifier,
-		expiresAt:    a.clock.Now().Add(pendingAuthTTL),
-		redirectURI:  effectiveRedirect,
-		generation:   a.generation,
-	}
-	a.mu.Unlock()
-
+	effectiveRedirect := a.effectiveRedirectURI(redirectURI)
 	authOpts := make([]oauth2.AuthCodeOption, 0, 1+len(a.cfg.AuthURLParams))
-	authOpts = append(authOpts, oauth2.S256ChallengeOption(verifier))
+	authOpts = append(authOpts, oauth2.S256ChallengeOption(codeVerifier))
 	authOpts = append(authOpts, a.cfg.AuthURLParams...)
-	authURL := a.oauthConfig(clientID, clientSecret, effectiveRedirect).AuthCodeURL(state, authOpts...)
-	return storage.AuthorizationStart{
-		AuthorizationURL: authURL,
-		State:            state,
-	}, nil
+	return a.oauthConfig(clientID, clientSecret, effectiveRedirect).AuthCodeURL(state, authOpts...), nil
 }
 
-// FinishAuthorization exchanges the authorization code, verifies optional scope and
-// provider account identity, and atomically persists credentials before publishing.
-func (a *OAuthService) FinishAuthorization(ctx context.Context, code, state string) error {
-	if err := a.checkGuard(); err != nil {
-		return err
-	}
-
-	now := a.clock.Now()
+// ExchangeAndLoadProfile exchanges the authorization code for tokens, validates required
+// scopes, and fetches the verified account profile without mutating in-memory state.
+func (a *OAuthService) ExchangeAndLoadProfile(
+	ctx context.Context,
+	code string,
+	codeVerifier string,
+	redirectURI string,
+) (TokenSet, AccountProfile, error) {
 	a.mu.Lock()
-	pending := a.pending
-	if pending != nil && !pending.expiresAt.After(now) {
-		a.pending = nil
-		pending = nil
-	}
-	if pending == nil || pending.state != state {
-		a.mu.Unlock()
-		return &fault.Error{
-			Code:    fault.Authentication,
-			Message: a.cfg.InvalidStateMsg,
-		}
-	}
-	a.pending = nil
 	clientID := a.clientID
 	clientSecret := a.clientSecret
-	if a.cfg.FinishingMsg != "" {
-		a.finishing = pending.generation
-	}
 	a.mu.Unlock()
 
-	if a.cfg.FinishingMsg != "" {
-		defer func() {
-			a.mu.Lock()
-			if a.finishing == pending.generation {
-				a.finishing = 0
-			}
-			a.mu.Unlock()
-		}()
-	}
-
 	if !a.hasClientCredentials(clientID, clientSecret) {
-		return a.missingCredsError()
+		return TokenSet{}, AccountProfile{}, a.missingCredsError()
 	}
 
+	effectiveRedirect := a.effectiveRedirectURI(redirectURI)
 	tokenSet, err := ExchangeCode(
 		ctx,
 		a.httpClient,
-		a.oauthConfig(clientID, clientSecret, pending.redirectURI),
+		a.oauthConfig(clientID, clientSecret, effectiveRedirect),
 		code,
-		pending.codeVerifier,
+		codeVerifier,
 		a.cfg.TokenEndpoint,
 		a.clock.Now(),
 		a.cfg.ExchangeParams...,
 	)
 	if err != nil {
-		return err
+		return TokenSet{}, AccountProfile{}, err
 	}
-	if err := a.checkGeneration(pending.generation, a.cfg.StorageChangedMsg); err != nil {
-		return err
-	}
-	if err := a.checkGuard(); err != nil {
-		return err
-	}
-	if a.cfg.RequiredScope != "" && (!tokenSet.ScopePresent || !hasScope(tokenSet.Scope, a.cfg.RequiredScope)) {
-		return a.missingScopeError()
+	if a.cfg.RequiredScope != "" {
+		if !tokenSet.ScopePresent || !hasScope(tokenSet.Scope, a.cfg.RequiredScope) {
+			return TokenSet{}, AccountProfile{}, a.missingScopeError()
+		}
+		tokenSet.Scope = a.cfg.RequiredScope
+	} else {
+		tokenSet.Scope = ""
 	}
 	if a.cfg.LoadProfile == nil {
-		return &fault.Error{
+		return TokenSet{}, AccountProfile{}, &fault.Error{
 			Code:    fault.Provider,
 			Message: "Account profile loader is unavailable",
 			Details: map[string]any{"provider_type": a.cfg.ProviderType},
@@ -387,206 +224,98 @@ func (a *OAuthService) FinishAuthorization(ctx context.Context, code, state stri
 
 	profile, err := a.cfg.LoadProfile(ctx, a.httpClient, tokenSet.AccessToken)
 	if err != nil {
-		return err
+		return TokenSet{}, AccountProfile{}, err
 	}
-
-	a.commitMu.Lock()
-	defer a.commitMu.Unlock()
-	if err := a.checkGeneration(pending.generation, a.cfg.StorageChangedMsg); err != nil {
-		return err
-	}
-	if err := a.checkGuard(); err != nil {
-		return err
-	}
-
-	var scope string
-	if a.cfg.RequiredScope != "" {
-		scope = a.cfg.RequiredScope
-		tokenSet.Scope = scope
-		tokenSet.ScopePresent = true
-	}
-	displayName := storage.ClonePtr(profile.DisplayName)
-	email := storage.ClonePtr(profile.Email)
-	if a.cfg.Persist != nil {
-		cfgMap, creds := (persistedAuthState{
-			clientID:           clientID,
-			clientSecret:       clientSecret,
-			refreshToken:       tokenSet.RefreshToken,
-			scope:              scope,
-			accountID:          profile.ID,
-			accountDisplayName: displayName,
-			accountEmail:       email,
-		}).encode()
-		if err := a.cfg.Persist(cfgMap, creds, storage.AuthPersistOptions{RequireMutable: true}); err != nil {
-			return err
-		}
-	}
-
-	a.mu.Lock()
-	a.generation++ // A refresh of previous credentials can no longer commit or clear this login.
-	a.tokens = &tokenSet
-	a.accountID = profile.ID
-	a.accountDisplayName = displayName
-	a.accountEmail = email
-	a.finishing = 0
-	a.mu.Unlock()
-	return nil
+	return tokenSet, profile, nil
 }
 
-// AccessToken returns a valid access token, refreshing once across concurrent callers when needed.
-func (a *OAuthService) AccessToken(ctx context.Context, forceRefresh bool) (string, error) {
+// RefreshTokens executes a single non-retrying OAuth refresh-token exchange and validates
+// required scopes without mutating in-memory state.
+func (a *OAuthService) RefreshTokens(ctx context.Context, refreshToken, prevScope string) (TokenSet, error) {
 	a.mu.Lock()
-	if a.cfg.FinishingMsg != "" && a.finishing != 0 {
-		a.mu.Unlock()
-		return "", &fault.Error{
-			Code:    fault.Authentication,
-			Message: a.cfg.FinishingMsg,
-		}
-	}
-	if a.tokens == nil {
-		a.mu.Unlock()
-		return "", a.notConnectedError()
-	}
-	prevSession := a.tokens
-	if !forceRefresh && !prevSession.ExpiresSoon(a.clock.Now(), DefaultRefreshSkew) {
-		token := prevSession.AccessToken
-		a.mu.Unlock()
-		return token, nil
-	}
-	a.mu.Unlock()
-
-	// Concurrent callers share a single refresh so rotating refresh tokens are not replayed.
-	a.refreshMu.Lock()
-	defer a.refreshMu.Unlock()
-
-	a.mu.Lock()
-	if a.cfg.FinishingMsg != "" && a.finishing != 0 {
-		a.mu.Unlock()
-		return "", &fault.Error{
-			Code:    fault.Authentication,
-			Message: a.cfg.FinishingMsg,
-		}
-	}
-	if a.tokens == nil {
-		a.mu.Unlock()
-		return "", a.notConnectedError()
-	}
-	if a.tokens != prevSession {
-		token := a.tokens.AccessToken
-		a.mu.Unlock()
-		return token, nil
-	}
-	if !forceRefresh && !a.tokens.ExpiresSoon(a.clock.Now(), DefaultRefreshSkew) {
-		token := a.tokens.AccessToken
-		a.mu.Unlock()
-		return token, nil
-	}
 	clientID := a.clientID
 	clientSecret := a.clientSecret
-	gen := a.generation
-	prevRefresh := a.tokens.RefreshToken
-	prevScope := a.tokens.Scope
-	accountID := a.accountID
-	displayName := storage.ClonePtr(a.accountDisplayName)
-	email := storage.ClonePtr(a.accountEmail)
 	a.mu.Unlock()
 
 	if !a.hasClientCredentials(clientID, clientSecret) {
-		return "", a.missingCredsError()
+		return TokenSet{}, a.missingCredsError()
 	}
-	return a.refreshAccessToken(ctx, gen, clientID, clientSecret, prevRefresh, prevScope, accountID, displayName, email)
-}
 
-func (a *OAuthService) refreshAccessToken(
-	ctx context.Context,
-	gen uint64,
-	clientID string,
-	clientSecret string,
-	prevRefresh string,
-	prevScope string,
-	accountID string,
-	displayName *string,
-	email *string,
-) (string, error) {
-	a.log(slog.LevelDebug, "Refreshing provider authorization provider=%s", a.cfg.ProviderType)
-
+	a.logDebug("Refreshing provider authorization provider=%s", a.cfg.ProviderType)
 	tokenSet, err := RefreshToken(
 		ctx,
 		a.httpClient,
 		a.oauthConfig(clientID, clientSecret, a.cfg.RedirectURI),
-		prevRefresh,
+		refreshToken,
 		a.cfg.TokenEndpoint,
 		a.clock.Now(),
 	)
-	if err == nil && a.cfg.RequiredScope != "" {
+	if err != nil {
+		return TokenSet{}, err
+	}
+	if a.cfg.RequiredScope != "" {
 		effectiveScope := prevScope
 		if tokenSet.ScopePresent {
 			effectiveScope = tokenSet.Scope
 		}
 		if !hasScope(effectiveScope, a.cfg.RequiredScope) {
-			err = a.missingScopeError()
+			return TokenSet{}, a.missingScopeError()
 		}
-	}
-	if err != nil {
-		if fe, ok := errors.AsType[*fault.Error](err); ok && fe.Code == fault.Authentication {
-			if expireErr := a.expireSession(gen, clientID, clientSecret); expireErr != nil {
-				return "", expireErr
-			}
-		}
-		return "", err
-	}
-
-	a.commitMu.Lock()
-	defer a.commitMu.Unlock()
-	if err := a.checkGeneration(gen, a.cfg.RefreshChangedMsg); err != nil {
-		return "", err
-	}
-
-	var scope string
-	if a.cfg.RequiredScope != "" {
-		scope = a.cfg.RequiredScope
-		tokenSet.Scope = scope
+		tokenSet.Scope = a.cfg.RequiredScope
 		tokenSet.ScopePresent = true
-	}
-	if a.cfg.Persist != nil {
-		cfgMap, creds := (persistedAuthState{
-			clientID:           clientID,
-			clientSecret:       clientSecret,
-			refreshToken:       tokenSet.RefreshToken,
-			scope:              scope,
-			accountID:          accountID,
-			accountDisplayName: displayName,
-			accountEmail:       email,
-		}).encode()
-		// Token refresh rotation may happen during an active rename; do not require idle state.
-		if err := a.cfg.Persist(cfgMap, creds, storage.AuthPersistOptions{RequireMutable: false}); err != nil {
-			return "", err
-		}
+	} else {
+		tokenSet.Scope = ""
 	}
 
-	a.mu.Lock()
-	a.tokens = &tokenSet
-	a.mu.Unlock()
-
-	a.log(slog.LevelDebug, "Provider authorization refreshed provider=%s", a.cfg.ProviderType)
-	return tokenSet.AccessToken, nil
+	a.logDebug("Provider authorization refreshed provider=%s", a.cfg.ProviderType)
+	return tokenSet, nil
 }
 
-func (a *OAuthService) expireSession(gen uint64, clientID, clientSecret string) error {
-	// Revocation may be detected during execution; invalidate the connection without requiring idle state.
-	a.commitMu.Lock()
-	defer a.commitMu.Unlock()
-	if err := a.checkGeneration(gen, a.cfg.RefreshChangedMsg); err != nil {
-		return err
-	}
-	if err := a.persistCleared(clientID, clientSecret, false); err != nil {
-		return err
-	}
-
+// TokenSnapshot returns a point-in-time snapshot of the cached token state.
+func (a *OAuthService) TokenSnapshot() (storage.TokenSnapshot, error) {
 	a.mu.Lock()
-	a.clearSessionLocked()
+	defer a.mu.Unlock()
+
+	if a.tokens == nil {
+		return storage.TokenSnapshot{}, a.notConnectedError()
+	}
+	return storage.TokenSnapshot{
+		Version:      a.tokenSeq,
+		AccessToken:  a.tokens.AccessToken,
+		RefreshToken: a.tokens.RefreshToken,
+		Scope:        a.tokens.Scope,
+		Usable:       a.tokens.AccessToken != "" && !a.tokens.ExpiresSoon(a.clock.Now(), DefaultRefreshSkew),
+	}, nil
+}
+
+// ApplyCredentials publishes newly persisted tokens and account identity into memory.
+func (a *OAuthService) ApplyCredentials(tokens TokenSet, profile AccountProfile) {
+	a.mu.Lock()
+	a.tokens = new(tokens)
+	a.tokenSeq++
+	a.accountID = profile.ID
+	a.accountDisplayName = storage.ClonePtr(profile.DisplayName)
+	a.accountEmail = storage.ClonePtr(profile.Email)
 	a.mu.Unlock()
-	return nil
+}
+
+// ApplyTokens updates the cached in-memory token set after a refresh commit.
+func (a *OAuthService) ApplyTokens(tokens TokenSet) {
+	a.mu.Lock()
+	a.tokens = new(tokens)
+	a.tokenSeq++
+	a.mu.Unlock()
+}
+
+// ClearCredentials removes cached account tokens and profile while keeping client credentials.
+func (a *OAuthService) ClearCredentials() {
+	a.mu.Lock()
+	a.tokens = nil
+	a.tokenSeq++
+	a.accountID = ""
+	a.accountDisplayName = nil
+	a.accountEmail = nil
+	a.mu.Unlock()
 }
 
 func (a *OAuthService) missingCredsError() error {
@@ -636,42 +365,12 @@ func parsePersistedAuthState(payload map[string]string, requireClientSecret bool
 		st.clientSecret = payload["client_secret"]
 	}
 	if v, ok := payload["account_display_name"]; ok {
-		copyVal := v
-		st.accountDisplayName = &copyVal
+		st.accountDisplayName = new(v)
 	}
 	if v, ok := payload["account_email"]; ok {
-		copyVal := v
-		st.accountEmail = &copyVal
+		st.accountEmail = new(v)
 	}
 	return st
-}
-
-func (s persistedAuthState) encode() (map[string]any, map[string]string) {
-	var cfg ClientIDConfig
-	if s.clientID != "" {
-		id := s.clientID
-		cfg.ClientID = &id
-	}
-	creds := map[string]string{}
-	if s.clientSecret != "" {
-		creds["client_secret"] = s.clientSecret
-	}
-	if s.refreshToken != "" {
-		creds["refresh_token"] = s.refreshToken
-	}
-	if s.scope != "" {
-		creds["scope"] = s.scope
-	}
-	if s.accountID != "" {
-		creds["account_id"] = s.accountID
-	}
-	if s.accountDisplayName != nil {
-		creds["account_display_name"] = *s.accountDisplayName
-	}
-	if s.accountEmail != nil {
-		creds["account_email"] = *s.accountEmail
-	}
-	return cfg.Map(), creds
 }
 
 // compile-time interface assertion.

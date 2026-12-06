@@ -47,9 +47,8 @@ func (l Location) MarshalJSON() ([]byte, error) {
 // NormalizeStoragePath normalizes separators to "/" and rejects "." or ".." segments.
 func NormalizeStoragePath(raw string) (string, error) {
 	replaced := strings.ReplaceAll(raw, "\\", "/")
-	segments := strings.Split(replaced, "/")
-	parts := make([]string, 0, len(segments))
-	for _, seg := range segments {
+	var parts []string
+	for seg := range strings.SplitSeq(replaced, "/") {
 		if seg == "" {
 			continue
 		}

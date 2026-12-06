@@ -3,7 +3,10 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,7 +135,21 @@ func TestStoragesCreateValidationErrors(t *testing.T) {
 }
 
 func TestAppSettingsPatchAndFactoryReset(t *testing.T) {
-	s, mgr, stateFile := newTestServer(t, io.Discard, false)
+	mockOAuth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/token":
+			_, _ = w.Write([]byte(`{"access_token":"fixture-access","refresh_token":"fixture-secret","expires_in":3600}`))
+		case "/me":
+			_, _ = w.Write([]byte(`{"id":"acc-1"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockOAuth.Close()
+
+	s, mgr, stateFile := newAuthTestServerWithStatePath(t, origin, mockOAuth)
+	defer func() { _ = mgr.Close(context.Background()) }()
 
 	cloud, err := mgr.Create(storage.CreateRequest{
 		ProviderType: "onedrive", Name: "Cloud", Config: map[string]any{"client_id": "app"},
@@ -140,9 +157,11 @@ func TestAppSettingsPatchAndFactoryReset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := mgr.PersistAuth(cloud.StorageID, map[string]any{"client_id": "app"}, map[string]string{
-		"account_id": "acc-1", "refresh_token": "fixture-secret",
-	}, storage.AuthPersistOptions{RequireMutable: true}); err != nil {
+	started, err := mgr.StartAuthorization(cloud.StorageID, defaultRedirectURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.FinishAuthorization(t.Context(), "fixture-code", started.State, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -270,7 +289,7 @@ func TestFolderPickerRoutes(t *testing.T) {
 	if err != nil || string(diskAfterDraft) != string(diskBefore) {
 		t.Fatal("draft folder picker modified settings.json")
 	}
-	if _, err := os.Stat(chosenDraft); !os.IsNotExist(err) {
+	if _, err := os.Stat(chosenDraft); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("draft folder picker created directory on disk")
 	}
 

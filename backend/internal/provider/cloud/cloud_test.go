@@ -16,7 +16,6 @@ import (
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
 type fakeClock struct {
@@ -91,25 +90,15 @@ func (c *fakeClock) NextWait(t *testing.T) time.Time {
 }
 
 type stubAuth struct {
-	tokens    []string
-	calls     atomic.Int32
-	forced    atomic.Int32
-	accessErr error
+	tokens []string
+	calls  atomic.Int32
+	forced atomic.Int32
 }
 
-func (a *stubAuth) Status() storage.AuthorizationStatus { return storage.AuthorizationStatus{Configured: true, Connected: true} }
-func (a *stubAuth) Disconnect() error                   { return nil }
-func (a *stubAuth) StartAuthorization(string) (storage.AuthorizationStart, error) {
-	return storage.AuthorizationStart{}, nil
-}
-func (a *stubAuth) FinishAuthorization(context.Context, string, string) error { return nil }
 func (a *stubAuth) AccessToken(_ context.Context, forceRefresh bool) (string, error) {
 	idx := int(a.calls.Add(1)) - 1
 	if forceRefresh {
 		a.forced.Add(1)
-	}
-	if a.accessErr != nil {
-		return "", a.accessErr
 	}
 	if len(a.tokens) == 0 {
 		return "fixture-token", nil
@@ -166,13 +155,13 @@ func TestConnectionCooldownExtendAndCancel(t *testing.T) {
 
 	cd.Defer(60 * time.Second)
 	waiter1Done := make(chan error, 1)
-	go func() { waiter1Done <- cd.Wait(context.Background()) }()
+	go func() { waiter1Done <- cd.Wait(t.Context()) }()
 	if got := clk.NextWait(t); !got.Equal(t0.Add(60 * time.Second)) {
 		t.Fatalf("unexpected initial deadline: %v", got)
 	}
 
 	// Cancelable waiter exits immediately without disturbing waiter1.
-	ctx2, cancel2 := context.WithCancel(context.Background())
+	ctx2, cancel2 := context.WithCancel(t.Context())
 	waiter2Done := make(chan error, 1)
 	go func() { waiter2Done <- cd.Wait(ctx2) }()
 	if got := clk.NextWait(t); !got.Equal(t0.Add(60 * time.Second)) {
@@ -247,7 +236,7 @@ func TestClientDisablesRedirectsAndNeverLeaksTokensInLogs(t *testing.T) {
 	})
 	defer func() { _ = client.Close() }()
 
-	_, err := client.Do(context.Background(), Request{
+	_, err := client.Do(t.Context(), Request{
 		Method: http.MethodGet,
 		URL:    redirector.URL,
 	})
@@ -294,7 +283,7 @@ func TestClientReadRetryWriteUncertaintyAnd401Refresh(t *testing.T) {
 			HTTPClient:   httpClient,
 			Clock:        noSleepClock,
 		})
-		resp, err := c.Do(context.Background(), Request{Method: http.MethodGet, URL: "https://example.test/item"})
+		resp, err := c.Do(t.Context(), Request{Method: http.MethodGet, URL: "https://example.test/item"})
 		if err != nil || string(resp.Body) != `{"ok":true}` || attempts.Load() != 3 {
 			t.Fatalf("unexpected read retry result: resp=%+v err=%v attempts=%d", resp, err, attempts.Load())
 		}
@@ -326,14 +315,13 @@ func TestClientReadRetryWriteUncertaintyAnd401Refresh(t *testing.T) {
 				HTTPClient:   httpClient,
 				Clock:        noSleepClock,
 			})
-			_, err := c.Do(context.Background(), Request{
+			_, err := c.Do(t.Context(), Request{
 				Method:  http.MethodPatch,
 				URL:     "https://example.test/item",
 				Body:    []byte(`{"name":"new.txt"}`),
 				Writing: true,
 			})
-			var fe *fault.Error
-			if !errors.As(err, &fe) || fe.Code != fault.RenameOutcomeUnknown || attempts.Load() != 1 {
+			if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.RenameOutcomeUnknown || attempts.Load() != 1 {
 				t.Fatalf("mode %s: expected RENAME_OUTCOME_UNKNOWN after 1 attempt, got err=%v attempts=%d", mode, err, attempts.Load())
 			}
 		}
@@ -366,7 +354,7 @@ func TestClientReadRetryWriteUncertaintyAnd401Refresh(t *testing.T) {
 			Clock:            noSleepClock,
 			MaxAuthRefreshes: 1,
 		})
-		resp, err := c.Do(context.Background(), Request{Method: http.MethodGet, URL: "https://example.test/item"})
+		resp, err := c.Do(t.Context(), Request{Method: http.MethodGet, URL: "https://example.test/item"})
 		if err != nil || string(resp.Body) != `{"ok":true}` || auth.forced.Load() != 1 || attempts.Load() != 2 {
 			t.Fatalf("unexpected 401 refresh result: resp=%+v err=%v forced=%d attempts=%d", resp, err, auth.forced.Load(), attempts.Load())
 		}
@@ -403,21 +391,20 @@ func TestOAuthExchangeAndRefreshSingleRequestAndRedaction(t *testing.T) {
 		}
 		cfg := NewOAuthConfig("client-id", "", "http://localhost/cb", "https://example.test/auth", "https://example.test/token", []string{"offline_access"})
 
-		_, err := ExchangeCode(context.Background(), httpClient, cfg, "code-1", "verifier-1", ep, now)
+		_, err := ExchangeCode(t.Context(), httpClient, cfg, "code-1", "verifier-1", ep, now)
 		if calls.Load() != 1 {
 			t.Fatalf("status=%d exchange: expected 1 HTTP call (no AuthStyle probe retry), got %d", status, calls.Load())
 		}
-		var fe *fault.Error
-		if !errors.As(err, &fe) || strings.Contains(fe.Message, "fixture-secret-body") {
+		if fe, ok := errors.AsType[*fault.Error](err); !ok || strings.Contains(fe.Message, "fixture-secret-body") {
 			t.Fatalf("status=%d exchange: unexpected error %v", status, err)
 		}
 
 		calls.Store(0)
-		_, err = RefreshToken(context.Background(), httpClient, cfg, "refresh-1", ep, now)
+		_, err = RefreshToken(t.Context(), httpClient, cfg, "refresh-1", ep, now)
 		if calls.Load() != 1 {
 			t.Fatalf("status=%d refresh: expected 1 HTTP call (no AuthStyle probe retry), got %d", status, calls.Load())
 		}
-		if !errors.As(err, &fe) || strings.Contains(fe.Message, "fixture-secret-body") {
+		if fe, ok := errors.AsType[*fault.Error](err); !ok || strings.Contains(fe.Message, "fixture-secret-body") {
 			t.Fatalf("status=%d refresh: unexpected error %v", status, err)
 		}
 	}
@@ -511,10 +498,9 @@ func TestTokenScopePresenceAndPercentEncodeSegment(t *testing.T) {
 					}, nil
 				}),
 			}
-			tok, err := ExchangeCode(context.Background(), httpClient, cfg, "code-1", "verifier-1", ep, now)
+			tok, err := ExchangeCode(t.Context(), httpClient, cfg, "code-1", "verifier-1", ep, now)
 			if tc.wantErr {
-				var fe *fault.Error
-				if !errors.As(err, &fe) || fe.Code != fault.Provider {
+				if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.Provider {
 					t.Fatalf("expected PROVIDER_ERROR, got %v", err)
 				}
 				return
@@ -530,5 +516,68 @@ func TestTokenScopePresenceAndPercentEncodeSegment(t *testing.T) {
 
 	if got := PercentEncodeSegment("doc/?a b~-._!"); got != "doc%2F%3Fa%20b~-._%21" {
 		t.Fatalf("PercentEncodeSegment unexpected output: %q", got)
+	}
+}
+
+func TestOAuthServiceMemoryCacheLifecycle(t *testing.T) {
+	t0 := time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC)
+	clk := newFakeClock(t0)
+
+	svc := NewOAuthService(OAuthServiceConfig{
+		ProviderType: "onedrive",
+		RedirectURI:  "http://localhost/cb",
+		AuthorizeURL: "https://example.test/auth",
+		TokenURL:     "https://example.test/token",
+		Clock:        clk,
+	}, map[string]string{
+		"client_id":     "app-1",
+		"refresh_token": "seed-refresh",
+		"account_id":    "acc-1",
+	})
+
+	// Initial persisted refresh token starts connected but with empty access token (not usable until refreshed).
+	if st := svc.Status(); !st.Configured || !st.Connected || st.AccountID == nil || *st.AccountID != "acc-1" {
+		t.Fatalf("unexpected initial status: %+v", st)
+	}
+	snap, err := svc.TokenSnapshot()
+	if err != nil || snap.Usable || snap.RefreshToken != "seed-refresh" {
+		t.Fatalf("expected unusable cold snapshot, got %+v err=%v", snap, err)
+	}
+
+	// ApplyTokens updates access token, bumps snapshot version, and respects refresh skew.
+	svc.ApplyTokens(TokenSet{
+		AccessToken:  "access-1",
+		RefreshToken: "refresh-2",
+		ExpiresAt:    t0.Add(10 * time.Minute),
+	})
+	snap2, err := svc.TokenSnapshot()
+	if err != nil || !snap2.Usable || snap2.AccessToken != "access-1" || snap2.Version == snap.Version {
+		t.Fatalf("expected usable snapshot after ApplyTokens, got %+v err=%v", snap2, err)
+	}
+	clk.Advance(t0.Add(9*time.Minute + 30*time.Second))
+	snapNearExpiry, err := svc.TokenSnapshot()
+	if err != nil || snapNearExpiry.Usable {
+		t.Fatalf("token within refresh skew should not be usable: %+v err=%v", snapNearExpiry, err)
+	}
+
+	// ApplyCredentials updates profile and tokens; ClearCredentials removes account while keeping client_id.
+	svc.ApplyCredentials(TokenSet{
+		AccessToken:  "access-2",
+		RefreshToken: "refresh-3",
+		ExpiresAt:    clk.Now().Add(time.Hour),
+	}, AccountProfile{ID: "acc-2", DisplayName: new("Demo"), Email: new("demo@example.com")})
+	if st := svc.Status(); !st.Connected || st.AccountID == nil || *st.AccountID != "acc-2" ||
+		st.AccountDisplayName == nil || *st.AccountDisplayName != "Demo" ||
+		st.AccountEmail == nil || *st.AccountEmail != "demo@example.com" {
+		t.Fatalf("unexpected status after ApplyCredentials: %+v", st)
+	}
+
+	svc.ClearCredentials()
+	if st := svc.Status(); !st.Configured || st.Connected || st.AccountID != nil {
+		t.Fatalf("unexpected status after ClearCredentials: %+v", st)
+	}
+	_, err = svc.TokenSnapshot()
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.Authentication || fe.Details["reason"] != "ACCOUNT_NOT_CONNECTED" {
+		t.Fatalf("expected ACCOUNT_NOT_CONNECTED after ClearCredentials, got %v", err)
 	}
 }

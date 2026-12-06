@@ -78,8 +78,7 @@ func (f driveFile) canListChildren() *bool {
 
 func (f driveFile) normalizeUTC() driveFile {
 	if f.ModifiedTime != nil {
-		utc := f.ModifiedTime.UTC()
-		f.ModifiedTime = &utc
+		f.ModifiedTime = new(f.ModifiedTime.UTC())
 	}
 	return f
 }
@@ -167,8 +166,7 @@ func fileItemFromChain(chain []driveFile) storage.FileItem {
 	item := chain[len(chain)-1]
 	var parentLoc *storage.Location
 	if len(chain) > 1 {
-		p := loc(chain[len(chain)-2].ID)
-		parentLoc = &p
+		parentLoc = new(loc(chain[len(chain)-2].ID))
 	}
 	parts := make([]string, max(0, len(chain)-2))
 	for i := 1; i < len(chain)-1; i++ {
@@ -189,14 +187,12 @@ func toFileItem(
 		path = joinDisplayPath(parentPath, *item.Name)
 	}
 	if parent == nil || item.MIMEType == ShortcutMIME {
-		f := false
-		canRename = &f
+		canRename = new(false)
 	}
 	var canList *bool
 	if isDir {
 		canList = item.canListChildren()
 	}
-	locCopy := loc
 	var renameParent storage.RenameResource
 	if len(item.Parents) == 1 {
 		renameParent.ID = item.Parents[0]
@@ -211,7 +207,7 @@ func toFileItem(
 		IsDirectory:     isDir,
 		Size:            size,
 		ModifiedAt:      modifiedAt,
-		Location:        &locCopy,
+		Location:        new(loc),
 		ParentLocation:  storage.ClonePtr(parent),
 		CanRename:       canRename,
 		CanListChildren: canList,
@@ -225,8 +221,7 @@ func toRenameFile(item driveFile) storage.RenameFile {
 	loc := storage.IDLocation(item.ID)
 	var parentLoc *storage.Location
 	if len(item.Parents) > 0 && item.Parents[0] != "" {
-		p := storage.IDLocation(item.Parents[0])
-		parentLoc = &p
+		parentLoc = new(storage.IDLocation(item.Parents[0]))
 	}
 	return storage.RenameFile{
 		ID:             item.ID,

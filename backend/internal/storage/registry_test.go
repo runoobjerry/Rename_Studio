@@ -16,7 +16,7 @@ func TestRegistryRejectsDuplicateTypes(t *testing.T) {
 }
 
 func TestRegistryValidatesProviderCapabilities(t *testing.T) {
-	dummyAuth := func(Record, AuthPersistFunc, AuthGuardFunc) (AuthService, error) {
+	dummyAuth := func(Record) (AuthService, error) {
 		return nil, context.Canceled
 	}
 	invalid := []ProviderDefinition{

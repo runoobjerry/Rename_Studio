@@ -8,9 +8,9 @@
 
 ## 实现约定
 
-- 优先使用标准库与现有组件。服务显式装配，接口围绕实际调用方定义。核心通过 `storage.Driver` 和 `storage.AuthService` 使用存储与授权能力，服务商差异留在对应 Provider。内置 Provider 沿用 `builtin.go` 和 `builtin.json` 的显式注册。云盘复用 `provider/cloud` 的 HTTP、OAuth、请求预算和连接级限流冷却，保持禁用自动重定向。
+- 优先使用标准库与现有组件。服务显式装配，接口围绕实际调用方定义。核心通过 `storage.Driver`、`storage.TokenSource` 和 `storage.AuthService` 使用存储、令牌与授权能力，服务商差异留在对应 Provider。内置 Provider 沿用 `builtin.go` 和 `builtin.json` 的显式注册。云盘复用 `provider/cloud` 的 HTTP、OAuth 协议客户端、请求预算和连接级限流冷却，保持禁用自动重定向。
 - 沿用 `internal/fault`，保留错误链与稳定错误码。改请求或持久化解码时，按各自契约核对缺失字段、`null`、空集合、默认值、未知字段和类型校验。日志、公开响应和测试样本不得包含真实令牌、密钥或授权码。
-- `storage.Manager` 同时需要两把锁时，先获取 `commitMu`，再获取 `mu`。持久化、路径检查、网络请求和驱动关闭在 `mu` 外执行。配置与凭据原子保存成功后再发布内存状态，保留同账号令牌轮换与换号的不同语义。
+- 授权与刷新保持单向调用：会话、去重、落盘与令牌刷新由 `storage.Manager` 编排，`AuthService` 仅负责协议交互与内存令牌缓存，不得反调 `storage.Manager`。加锁顺序固定为 `refreshMu` → `commitMu` → `mu` → `AuthService.mu`；持久化、路径检查、网络请求和驱动关闭在 `mu` 外执行。配置与凭据原子保存成功后再发布内存状态，保留同账号令牌轮换与换号的不同语义。
 
 ## 写入与缓存
 

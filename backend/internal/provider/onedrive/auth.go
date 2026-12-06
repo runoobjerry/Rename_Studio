@@ -1,6 +1,7 @@
 package onedrive
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -58,12 +59,11 @@ func (s profileString) optional() *string {
 	if s == "" {
 		return nil
 	}
-	value := string(s)
-	return &value
+	return new(string(s))
 }
 
-// AuthService manages Microsoft personal-account OAuth 2.0 PKCE authorization,
-// account identity verification, and single-flight access token refresh.
+// AuthService implements Microsoft personal-account OAuth 2.0 PKCE protocol exchange,
+// account identity verification, and in-memory token caching.
 type AuthService struct {
 	*cloud.OAuthService
 }
@@ -72,22 +72,11 @@ type AuthService struct {
 func NewAuthService(
 	redirectURI string,
 	initialState map[string]string,
-	persist storage.AuthPersistFunc,
-	guard storage.AuthGuardFunc,
 	opts AuthOptions,
 ) *AuthService {
-	authorizeURL := opts.AuthorizeURL
-	if authorizeURL == "" {
-		authorizeURL = AuthorizeURL
-	}
-	tokenURL := opts.TokenURL
-	if tokenURL == "" {
-		tokenURL = TokenURL
-	}
-	graphMeURL := opts.GraphMeURL
-	if graphMeURL == "" {
-		graphMeURL = GraphMeURL
-	}
+	authorizeURL := cmp.Or(opts.AuthorizeURL, AuthorizeURL)
+	tokenURL := cmp.Or(opts.TokenURL, TokenURL)
+	graphMeURL := cmp.Or(opts.GraphMeURL, GraphMeURL)
 	return &AuthService{
 		OAuthService: cloud.NewOAuthService(cloud.OAuthServiceConfig{
 			ProviderType: ProviderType,
@@ -111,18 +100,12 @@ func NewAuthService(
 			LoadProfile: func(ctx context.Context, httpClient *http.Client, accessToken string) (cloud.AccountProfile, error) {
 				return loadAccountProfile(ctx, httpClient, graphMeURL, accessToken)
 			},
-			Persist:           persist,
-			Guard:             guard,
-			HTTPClient:        opts.HTTPClient,
-			Timeout:           opts.Timeout,
-			Clock:             opts.Clock,
-			Logger:            opts.Logger,
-			MissingCredsMsg:   "Configure the OneDrive App ID first",
-			InvalidStateMsg:   "OneDrive authorization state is invalid or expired",
-			NotConnectedMsg:   "OneDrive account is not connected",
-			StorageChangedMsg: "Storage changed during authorization",
-			RefreshChangedMsg: "Storage changed during token refresh",
-			FinishingMsg:      "OneDrive authorization is still being completed",
+			HTTPClient:      opts.HTTPClient,
+			Timeout:         opts.Timeout,
+			Clock:           opts.Clock,
+			Logger:          opts.Logger,
+			MissingCredsMsg: "Configure the OneDrive App ID first",
+			NotConnectedMsg: "OneDrive account is not connected",
 		}, initialState),
 	}
 }
@@ -150,10 +133,7 @@ func loadAccountProfile(ctx context.Context, httpClient *http.Client, graphMeURL
 			Message: "Microsoft Graph did not return an account ID",
 		}
 	}
-	email := profile.Mail.optional()
-	if email == nil {
-		email = profile.UserPrincipalName.optional()
-	}
+	email := cmp.Or(profile.Mail, profile.UserPrincipalName).optional()
 	return cloud.AccountProfile{
 		ID:          string(profile.ID),
 		DisplayName: profile.DisplayName.optional(),

@@ -1,6 +1,7 @@
 package googledrive
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,17 +47,14 @@ type Driver struct {
 }
 
 // NewDriver constructs a Google Drive storage driver.
-func NewDriver(auth storage.AuthService, opts DriverOptions) *Driver {
-	root := strings.TrimRight(opts.DriveRoot, "/")
-	if root == "" {
-		root = DriveRoot
-	}
+func NewDriver(tokens storage.TokenSource, opts DriverOptions) *Driver {
+	root := cmp.Or(strings.TrimRight(opts.DriveRoot, "/"), DriveRoot)
 	parsedRoot, err := url.Parse(root)
 	if err != nil || parsedRoot.Scheme == "" || parsedRoot.Host == "" {
 		panic(fmt.Sprintf("googledrive: invalid DriveRoot %q", root))
 	}
 	return &Driver{
-		client: NewClient(auth, ClientOptions{
+		client: NewClient(tokens, ClientOptions{
 			HTTPClient: opts.HTTPClient,
 			Timeout:    opts.Timeout,
 			Clock:      opts.Clock,
@@ -111,16 +109,13 @@ func (d *Driver) readDirectoryVerify(ctx context.Context, loc storage.Location) 
 	}
 	var actualID *string
 	if loc.Kind == storage.LocationID {
-		id := dirID
-		actualID = &id
-	} else if len(items) > 0 && items[0].ParentLocation != nil && items[0].ParentLocation.Kind == storage.LocationID {
-		id := items[0].ParentLocation.Value
-		actualID = &id
+		actualID = new(dirID)
+	} else if len(items) > 0 {
+		actualID = new(items[0].ParentLocation.Value)
 	}
-	locCopy := loc
 	return storage.DirectoryListing{
 		Provider:    ProviderType,
-		Location:    &locCopy,
+		Location:    new(loc),
 		DirectoryID: actualID,
 		Path:        "",
 		ParentPath:  nil,
@@ -162,15 +157,13 @@ func (d *Driver) readDirectoryFromHint(
 		displayPath = joinDisplayPath(hint.ParentPath, name)
 	}
 
-	parentPath := hint.ParentPath
-	parentLoc := hint.ParentLocation
 	var rootID string
 	if hint.RootID != nil {
 		rootID = *hint.RootID
 	}
 	return newDirectoryListing(
-		rootID, folder.ID, displayPath, &parentPath,
-		loc, &parentLoc, hint.Breadcrumbs(name), items,
+		rootID, folder.ID, displayPath, new(hint.ParentPath),
+		loc, new(hint.ParentLocation), hint.Breadcrumbs(name), items,
 	), nil
 }
 
@@ -193,8 +186,7 @@ func (d *Driver) readDirectoryAncestry(
 		if len(chain) > 1 {
 			expectedParents = []string{chain[len(chain)-2].ID}
 		}
-		expectedName := chain[len(chain)-1].Name
-		if _, err := d.verifyEmptyFolder(ctx, summary.DirID, expectedParents, &expectedName, "Google Drive returned different folder ancestry"); err != nil {
+		if _, err := d.verifyEmptyFolder(ctx, summary.DirID, expectedParents, new(chain[len(chain)-1].Name), "Google Drive returned different folder ancestry"); err != nil {
 			return storage.DirectoryListing{}, err
 		}
 	}
@@ -386,8 +378,7 @@ func (d *Driver) listChildren(
 					return nil, err
 				}
 				resolvedParent = pid
-			}
-			if !slices.Equal(item.Parents, []string{resolvedParent}) {
+			} else if !slices.Equal(item.Parents, []string{resolvedParent}) {
 				return nil, storage.NewDirectoryMetadataConflict("Google Drive directory changed or contains invalid items; refresh it")
 			}
 			if _, dup := seenIDs[item.ID]; dup {

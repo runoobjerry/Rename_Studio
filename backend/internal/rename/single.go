@@ -176,7 +176,6 @@ func (s *SingleRenameService) run(
 		FileID:       req.FileID,
 		OriginalName: req.OriginalName,
 		NewName:      req.TargetName,
-		Status:       StatusFailed,
 	}
 	var execStatus ExecutionStatus
 	if outcome.fault != nil {

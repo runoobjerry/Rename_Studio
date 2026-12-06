@@ -2,6 +2,7 @@ package cloud
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -26,7 +27,7 @@ const (
 type ClientConfig struct {
 	ProviderType           string
 	LogModule              string
-	Auth                   storage.AuthService
+	Auth                   storage.TokenSource
 	HTTPClient             *http.Client
 	Timeout                time.Duration
 	Clock                  Clock
@@ -83,15 +84,9 @@ func NewClient(cfg ClientConfig) *Client {
 		httpClient = NewHTTPClient(timeout)
 		owns = true
 	}
-	if cfg.LogModule == "" {
-		cfg.LogModule = "Cloud"
-	}
-	if cfg.TransportReadErrorMsg == "" {
-		cfg.TransportReadErrorMsg = "Cloud provider request failed"
-	}
-	if cfg.TransportWriteErrorMsg == "" {
-		cfg.TransportWriteErrorMsg = "Remote write outcome is unknown; metadata must be checked"
-	}
+	cfg.LogModule = cmp.Or(cfg.LogModule, "Cloud")
+	cfg.TransportReadErrorMsg = cmp.Or(cfg.TransportReadErrorMsg, "Cloud provider request failed")
+	cfg.TransportWriteErrorMsg = cmp.Or(cfg.TransportWriteErrorMsg, "Remote write outcome is unknown; metadata must be checked")
 	if cfg.Backoff == nil {
 		cfg.Backoff = BackoffDelay
 	}
@@ -161,8 +156,8 @@ func (c *Client) Do(ctx context.Context, req Request) (Response, error) {
 	var refused *fault.Error
 
 	interrupted := func(err error) error {
-		var fe *fault.Error
-		if refused != nil && !errors.As(err, &fe) &&
+		_, isFault := errors.AsType[*fault.Error](err)
+		if refused != nil && !isFault &&
 			(ctx.Err() != nil || errors.Is(err, scheduler.ErrStopped)) {
 			return refused
 		}

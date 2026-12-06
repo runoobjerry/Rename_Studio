@@ -1,6 +1,7 @@
 package local
 
 import (
+	"cmp"
 	"errors"
 	"maps"
 	"os"
@@ -30,10 +31,7 @@ type syntheticOSError struct {
 }
 
 func (e *syntheticOSError) Error() string {
-	if e.msg != "" {
-		return e.msg
-	}
-	return "OS diagnostic"
+	return cmp.Or(e.msg, "OS diagnostic")
 }
 
 // POSIX errno constants used when classifying synthetic errors or mapping Win32 codes.
@@ -100,9 +98,7 @@ func classifyOSError(err error, extra map[string]any) *fault.Error {
 			code = fault.Provider
 		}
 	}
-	if msg == "" {
-		msg = "Local filesystem operation failed"
-	}
+	msg = cmp.Or(msg, "Local filesystem operation failed")
 	return &fault.Error{
 		Code:    code,
 		Message: msg,

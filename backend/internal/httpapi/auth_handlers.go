@@ -25,11 +25,7 @@ type authCallbackPayload struct {
 }
 
 func (s *Server) getAuthStatus(r *http.Request) (any, error) {
-	auth, err := s.storages.Auth(r.PathValue("storage_id"), true)
-	if err != nil {
-		return nil, err
-	}
-	return auth.Status(), nil
+	return s.storages.AuthStatus(r.PathValue("storage_id"))
 }
 
 func (s *Server) startAuth(r *http.Request) (any, error) {
@@ -45,11 +41,7 @@ func (s *Server) startAuth(r *http.Request) (any, error) {
 
 func (s *Server) disconnectAuth(r *http.Request) (any, error) {
 	storageID := r.PathValue("storage_id")
-	auth, err := s.storages.Auth(storageID, true)
-	if err != nil {
-		return nil, err
-	}
-	if err := auth.Disconnect(); err != nil {
+	if err := s.storages.DisconnectAuthorization(storageID); err != nil {
 		return nil, err
 	}
 	s.logger.Printf(slog.LevelInfo, "Auth", "Storage authorization removed storage_id=%s", storageID)

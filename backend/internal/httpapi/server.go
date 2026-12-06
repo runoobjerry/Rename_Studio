@@ -38,9 +38,10 @@ type storageService interface {
 	AppSettings() storage.AppSettings
 	UpdateAppSettings(patch storage.AppSettingsPatch) (storage.AppSettings, error)
 	Reset() (storage.AppSettings, error)
-	Auth(storageID string, required bool) (storage.AuthService, error)
+	AuthStatus(storageID string) (storage.AuthorizationStatus, error)
 	StartAuthorization(storageID, redirectURI string) (storage.AuthorizationStart, error)
 	FinishAuthorization(ctx context.Context, code, state, oauthError string) (string, error)
+	DisconnectAuthorization(storageID string) error
 }
 
 type directoryService interface {

@@ -508,7 +508,7 @@ func newMockRenameServer(t *testing.T, drv storage.Driver, log io.Writer) (*Serv
 			CanRename:    true,
 		},
 		ValidateConfig: func(cfg map[string]any) (map[string]any, error) { return storage.CloneConfig(cfg), nil },
-		DriverFactory:  func(storage.Record, storage.AuthService) (storage.Driver, error) { return drv, nil },
+		DriverFactory:  func(storage.Record, storage.TokenSource) (storage.Driver, error) { return drv, nil },
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -724,7 +724,7 @@ func TestExecuteContinuesAfterHTTPClientDisconnect(t *testing.T) {
 		t.Fatalf("preview: %d %s", prevRes.Code, prevRes.Body)
 	}
 
-	batchCtx, cancelBatch := context.WithCancel(context.Background())
+	batchCtx, cancelBatch := context.WithCancel(t.Context())
 	batchDone := make(chan int, 1)
 	go func() {
 		req := httptest.NewRequest("POST", "/api/rename/execute", strings.NewReader(`{"preview_id":"`+prev.PreviewID+`"}`))
@@ -754,7 +754,7 @@ func TestExecuteContinuesAfterHTTPClientDisconnect(t *testing.T) {
 	}
 
 	close(drv.release)
-	if err := execSvc.Wait(context.Background()); err != nil {
+	if err := execSvc.Wait(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if mgr.IsBusy("mock-1") {
@@ -765,13 +765,13 @@ func TestExecuteContinuesAfterHTTPClientDisconnect(t *testing.T) {
 		!strings.Contains(prog.Body.String(), `"processed":1`) {
 		t.Fatalf("expected finished progress after background batch, got %d %s", prog.Code, prog.Body)
 	}
-	if item, err := drv.GetMetadata(context.Background(), "old.txt"); err != nil || item.Name != "batch.txt" {
+	if item, err := drv.GetMetadata(t.Context(), "old.txt"); err != nil || item.Name != "batch.txt" {
 		t.Fatalf("expected item renamed to batch.txt, got %+v %v", item, err)
 	}
 
 	// 2. Single execute continues after HTTP request cancellation.
 	drv.resetGate()
-	singleCtx, cancelSingle := context.WithCancel(context.Background())
+	singleCtx, cancelSingle := context.WithCancel(t.Context())
 	singleDone := make(chan int, 1)
 	go func() {
 		req := httptest.NewRequest("POST", "/api/storages/mock-1/rename/single/execute", strings.NewReader(`{
@@ -804,13 +804,13 @@ func TestExecuteContinuesAfterHTTPClientDisconnect(t *testing.T) {
 	}
 
 	close(drv.release)
-	if err := singleSvc.Wait(context.Background()); err != nil {
+	if err := singleSvc.Wait(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if mgr.IsBusy("mock-1") {
 		t.Fatal("storage should be free after background single rename finishes")
 	}
-	if item, err := drv.GetMetadata(context.Background(), "old.txt"); err != nil || item.Name != "single.txt" {
+	if item, err := drv.GetMetadata(t.Context(), "old.txt"); err != nil || item.Name != "single.txt" {
 		t.Fatalf("expected item renamed to single.txt, got %+v %v", item, err)
 	}
 	if strings.Contains(logBuf.String(), "ERROR [API]") {

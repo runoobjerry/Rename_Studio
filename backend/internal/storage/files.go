@@ -61,13 +61,11 @@ type FileItem struct {
 
 // ToRenameFile converts a FileItem into the single-rename metadata representation.
 func (f FileItem) ToRenameFile() RenameFile {
-	p := f.Path
-	pp := f.ParentPath
 	return RenameFile{
 		ID:             f.ID,
 		Name:           f.Name,
-		Path:           &p,
-		ParentPath:     &pp,
+		Path:           new(f.Path),
+		ParentPath:     new(f.ParentPath),
 		IsDirectory:    f.IsDirectory,
 		Size:           ClonePtr(f.Size),
 		ModifiedAt:     ClonePtr(f.ModifiedAt),

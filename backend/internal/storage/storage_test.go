@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -69,98 +71,221 @@ func (r *hookRepo) setOnSave(fn func(state storage.State) error) {
 	r.mu.Unlock()
 }
 
+func (r *hookRepo) saveCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.saves
+}
+
 type fakeDriver struct {
 	storage.Driver
 	providerType string
 	closed       atomic.Int32
-	onClose      func()
 }
 
 func (d *fakeDriver) ProviderType() string { return d.providerType }
 func (d *fakeDriver) Close() error {
 	d.closed.Add(1)
-	if d.onClose != nil {
-		d.onClose()
-	}
 	return nil
 }
 
 type fakeAuth struct {
-	mu      sync.Mutex
-	record  storage.Record
-	persist storage.AuthPersistFunc
-	guard   storage.AuthGuardFunc
-	state   string
-	onStart func(redirectURI string) (storage.AuthorizationStart, error)
-	onEnd   func(ctx context.Context, code, state string, persist storage.AuthPersistFunc, guard storage.AuthGuardFunc) error
+	mu         sync.Mutex
+	tokenSeq   uint64
+	configured bool
+	tokens     *storage.TokenSet
+	profile    storage.AccountProfile
+	now        func() time.Time
+	onExchange func(ctx context.Context, code, codeVerifier, redirectURI string) (storage.TokenSet, storage.AccountProfile, error)
+	onRefresh  func(ctx context.Context, refreshToken, prevScope string) (storage.TokenSet, error)
+}
+
+func newFakeAuth(rec storage.Record, now func() time.Time) *fakeAuth {
+	if now == nil {
+		now = time.Now
+	}
+	_, hasClient := rec.Config["client_id"]
+	a := &fakeAuth{
+		configured: hasClient && rec.Config["client_id"] != nil && rec.Config["client_id"] != "",
+		now:        now,
+	}
+	if rt := rec.Credentials["refresh_token"]; rt != "" {
+		a.tokens = &storage.TokenSet{
+			RefreshToken: rt,
+			Scope:        rec.Credentials["scope"],
+			ScopePresent: rec.Credentials["scope"] != "",
+			ExpiresAt:    now(),
+		}
+		a.profile.ID = rec.Credentials["account_id"]
+	}
+	return a
 }
 
 func (a *fakeAuth) Status() storage.AuthorizationStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	_, hasClient := a.record.Config["client_id"]
-	configured := hasClient && a.record.Config["client_id"] != nil
-	connected := a.record.Credentials["refresh_token"] != ""
 	var accID *string
-	if v, ok := a.record.Credentials["account_id"]; ok {
-		accID = &v
+	if a.profile.ID != "" {
+		accID = new(a.profile.ID)
 	}
 	return storage.AuthorizationStatus{
-		Configured: configured,
-		Connected:  connected,
-		AccountID:  accID,
+		Configured:         a.configured,
+		Connected:          a.tokens != nil,
+		AccountID:          accID,
+		AccountDisplayName: storage.ClonePtr(a.profile.DisplayName),
+		AccountEmail:       storage.ClonePtr(a.profile.Email),
 	}
 }
 
-func (a *fakeAuth) Disconnect() error {
-	if err := a.guard(); err != nil {
-		return err
-	}
-	creds := map[string]string{}
-	if secret, ok := a.record.Credentials["client_secret"]; ok {
-		creds["client_secret"] = secret
-	}
-	if err := a.persist(a.record.Config, creds, storage.AuthPersistOptions{RequireMutable: true}); err != nil {
-		return err
-	}
+func (a *fakeAuth) BuildAuthorizationURL(redirectURI, state, codeVerifier string) (string, error) {
 	a.mu.Lock()
-	a.record.Credentials = creds
+	configured := a.configured
 	a.mu.Unlock()
-	return nil
+	if !configured {
+		return "", &fault.Error{Code: fault.Validation, Message: "Configure OAuth credentials first"}
+	}
+	return fmt.Sprintf("https://auth.example.test/?redirect_uri=%s&state=%s&verifier=%s", redirectURI, state, codeVerifier), nil
 }
 
-func (a *fakeAuth) StartAuthorization(redirectURI string) (storage.AuthorizationStart, error) {
-	if err := a.guard(); err != nil {
-		return storage.AuthorizationStart{}, err
-	}
-	if a.onStart != nil {
-		return a.onStart(redirectURI)
-	}
+func (a *fakeAuth) ExchangeAndLoadProfile(ctx context.Context, code, codeVerifier, redirectURI string) (storage.TokenSet, storage.AccountProfile, error) {
 	a.mu.Lock()
-	a.state = fmt.Sprintf("state-%d", time.Now().UnixNano())
-	st := a.state
+	fn := a.onExchange
+	now := a.now()
 	a.mu.Unlock()
-	return storage.AuthorizationStart{
-		AuthorizationURL: "https://auth.example.test/?state=" + st,
-		State:            st,
+	if fn != nil {
+		return fn(ctx, code, codeVerifier, redirectURI)
+	}
+	return storage.TokenSet{
+		AccessToken:  "access-" + code,
+		RefreshToken: "refresh-" + code,
+		ExpiresAt:    now.Add(time.Hour),
+	}, storage.AccountProfile{ID: "acc-" + code}, nil
+}
+
+func (a *fakeAuth) RefreshTokens(ctx context.Context, refreshToken, prevScope string) (storage.TokenSet, error) {
+	a.mu.Lock()
+	fn := a.onRefresh
+	now := a.now()
+	a.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, refreshToken, prevScope)
+	}
+	return storage.TokenSet{
+		AccessToken:  "refreshed-access",
+		RefreshToken: refreshToken,
+		Scope:        prevScope,
+		ExpiresAt:    now.Add(time.Hour),
 	}, nil
 }
 
-func (a *fakeAuth) FinishAuthorization(ctx context.Context, code, state string) error {
-	if a.onEnd != nil {
-		return a.onEnd(ctx, code, state, a.persist, a.guard)
+func (a *fakeAuth) TokenSnapshot() (storage.TokenSnapshot, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.tokens == nil {
+		return storage.TokenSnapshot{}, &fault.Error{
+			Code:    fault.Authentication,
+			Message: "Account is not connected",
+			Details: map[string]any{"reason": "ACCOUNT_NOT_CONNECTED", "params": map[string]any{}},
+		}
 	}
-	if err := a.guard(); err != nil {
-		return err
-	}
-	creds := storage.CloneCredentials(a.record.Credentials)
-	creds["refresh_token"] = "tok-" + code
-	creds["account_id"] = "acc-" + code
-	return a.persist(a.record.Config, creds, storage.AuthPersistOptions{RequireMutable: true})
+	return storage.TokenSnapshot{
+		Version:      a.tokenSeq,
+		AccessToken:  a.tokens.AccessToken,
+		RefreshToken: a.tokens.RefreshToken,
+		Scope:        a.tokens.Scope,
+		Usable:       a.tokens.AccessToken != "" && !a.tokens.ExpiresSoon(a.now(), time.Minute),
+	}, nil
 }
 
-func (a *fakeAuth) AccessToken(_ context.Context, _ bool) (string, error) {
-	return "access", nil
+func (a *fakeAuth) ApplyCredentials(tokens storage.TokenSet, profile storage.AccountProfile) {
+	a.mu.Lock()
+	a.tokens = new(tokens)
+	a.tokenSeq++
+	a.profile = storage.AccountProfile{
+		ID:          profile.ID,
+		DisplayName: storage.ClonePtr(profile.DisplayName),
+		Email:       storage.ClonePtr(profile.Email),
+	}
+	a.mu.Unlock()
+}
+
+func (a *fakeAuth) ApplyTokens(tokens storage.TokenSet) {
+	a.mu.Lock()
+	a.tokens = new(tokens)
+	a.tokenSeq++
+	a.mu.Unlock()
+}
+
+func (a *fakeAuth) ClearCredentials() {
+	a.mu.Lock()
+	a.tokens = nil
+	a.tokenSeq++
+	a.profile = storage.AccountProfile{}
+	a.mu.Unlock()
+}
+
+func (a *fakeAuth) setHooks(
+	onExchange func(ctx context.Context, code, codeVerifier, redirectURI string) (storage.TokenSet, storage.AccountProfile, error),
+	onRefresh func(ctx context.Context, refreshToken, prevScope string) (storage.TokenSet, error),
+) {
+	a.mu.Lock()
+	a.onExchange = onExchange
+	a.onRefresh = onRefresh
+	a.mu.Unlock()
+}
+
+func registerMockOAuthProvider(
+	t *testing.T,
+	reg *storage.Registry,
+	providerType string,
+	acceptsSecret bool,
+	now func() time.Time,
+	onCreate func(storageID string, auth *fakeAuth),
+) {
+	t.Helper()
+	err := reg.Register(storage.ProviderDefinition{
+		Info: storage.ProviderInfo{
+			ProviderType: providerType,
+			Locations:    []string{"root", "id"},
+			BrowserAuth:  true,
+			CanRename:    true,
+		},
+		CacheDirectories:    true,
+		AcceptsClientSecret: acceptsSecret,
+		ValidateConfig: func(cfg map[string]any) (map[string]any, error) {
+			out := storage.CloneConfig(cfg)
+			if s, ok := out["client_id"].(string); ok {
+				out["client_id"] = strings.TrimSpace(s)
+			}
+			return out, nil
+		},
+		AuthFactory: func(record storage.Record) (storage.AuthService, error) {
+			a := newFakeAuth(record, now)
+			if onCreate != nil {
+				onCreate(record.StorageID, a)
+			}
+			return a, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func connectMockOAuth(t *testing.T, mgr *storage.Manager, storageID, code string) {
+	t.Helper()
+	started, err := mgr.StartAuthorization(storageID, "http://localhost/cb")
+	if err != nil {
+		t.Fatalf("StartAuthorization failed: %v", err)
+	}
+	if _, err := mgr.FinishAuthorization(t.Context(), code, started.State, ""); err != nil {
+		t.Fatalf("FinishAuthorization failed: %v", err)
+	}
+}
+
+func hasFaultCode(err error, code fault.Code) bool {
+	fe, ok := errors.AsType[*fault.Error](err)
+	return ok && fe.Code == code
 }
 
 func makeTestManager(t *testing.T, localRoot string, stateFile string, opts storage.ManagerOptions) (*storage.Manager, *hookRepo, *spyCache) {
@@ -181,8 +306,6 @@ func makeTestManager(t *testing.T, localRoot string, stateFile string, opts stor
 	return mgr, repo, cache
 }
 
-func strPtr(s string) *string { return &s }
-
 func TestBootstrapCreatesDefaultLocalAndRestoresExistingState(t *testing.T) {
 	tmp := t.TempDir()
 	localRoot := filepath.Join(tmp, "files")
@@ -190,7 +313,7 @@ func TestBootstrapCreatesDefaultLocalAndRestoresExistingState(t *testing.T) {
 
 	mgr, _, _ := makeTestManager(t, localRoot, stateFile, storage.ManagerOptions{})
 	snap := mgr.StateSnapshot()
-	if !reflect.DeepEqual(snap.ConnectionOrder, []string{"default-local"}) {
+	if !slices.Equal(snap.ConnectionOrder, []string{"default-local"}) {
 		t.Fatalf("unexpected connections: %v", snap.ConnectionOrder)
 	}
 	rec, err := mgr.Record("default-local")
@@ -235,8 +358,7 @@ func TestBootstrapRejectsCorruptStateWithoutOverwriting(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = storage.Bootstrap(reg, statefile.New(stateFile, nil), filepath.Join(tmp, "files"), storage.ManagerOptions{})
-		var fe *fault.Error
-		if !errors.As(err, &fe) || fe.Code != fault.Provider {
+		if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.Provider {
 			t.Fatalf("payload %s: expected PROVIDER_ERROR, got %v", payload, err)
 		}
 		raw, _ := os.ReadFile(stateFile)
@@ -249,35 +371,39 @@ func TestBootstrapRejectsCorruptStateWithoutOverwriting(t *testing.T) {
 func TestConnectionLifecycleSecretsAndUnchangedUpdate(t *testing.T) {
 	tmp := t.TempDir()
 	stateFile := filepath.Join(tmp, "storages.json")
-	mgr, repo, cache := makeTestManager(t, filepath.Join(tmp, "files"), stateFile, storage.ManagerOptions{})
+	reg, err := provider.Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	registerMockOAuthProvider(t, reg, "mock_secret_oauth", true, nil, nil)
+	cache := &spyCache{}
+	repo := &hookRepo{base: statefile.New(stateFile, nil)}
+	mgr, err := storage.Bootstrap(reg, repo, filepath.Join(tmp, "files"), storage.ManagerOptions{CacheInvalidator: cache})
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	// OneDrive does not accept client_secret; Google Drive does.
+	// OneDrive does not accept client_secret; secret-enabled provider does.
 	if _, err := mgr.Create(storage.CreateRequest{
-		ProviderType: "onedrive", Name: "OD", Config: map[string]any{}, ClientSecret: strPtr("secret"),
+		ProviderType: "onedrive", Name: "OD", Config: map[string]any{}, ClientSecret: new("secret"),
 	}); err == nil {
 		t.Fatal("expected onedrive to reject client_secret")
 	}
 	gd, err := mgr.Create(storage.CreateRequest{
-		ProviderType: "google_drive", Name: "GD", Config: map[string]any{"client_id": "  id-1  "}, ClientSecret: strPtr("sec-1"),
+		ProviderType: "mock_secret_oauth", Name: "GD", Config: map[string]any{"client_id": "  id-1  "}, ClientSecret: new("sec-1"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !gd.HasClientSecret || gd.Config["client_id"] != "id-1" {
-		t.Fatalf("unexpected google_drive info: %+v", gd)
+		t.Fatalf("unexpected info: %+v", gd)
 	}
 	if _, hasSecretInConfig := gd.Config["client_secret"]; hasSecretInConfig {
 		t.Fatalf("secret leaked into config")
 	}
 
-	// Simulate account connection and cloud default.
-	if err := mgr.PersistAuth(gd.StorageID, map[string]any{"client_id": "id-1"}, map[string]string{
-		"client_secret": "sec-1",
-		"account_id":    "acc-a",
-		"refresh_token": "ref-1",
-	}, storage.AuthPersistOptions{RequireMutable: true}); err != nil {
-		t.Fatal(err)
-	}
+	// Authorize account and save cloud default.
+	connectMockOAuth(t, mgr, gd.StorageID, "a")
 	if _, err := mgr.UpdateAppSettings(storage.AppSettingsPatch{
 		CloudDefaultLocsSet: true,
 		CloudDefaultLocations: map[string]*storage.CloudDefaultLocation{
@@ -293,9 +419,9 @@ func TestConnectionLifecycleSecretsAndUnchangedUpdate(t *testing.T) {
 	})
 	for _, req := range []storage.UpdateRequest{
 		{},
-		{Name: strPtr("GD")},
+		{Name: new("GD")},
 		{Config: map[string]any{"client_id": "  id-1  "}},
-		{ClientSecret: strPtr("sec-1")},
+		{ClientSecret: new("sec-1")},
 	} {
 		if _, err := mgr.Update(gd.StorageID, req); err != nil {
 			t.Fatalf("unchanged update failed: %+v -> %v", req, err)
@@ -305,7 +431,7 @@ func TestConnectionLifecycleSecretsAndUnchangedUpdate(t *testing.T) {
 
 	// Name-only update preserves revision, credentials, and cloud default.
 	beforeRec, _ := mgr.Record(gd.StorageID)
-	renamed, err := mgr.Update(gd.StorageID, storage.UpdateRequest{Name: strPtr("GD Renamed")})
+	renamed, err := mgr.Update(gd.StorageID, storage.UpdateRequest{Name: new("GD Renamed")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +439,7 @@ func TestConnectionLifecycleSecretsAndUnchangedUpdate(t *testing.T) {
 		t.Fatalf("name-only update changed revision: %+v vs %+v", renamed, beforeRec)
 	}
 	afterNameRec, _ := mgr.Record(gd.StorageID)
-	if afterNameRec.Credentials["refresh_token"] != "ref-1" {
+	if afterNameRec.Credentials["refresh_token"] != "refresh-a" {
 		t.Fatalf("name-only update cleared credentials")
 	}
 
@@ -326,7 +452,7 @@ func TestConnectionLifecycleSecretsAndUnchangedUpdate(t *testing.T) {
 		t.Fatalf("unexpected info after config change: %+v", updated)
 	}
 	afterCfgRec, _ := mgr.Record(gd.StorageID)
-	if !reflect.DeepEqual(afterCfgRec.Credentials, map[string]string{"client_secret": "sec-1"}) {
+	if !maps.Equal(afterCfgRec.Credentials, map[string]string{"client_secret": "sec-1"}) {
 		t.Fatalf("expected only client_secret to survive config change, got %#v", afterCfgRec.Credentials)
 	}
 	if _, exists := mgr.AppSettings().Preferences.CloudDefaultLocations[gd.StorageID]; exists {
@@ -338,36 +464,47 @@ func TestConnectionLifecycleSecretsAndUnchangedUpdate(t *testing.T) {
 
 	// Cannot delete default-local.
 	err = mgr.Delete(storage.DefaultConnectionID)
-	var fe *fault.Error
-	if !errors.As(err, &fe) || fe.Code != fault.Validation || fe.Details["reason"] != "DEFAULT_CONNECTION_DELETE_FORBIDDEN" {
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.Validation || fe.Details["reason"] != "DEFAULT_CONNECTION_DELETE_FORBIDDEN" {
 		t.Fatalf("expected DEFAULT_CONNECTION_DELETE_FORBIDDEN, got %v", err)
 	}
 
-	// Can delete non-default connection.
+	// Can delete non-default connection and clean up secret on disk.
 	if err := mgr.Delete(gd.StorageID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := mgr.Info(gd.StorageID); err == nil {
 		t.Fatal("deleted connection still exists")
 	}
+	rawDisk, _ := os.ReadFile(stateFile)
+	if strings.Contains(string(rawDisk), "sec-1") {
+		t.Fatal("client_secret remained on disk after delete")
+	}
 }
 
 func TestAppSettingsAccountIsolationAndFailedSave(t *testing.T) {
 	tmp := t.TempDir()
 	stateFile := filepath.Join(tmp, "storages.json")
-	mgr, repo, _ := makeTestManager(t, filepath.Join(tmp, "files"), stateFile, storage.ManagerOptions{})
+	reg, err := provider.Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lastAuth *fakeAuth
+	registerMockOAuthProvider(t, reg, "mock_oauth", false, nil, func(_ string, a *fakeAuth) {
+		lastAuth = a
+	})
+	repo := &hookRepo{base: statefile.New(stateFile, nil)}
+	mgr, err := storage.Bootstrap(reg, repo, filepath.Join(tmp, "files"), storage.ManagerOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	cloud, err := mgr.Create(storage.CreateRequest{
-		ProviderType: "onedrive", Name: "Cloud", Config: map[string]any{"client_id": "app"},
+		ProviderType: "mock_oauth", Name: "Cloud", Config: map[string]any{"client_id": "app"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := mgr.PersistAuth(cloud.StorageID, map[string]any{"client_id": "app"}, map[string]string{
-		"account_id": "acc-a", "refresh_token": "tok-1",
-	}, storage.AuthPersistOptions{RequireMutable: true}); err != nil {
-		t.Fatal(err)
-	}
+	connectMockOAuth(t, mgr, cloud.StorageID, "a")
 	revAfterConnect, _ := mgr.Revision(cloud.StorageID)
 
 	// Set default directory for acc-a.
@@ -383,10 +520,19 @@ func TestAppSettingsAccountIsolationAndFailedSave(t *testing.T) {
 	}
 
 	// Same-account refresh token rotation keeps revision AND cloud default.
-	if err := mgr.PersistAuth(cloud.StorageID, map[string]any{"client_id": "app"}, map[string]string{
-		"account_id": "acc-a", "refresh_token": "tok-2",
-	}, storage.AuthPersistOptions{RequireMutable: false}); err != nil {
+	lastAuth.setHooks(nil, func(_ context.Context, _ string, _ string) (storage.TokenSet, error) {
+		return storage.TokenSet{
+			AccessToken:  "access-rotated",
+			RefreshToken: "refresh-rotated",
+			ExpiresAt:    time.Now().Add(time.Hour),
+		}, nil
+	})
+	ts, err := mgr.TokenSource(cloud.StorageID)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if tok, err := ts.AccessToken(t.Context(), true); err != nil || tok != "access-rotated" {
+		t.Fatalf("refresh rotation failed: tok=%q err=%v", tok, err)
 	}
 	if rev, _ := mgr.Revision(cloud.StorageID); rev != revAfterConnect {
 		t.Fatalf("refresh token rotation changed revision: %d -> %d", revAfterConnect, rev)
@@ -396,11 +542,7 @@ func TestAppSettingsAccountIsolationAndFailedSave(t *testing.T) {
 	}
 
 	// Switching to acc-b bumps revision and clears acc-a's default.
-	if err := mgr.PersistAuth(cloud.StorageID, map[string]any{"client_id": "app"}, map[string]string{
-		"account_id": "acc-b", "refresh_token": "tok-3",
-	}, storage.AuthPersistOptions{RequireMutable: true}); err != nil {
-		t.Fatal(err)
-	}
+	connectMockOAuth(t, mgr, cloud.StorageID, "b")
 	if rev, _ := mgr.Revision(cloud.StorageID); rev != revAfterConnect+1 {
 		t.Fatalf("account switch should bump revision")
 	}
@@ -415,19 +557,18 @@ func TestAppSettingsAccountIsolationAndFailedSave(t *testing.T) {
 			cloud.StorageID: {AccountID: "acc-a", Location: storage.RootLocation()},
 		},
 	})
-	var fe *fault.Error
-	if !errors.As(err, &fe) || fe.Code != fault.StorageChanged {
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.StorageChanged {
 		t.Fatalf("expected STORAGE_CONNECTION_CHANGED, got %v", err)
 	}
 
-	// Saving unsupported location kind (path on onedrive) fails with VALIDATION_ERROR.
+	// Saving unsupported location kind (path on mock_oauth) fails with VALIDATION_ERROR.
 	_, err = mgr.UpdateAppSettings(storage.AppSettingsPatch{
 		CloudDefaultLocsSet: true,
 		CloudDefaultLocations: map[string]*storage.CloudDefaultLocation{
 			cloud.StorageID: {AccountID: "acc-b", Location: storage.PathLocation("sub")},
 		},
 	})
-	if !errors.As(err, &fe) || fe.Code != fault.Validation {
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.Validation {
 		t.Fatalf("expected VALIDATION_ERROR for unsupported location kind, got %v", err)
 	}
 
@@ -437,7 +578,6 @@ func TestAppSettingsAccountIsolationAndFailedSave(t *testing.T) {
 	repo.setOnSave(func(storage.State) error {
 		return &fault.Error{Code: fault.Provider, Message: "disk full"}
 	})
-	// No-op patch succeeds without saving.
 	if _, err := mgr.UpdateAppSettings(storage.AppSettingsPatch{ThemeSet: true, Theme: "dark"}); err != nil {
 		t.Fatalf("no-op patch should not save: %v", err)
 	}
@@ -455,31 +595,38 @@ func TestAppSettingsAccountIsolationAndFailedSave(t *testing.T) {
 
 func TestDuplicateAccountBindingRejectedWithinSameProvider(t *testing.T) {
 	tmp := t.TempDir()
-	mgr, _, _ := makeTestManager(t, filepath.Join(tmp, "files"), filepath.Join(tmp, "storages.json"), storage.ManagerOptions{})
-
-	first, _ := mgr.Create(storage.CreateRequest{ProviderType: "onedrive", Name: "First", Config: map[string]any{"client_id": "a"}})
-	second, _ := mgr.Create(storage.CreateRequest{ProviderType: "onedrive", Name: "Second", Config: map[string]any{"client_id": "b"}})
-	otherProvider, _ := mgr.Create(storage.CreateRequest{ProviderType: "google_drive", Name: "GD", Config: map[string]any{"client_id": "c"}})
-
-	if err := mgr.PersistAuth(first.StorageID, map[string]any{"client_id": "a"}, map[string]string{
-		"account_id": "shared-acc", "refresh_token": "tok-1",
-	}, storage.AuthPersistOptions{RequireMutable: true}); err != nil {
+	reg, err := provider.Registry()
+	if err != nil {
 		t.Fatal(err)
 	}
-	err := mgr.PersistAuth(second.StorageID, map[string]any{"client_id": "b"}, map[string]string{
-		"account_id": "shared-acc", "refresh_token": "tok-2",
-	}, storage.AuthPersistOptions{RequireMutable: true})
-	var fe *fault.Error
-	if !errors.As(err, &fe) || fe.Code != fault.AccountAlreadyConnected ||
+	registerMockOAuthProvider(t, reg, "mock_a", false, nil, nil)
+	registerMockOAuthProvider(t, reg, "mock_b", false, nil, nil)
+	mgr, err := storage.Bootstrap(reg, statefile.New(filepath.Join(tmp, "storages.json"), nil), filepath.Join(tmp, "files"), storage.ManagerOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first, _ := mgr.Create(storage.CreateRequest{ProviderType: "mock_a", Name: "First", Config: map[string]any{"client_id": "a"}})
+	second, _ := mgr.Create(storage.CreateRequest{ProviderType: "mock_a", Name: "Second", Config: map[string]any{"client_id": "b"}})
+	otherProvider, _ := mgr.Create(storage.CreateRequest{ProviderType: "mock_b", Name: "Other", Config: map[string]any{"client_id": "c"}})
+
+	connectMockOAuth(t, mgr, first.StorageID, "shared")
+
+	started, err := mgr.StartAuthorization(second.StorageID, "http://localhost/cb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = mgr.FinishAuthorization(t.Context(), "shared", started.State, "")
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.AccountAlreadyConnected ||
 		fe.Details["storage_id"] != first.StorageID || fe.Details["storage_name"] != "First" {
 		t.Fatalf("expected STORAGE_ACCOUNT_ALREADY_CONNECTED, got %v", err)
 	}
-	// Same account_id on a different provider is allowed.
-	if err := mgr.PersistAuth(otherProvider.StorageID, map[string]any{"client_id": "c"}, map[string]string{
-		"account_id": "shared-acc", "refresh_token": "tok-3",
-	}, storage.AuthPersistOptions{RequireMutable: true}); err != nil {
-		t.Fatalf("same account on different provider should be allowed: %v", err)
+	if st, _ := mgr.AuthStatus(second.StorageID); st.Connected {
+		t.Fatal("rejected duplicate account must not be connected in memory")
 	}
+
+	// Same account_id on a different provider is allowed.
+	connectMockOAuth(t, mgr, otherProvider.StorageID, "shared")
 }
 
 func TestResetClearsStateSessionsAndCallsHook(t *testing.T) {
@@ -496,12 +643,12 @@ func TestResetClearsStateSessionsAndCallsHook(t *testing.T) {
 		OnReset: func() { resetHookCalled++ },
 	})
 	if _, err := mgr.Update(storage.DefaultConnectionID, storage.UpdateRequest{
-		Name: strPtr("Edited"), Config: map[string]any{"root_path": altDir},
+		Name: new("Edited"), Config: map[string]any{"root_path": altDir},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	extra, err := mgr.Create(storage.CreateRequest{
-		ProviderType: "onedrive", Name: "Cloud", Config: map[string]any{"client_id": "app"},
+		ProviderType: "google_drive", Name: "Cloud", Config: map[string]any{"client_id": "app"}, ClientSecret: new("secret-to-wipe"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -517,8 +664,7 @@ func TestResetClearsStateSessionsAndCallsHook(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = mgr.Reset()
-	var fe *fault.Error
-	if !errors.As(err, &fe) || fe.Code != fault.StorageBusy {
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.StorageBusy {
 		t.Fatalf("expected STORAGE_BUSY on reset, got %v", err)
 	}
 	guard.Release()
@@ -540,6 +686,10 @@ func TestResetClearsStateSessionsAndCallsHook(t *testing.T) {
 	if _, err := mgr.Info(extra.StorageID); err == nil {
 		t.Fatal("extra connection survived reset")
 	}
+	rawDisk, _ := os.ReadFile(stateFile)
+	if strings.Contains(string(rawDisk), "secret-to-wipe") {
+		t.Fatal("client_secret survived factory reset on disk")
+	}
 }
 
 func TestConcurrencyExecutionGuardExclusivityAndIdempotentRelease(t *testing.T) {
@@ -554,10 +704,8 @@ func TestConcurrencyExecutionGuardExclusivityAndIdempotentRelease(t *testing.T) 
 	var holderMu sync.Mutex
 
 	var wg sync.WaitGroup
-	wg.Add(workers)
 	for range workers {
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			g, err := mgr.AcquireExecution(storage.DefaultConnectionID, 1)
 			if err == nil {
@@ -567,13 +715,12 @@ func TestConcurrencyExecutionGuardExclusivityAndIdempotentRelease(t *testing.T) 
 				holderMu.Unlock()
 				return
 			}
-			var fe *fault.Error
-			if errors.As(err, &fe) && fe.Code == fault.StorageBusy {
+			if fe, ok := errors.AsType[*fault.Error](err); ok && fe.Code == fault.StorageBusy {
 				busyErrs.Add(1)
 			} else {
 				t.Errorf("unexpected error: %v", err)
 			}
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()
@@ -581,8 +728,6 @@ func TestConcurrencyExecutionGuardExclusivityAndIdempotentRelease(t *testing.T) 
 	if acquired.Load() != 1 || busyErrs.Load() != workers-1 {
 		t.Fatalf("expected 1 acquired and %d busy, got acquired=%d busy=%d", workers-1, acquired.Load(), busyErrs.Load())
 	}
-	// Release once, acquire a second guard, then call old guard.Release() again:
-	// the second guard must remain held.
 	holder.Release()
 	second, err := mgr.AcquireExecution(storage.DefaultConnectionID, 1)
 	if err != nil {
@@ -653,8 +798,7 @@ func TestConcurrencyUpdateCommitSerializesWithAcquireExecution(t *testing.T) {
 		t.Fatalf("update failed: %v", err)
 	}
 	err = <-execResult
-	var fe *fault.Error
-	if !errors.As(err, &fe) || fe.Code != fault.StorageChanged {
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.StorageChanged {
 		t.Fatalf("expected STORAGE_CONNECTION_CHANGED after commit, got %v", err)
 	}
 }
@@ -666,10 +810,8 @@ func TestConcurrencyParallelMutationsDoNotLoseUpdates(t *testing.T) {
 
 	const creates = 12
 	var wg sync.WaitGroup
-	wg.Add(creates + 10)
 	for i := range creates {
-		go func(i int) {
-			defer wg.Done()
+		wg.Go(func() {
 			if _, err := mgr.Create(storage.CreateRequest{
 				ProviderType: "onedrive",
 				Name:         fmt.Sprintf("Conn-%d", i),
@@ -677,11 +819,10 @@ func TestConcurrencyParallelMutationsDoNotLoseUpdates(t *testing.T) {
 			}); err != nil {
 				t.Errorf("create %d failed: %v", i, err)
 			}
-		}(i)
+		})
 	}
 	for i := range 10 {
-		go func(i int) {
-			defer wg.Done()
+		wg.Go(func() {
 			theme := "dark"
 			if i%2 == 0 {
 				theme = "light"
@@ -692,11 +833,10 @@ func TestConcurrencyParallelMutationsDoNotLoseUpdates(t *testing.T) {
 				t.Errorf("patch %d failed: %v", i, err)
 			}
 			_ = mgr.ListConnections()
-		}(i)
+		})
 	}
 	wg.Wait()
 
-	// 1 default-local + 12 created connections must all exist both in memory and on disk.
 	if got := len(mgr.ListConnections()); got != 1+creates {
 		t.Fatalf("expected %d connections, got %d", 1+creates, got)
 	}
@@ -725,7 +865,7 @@ func TestDriverLeaseDefersCloseUntilReleasedAndWaitsOnManagerClose(t *testing.T)
 			Locations:    []string{"root", "id"},
 			CanRename:    true,
 		},
-		DriverFactory: func(_ storage.Record, _ storage.AuthService) (storage.Driver, error) {
+		DriverFactory: func(_ storage.Record, _ storage.TokenSource) (storage.Driver, error) {
 			d := &fakeDriver{providerType: "mock_cloud"}
 			driversMu.Lock()
 			created = append(created, d)
@@ -762,7 +902,6 @@ func TestDriverLeaseDefersCloseUntilReleasedAndWaitsOnManagerClose(t *testing.T)
 	}
 	firstDriver := created[0]
 
-	// Update config while lease1 and lease2 are still held.
 	if _, err := mgr.Update(conn.StorageID, storage.UpdateRequest{Config: map[string]any{"v": "2"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -778,14 +917,13 @@ func TestDriverLeaseDefersCloseUntilReleasedAndWaitsOnManagerClose(t *testing.T)
 		t.Fatalf("expected retired driver to close after last lease released, got %d", firstDriver.closed.Load())
 	}
 
-	// Acquire driver on rev 2, call Manager.Close concurrently, and verify Close waits until lease releases.
 	lease3, err := mgr.AcquireDriver(conn.StorageID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	closeDone := make(chan error, 1)
 	go func() {
-		closeDone <- mgr.Close(context.Background())
+		closeDone <- mgr.Close(t.Context())
 	}()
 	select {
 	case err := <-closeDone:
@@ -801,8 +939,9 @@ func TestDriverLeaseDefersCloseUntilReleasedAndWaitsOnManagerClose(t *testing.T)
 	}
 }
 
-func TestOAuthConcurrencyStaleConfigBusyAndInFlightRefresh(t *testing.T) {
+func TestOAuthOrchestrationConcurrencyRollbackAndDisconnect(t *testing.T) {
 	tmp := t.TempDir()
+	stateFile := filepath.Join(tmp, "storages.json")
 	reg, err := provider.Registry()
 	if err != nil {
 		t.Fatal(err)
@@ -811,140 +950,409 @@ func TestOAuthConcurrencyStaleConfigBusyAndInFlightRefresh(t *testing.T) {
 	var currentNow atomic.Pointer[time.Time]
 	t0 := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	currentNow.Store(&t0)
+	nowFn := func() time.Time { return *currentNow.Load() }
 
-	var lastAuthMu sync.Mutex
+	var authMu sync.Mutex
 	var lastAuth *fakeAuth
-	if err := reg.Register(storage.ProviderDefinition{
-		Info: storage.ProviderInfo{
-			ProviderType: "mock_oauth",
-			Locations:    []string{"root", "id"},
-			BrowserAuth:  true,
-			CanRename:    true,
-		},
-		CacheDirectories: true,
-		AuthFactory: func(record storage.Record, persist storage.AuthPersistFunc, guard storage.AuthGuardFunc) (storage.AuthService, error) {
-			a := &fakeAuth{record: record, persist: persist, guard: guard}
-			lastAuthMu.Lock()
-			lastAuth = a
-			lastAuthMu.Unlock()
-			return a, nil
-		},
-	}); err != nil {
+	registerMockOAuthProvider(t, reg, "mock_oauth", true, nowFn, func(_ string, a *fakeAuth) {
+		authMu.Lock()
+		lastAuth = a
+		authMu.Unlock()
+	})
+	getAuth := func() *fakeAuth {
+		authMu.Lock()
+		defer authMu.Unlock()
+		return lastAuth
+	}
+
+	repo := &hookRepo{base: statefile.New(stateFile, nil)}
+	mgr, err := storage.Bootstrap(reg, repo, filepath.Join(tmp, "files"), storage.ManagerOptions{Now: nowFn})
+	if err != nil {
 		t.Fatal(err)
 	}
 
-	mgr, _, _ := func() (*storage.Manager, *hookRepo, *spyCache) {
-		repo := &hookRepo{base: statefile.New(filepath.Join(tmp, "storages.json"), nil)}
-		cache := &spyCache{}
-		m, err := storage.Bootstrap(reg, repo, filepath.Join(tmp, "files"), storage.ManagerOptions{
-			CacheInvalidator: cache,
-			Now:              func() time.Time { return *currentNow.Load() },
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return m, repo, cache
-	}()
-
 	conn, err := mgr.Create(storage.CreateRequest{
-		ProviderType: "mock_oauth", Name: "OAuth", Config: map[string]any{"client_id": "app-1"},
+		ProviderType: "mock_oauth",
+		Name:         "OAuth",
+		Config:       map[string]any{"client_id": "app-1"},
+		ClientSecret: new("sec-1"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Case 1: OAuth callback mid-flight when config changes must be rejected with STORAGE_CONNECTION_CHANGED.
-	startRes, err := mgr.StartAuthorization(conn.StorageID, "http://localhost/cb")
+	// Case 1: Callback mid-flight when config changes is rejected with STORAGE_CONNECTION_CHANGED.
+	start1, err := mgr.StartAuthorization(conn.StorageID, "http://localhost/cb")
 	if err != nil {
 		t.Fatal(err)
 	}
-	inCallback := make(chan struct{})
-	releaseCallback := make(chan struct{})
-	lastAuthMu.Lock()
-	authObj := lastAuth
-	lastAuthMu.Unlock()
-	authObj.onEnd = func(_ context.Context, code, _ string, persist storage.AuthPersistFunc, _ storage.AuthGuardFunc) error {
-		close(inCallback)
-		<-releaseCallback
-		return persist(map[string]any{"client_id": "app-1"}, map[string]string{
-			"account_id": "acc-old", "refresh_token": "tok-" + code,
-		}, storage.AuthPersistOptions{RequireMutable: true})
-	}
+	inFlight1 := make(chan struct{})
+	release1 := make(chan struct{})
+	getAuth().setHooks(func(_ context.Context, code, _, _ string) (storage.TokenSet, storage.AccountProfile, error) {
+		close(inFlight1)
+		<-release1
+		return storage.TokenSet{AccessToken: "a1", RefreshToken: "r1", ExpiresAt: nowFn().Add(time.Hour)}, storage.AccountProfile{ID: "acc-old"}, nil
+	}, nil)
 
-	cbErr := make(chan error, 1)
+	cbErr1 := make(chan error, 1)
 	go func() {
-		_, err := mgr.FinishAuthorization(context.Background(), "code-1", startRes.State, "")
-		cbErr <- err
+		_, err := mgr.FinishAuthorization(t.Context(), "code-1", start1.State, "")
+		cbErr1 <- err
 	}()
-	<-inCallback
+	<-inFlight1
 	if _, err := mgr.Update(conn.StorageID, storage.UpdateRequest{Config: map[string]any{"client_id": "app-2"}}); err != nil {
 		t.Fatal(err)
 	}
-	close(releaseCallback)
-	var fe *fault.Error
-	if err := <-cbErr; !errors.As(err, &fe) || fe.Code != fault.StorageChanged {
-		t.Fatalf("expected stale OAuth callback to fail with STORAGE_CONNECTION_CHANGED, got %v", err)
+	close(release1)
+	if fe, ok := errors.AsType[*fault.Error](<-cbErr1); !ok || fe.Code != fault.StorageChanged {
+		t.Fatalf("expected stale callback after config change to fail with STORAGE_CONNECTION_CHANGED, got %v", fe)
 	}
 	rec, _ := mgr.Record(conn.StorageID)
-	if rec.Config["client_id"] != "app-2" || len(rec.Credentials) != 0 {
-		t.Fatalf("stale OAuth callback corrupted updated connection: %+v", rec)
+	if rec.Config["client_id"] != "app-2" || !maps.Equal(rec.Credentials, map[string]string{"client_secret": "sec-1"}) {
+		t.Fatalf("stale callback corrupted updated connection: %+v", rec)
 	}
 
-	// Case 2: OAuth callback rejected if connection becomes busy before commit.
-	startRes2, err := mgr.StartAuthorization(conn.StorageID, "http://localhost/cb")
+	// Case 2: Callback mid-flight when DisconnectAuthorization runs (防幽灵重连) is rejected.
+	start2, err := mgr.StartAuthorization(conn.StorageID, "http://localhost/cb")
 	if err != nil {
 		t.Fatal(err)
 	}
-	inCallback2 := make(chan struct{})
-	releaseCallback2 := make(chan struct{})
-	lastAuthMu.Lock()
-	authObj2 := lastAuth
-	lastAuthMu.Unlock()
-	authObj2.onEnd = func(_ context.Context, code, _ string, persist storage.AuthPersistFunc, _ storage.AuthGuardFunc) error {
-		close(inCallback2)
-		<-releaseCallback2
-		return persist(map[string]any{"client_id": "app-2"}, map[string]string{
-			"account_id": "acc-busy", "refresh_token": "tok-" + code,
-		}, storage.AuthPersistOptions{RequireMutable: true})
-	}
+	inFlight2 := make(chan struct{})
+	release2 := make(chan struct{})
+	getAuth().setHooks(func(_ context.Context, code, _, _ string) (storage.TokenSet, storage.AccountProfile, error) {
+		close(inFlight2)
+		<-release2
+		return storage.TokenSet{AccessToken: "a2", RefreshToken: "r2", ExpiresAt: nowFn().Add(time.Hour)}, storage.AccountProfile{ID: "acc-ghost"}, nil
+	}, nil)
+
 	cbErr2 := make(chan error, 1)
 	go func() {
-		_, err := mgr.FinishAuthorization(context.Background(), "code-2", startRes2.State, "")
+		_, err := mgr.FinishAuthorization(t.Context(), "code-2", start2.State, "")
 		cbErr2 <- err
 	}()
-	<-inCallback2
+	<-inFlight2
+	if err := mgr.DisconnectAuthorization(conn.StorageID); err != nil {
+		t.Fatal(err)
+	}
+	close(release2)
+	if err := <-cbErr2; !hasFaultCode(err, fault.StorageChanged) {
+		t.Fatalf("expected callback after disconnect to fail with STORAGE_CONNECTION_CHANGED, got %v", err)
+	}
+	if st, _ := mgr.AuthStatus(conn.StorageID); st.Connected {
+		t.Fatal("ghost reconnect left auth connected")
+	}
+
+	// Case 3: Callback mid-flight when connection becomes busy is rejected with STORAGE_BUSY.
+	start3, err := mgr.StartAuthorization(conn.StorageID, "http://localhost/cb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inFlight3 := make(chan struct{})
+	release3 := make(chan struct{})
+	getAuth().setHooks(func(_ context.Context, code, _, _ string) (storage.TokenSet, storage.AccountProfile, error) {
+		close(inFlight3)
+		<-release3
+		return storage.TokenSet{AccessToken: "a3", RefreshToken: "r3", ExpiresAt: nowFn().Add(time.Hour)}, storage.AccountProfile{ID: "acc-busy"}, nil
+	}, nil)
+
+	cbErr3 := make(chan error, 1)
+	go func() {
+		_, err := mgr.FinishAuthorization(t.Context(), "code-3", start3.State, "")
+		cbErr3 <- err
+	}()
+	<-inFlight3
 	rev, _ := mgr.Revision(conn.StorageID)
 	guard, err := mgr.AcquireExecution(conn.StorageID, rev)
 	if err != nil {
 		t.Fatal(err)
 	}
-	close(releaseCallback2)
-	if err := <-cbErr2; !errors.As(err, &fe) || fe.Code != fault.StorageBusy {
-		t.Fatalf("expected busy OAuth callback to fail with STORAGE_BUSY, got %v", err)
-	}
-
-	// Case 3: In-flight token refresh (RequireMutable: false) succeeds while busy.
-	if err := authObj2.persist(map[string]any{"client_id": "app-2"}, map[string]string{
-		"account_id": "acc-live", "refresh_token": "rotated-while-busy",
-	}, storage.AuthPersistOptions{RequireMutable: false}); err != nil {
-		t.Fatalf("in-flight refresh during busy execution should succeed: %v", err)
+	close(release3)
+	if err := <-cbErr3; !hasFaultCode(err, fault.StorageBusy) {
+		t.Fatalf("expected busy callback to fail with STORAGE_BUSY, got %v", err)
 	}
 	guard.Release()
-	rec, _ = mgr.Record(conn.StorageID)
-	if rec.Credentials["refresh_token"] != "rotated-while-busy" {
-		t.Fatalf("expected rotated refresh token, got %+v", rec.Credentials)
+	if st, _ := mgr.AuthStatus(conn.StorageID); st.Connected {
+		t.Fatal("busy callback must not leave auth connected")
 	}
 
-	// Case 4: Expired OAuth session is rejected.
-	startRes3, err := mgr.StartAuthorization(conn.StorageID, "http://localhost/cb")
+	// Case 4: Failed disk save on callback & disconnect preserves committed memory and disk state.
+	getAuth().setHooks(nil, nil)
+	start4, err := mgr.StartAuthorization(conn.StorageID, "http://localhost/cb")
 	if err != nil {
 		t.Fatal(err)
 	}
+	diskBefore, _ := os.ReadFile(stateFile)
+	repo.setOnSave(func(storage.State) error {
+		return &fault.Error{Code: fault.Provider, Message: "disk error"}
+	})
+	if _, err := mgr.FinishAuthorization(t.Context(), "save-fail", start4.State, ""); !hasFaultCode(err, fault.Provider) {
+		t.Fatalf("expected PROVIDER_ERROR on callback save failure, got %v", err)
+	}
+	if st, _ := mgr.AuthStatus(conn.StorageID); st.Connected {
+		t.Fatal("failed callback save published uncommitted tokens")
+	}
+	diskAfter, _ := os.ReadFile(stateFile)
+	if string(diskAfter) != string(diskBefore) {
+		t.Fatal("disk state changed on failed callback save")
+	}
+
+	// Connect successfully, then fail DisconnectAuthorization save.
+	repo.setOnSave(nil)
+	connectMockOAuth(t, mgr, conn.StorageID, "live")
+	diskConnected, _ := os.ReadFile(stateFile)
+	if strings.Contains(string(diskConnected), "access-live") {
+		t.Fatal("access_token must never be persisted to disk")
+	}
+	repo.setOnSave(func(storage.State) error {
+		return &fault.Error{Code: fault.Provider, Message: "disk error"}
+	})
+	if err := mgr.DisconnectAuthorization(conn.StorageID); !hasFaultCode(err, fault.Provider) {
+		t.Fatalf("expected PROVIDER_ERROR on disconnect save failure, got %v", err)
+	}
+	if st, _ := mgr.AuthStatus(conn.StorageID); !st.Connected {
+		t.Fatal("failed disconnect save cleared memory session")
+	}
+	repo.setOnSave(nil)
+
+	// Case 5: Replaced, expired, and local disconnect checks.
+	older, err := mgr.StartAuthorization(conn.StorageID, "http://localhost/cb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, err := mgr.StartAuthorization(conn.StorageID, "http://localhost/cb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sid, err := mgr.FinishAuthorization(t.Context(), "c", older.State, ""); sid != "" || !hasFaultCode(err, fault.Authentication) {
+		t.Fatalf("expected replaced state to return AUTHENTICATION_ERROR, got sid=%q err=%v", sid, err)
+	}
 	expired := t0.Add(11 * time.Minute)
 	currentNow.Store(&expired)
-	sid, err := mgr.FinishAuthorization(context.Background(), "code-3", startRes3.State, "")
-	if sid != "" || !errors.As(err, &fe) || fe.Code != fault.Authentication {
-		t.Fatalf("expected expired OAuth session to return AUTHENTICATION_ERROR, got sid=%q err=%v", sid, err)
+	if sid, err := mgr.FinishAuthorization(t.Context(), "c", newer.State, ""); sid != "" || !hasFaultCode(err, fault.Authentication) {
+		t.Fatalf("expected expired state to return AUTHENTICATION_ERROR, got sid=%q err=%v", sid, err)
+	}
+	if err := mgr.DisconnectAuthorization(storage.DefaultConnectionID); !hasFaultCode(err, fault.Validation) {
+		t.Fatalf("expected local disconnect to return VALIDATION_ERROR, got %v", err)
+	}
+}
+
+func TestManagedTokenSourceSingleFlightRotationRevocationAndFencing(t *testing.T) {
+	tmp := t.TempDir()
+	stateFile := filepath.Join(tmp, "storages.json")
+	reg, err := provider.Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var currentNow atomic.Pointer[time.Time]
+	t0 := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	currentNow.Store(&t0)
+	nowFn := func() time.Time { return *currentNow.Load() }
+
+	var authMu sync.Mutex
+	var lastAuth *fakeAuth
+	registerMockOAuthProvider(t, reg, "mock_oauth", true, nowFn, func(_ string, a *fakeAuth) {
+		authMu.Lock()
+		lastAuth = a
+		authMu.Unlock()
+	})
+	getAuth := func() *fakeAuth {
+		authMu.Lock()
+		defer authMu.Unlock()
+		return lastAuth
+	}
+
+	repo := &hookRepo{base: statefile.New(stateFile, nil)}
+	mgr, err := storage.Bootstrap(reg, repo, filepath.Join(tmp, "files"), storage.ManagerOptions{Now: nowFn})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	conn, err := mgr.Create(storage.CreateRequest{
+		ProviderType: "mock_oauth",
+		Name:         "OAuth",
+		Config:       map[string]any{"client_id": "app"},
+		ClientSecret: new("sec-1"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connectMockOAuth(t, mgr, conn.StorageID, "init")
+
+	// Case 1: Concurrent refreshes coalesce into 1 RefreshTokens call; unchanged refresh_token skips disk save.
+	var refreshCalls atomic.Int32
+	refreshEntered := make(chan struct{}, 1)
+	releaseRefresh := make(chan struct{})
+	getAuth().setHooks(nil, func(_ context.Context, refreshToken, prevScope string) (storage.TokenSet, error) {
+		refreshCalls.Add(1)
+		select {
+		case refreshEntered <- struct{}{}:
+		default:
+		}
+		<-releaseRefresh
+		return storage.TokenSet{
+			AccessToken:  "coalesced-access",
+			RefreshToken: refreshToken,
+			Scope:        prevScope,
+			ExpiresAt:    nowFn().Add(time.Hour),
+		}, nil
+	})
+	// Expire current access token to trigger refresh path.
+	t1 := t0.Add(2 * time.Hour)
+	currentNow.Store(&t1)
+
+	ts, err := mgr.TokenSource(conn.StorageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	savesBefore := repo.saveCount()
+	const workers = 8
+	tokens := make([]string, workers)
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Go(func() {
+			tokens[i], errs[i] = ts.AccessToken(t.Context(), false)
+		})
+	}
+	<-refreshEntered
+	time.Sleep(15 * time.Millisecond)
+	close(releaseRefresh)
+	wg.Wait()
+
+	if refreshCalls.Load() != 1 {
+		t.Fatalf("expected 1 coalesced refresh call, got %d", refreshCalls.Load())
+	}
+	for i := range workers {
+		if errs[i] != nil || tokens[i] != "coalesced-access" {
+			t.Fatalf("worker %d: tok=%q err=%v", i, tokens[i], errs[i])
+		}
+	}
+	if repo.saveCount() != savesBefore {
+		t.Fatalf("unchanged refresh_token should not trigger disk save: before=%d after=%d", savesBefore, repo.saveCount())
+	}
+	// Fast path returns cached token without invoking RefreshTokens.
+	if tok, err := ts.AccessToken(t.Context(), false); err != nil || tok != "coalesced-access" || refreshCalls.Load() != 1 {
+		t.Fatalf("fast path unexpectedly refreshed: tok=%q err=%v calls=%d", tok, err, refreshCalls.Load())
+	}
+
+	// Case 2: Rotated refresh_token saves while busy without bumping revision; failed save keeps old token.
+	revBefore, _ := mgr.Revision(conn.StorageID)
+	guard, err := mgr.AcquireExecution(conn.StorageID, revBefore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	getAuth().setHooks(nil, func(_ context.Context, _, prevScope string) (storage.TokenSet, error) {
+		return storage.TokenSet{
+			AccessToken:  "rotated-access",
+			RefreshToken: "rotated-refresh",
+			Scope:        prevScope,
+			ExpiresAt:    nowFn().Add(time.Hour),
+		}, nil
+	})
+	repo.setOnSave(func(storage.State) error {
+		return &fault.Error{Code: fault.Provider, Message: "disk full"}
+	})
+	if _, err := ts.AccessToken(t.Context(), true); err == nil {
+		t.Fatal("expected save failure on rotated refresh token")
+	}
+	if tok, err := ts.AccessToken(t.Context(), false); err != nil || tok != "coalesced-access" {
+		t.Fatalf("failed rotation save corrupted memory token: tok=%q err=%v", tok, err)
+	}
+	repo.setOnSave(nil)
+	if tok, err := ts.AccessToken(t.Context(), true); err != nil || tok != "rotated-access" {
+		t.Fatalf("rotated refresh while busy failed: tok=%q err=%v", tok, err)
+	}
+	guard.Release()
+	rec, _ := mgr.Record(conn.StorageID)
+	if rec.Revision != revBefore || rec.Credentials["refresh_token"] != "rotated-refresh" {
+		t.Fatalf("unexpected record after busy rotation: %+v", rec)
+	}
+
+	// Case 3: Late refresh success after replacement account login is rejected with STORAGE_CONNECTION_CHANGED.
+	lateEntered := make(chan struct{})
+	releaseLate := make(chan struct{})
+	getAuth().setHooks(nil, func(_ context.Context, _, _ string) (storage.TokenSet, error) {
+		close(lateEntered)
+		<-releaseLate
+		return storage.TokenSet{
+			AccessToken:  "late-access",
+			RefreshToken: "late-refresh",
+			ExpiresAt:    nowFn().Add(time.Hour),
+		}, nil
+	})
+	lateErr := make(chan error, 1)
+	go func() {
+		_, err := ts.AccessToken(t.Context(), true)
+		lateErr <- err
+	}()
+	<-lateEntered
+	connectMockOAuth(t, mgr, conn.StorageID, "replacement")
+	close(releaseLate)
+	if err := <-lateErr; !hasFaultCode(err, fault.StorageChanged) {
+		t.Fatalf("expected STORAGE_CONNECTION_CHANGED for late refresh, got %v", err)
+	}
+	rec, _ = mgr.Record(conn.StorageID)
+	if rec.Credentials["account_id"] != "acc-replacement" || rec.Credentials["refresh_token"] != "refresh-replacement" {
+		t.Fatalf("late refresh overwrote replacement account: %+v", rec.Credentials)
+	}
+
+	// Case 4: Late refresh revocation after same-account re-auth cannot disconnect the new login.
+	revokeEntered := make(chan struct{})
+	releaseRevoke := make(chan struct{})
+	getAuth().setHooks(nil, func(_ context.Context, _, _ string) (storage.TokenSet, error) {
+		close(revokeEntered)
+		<-releaseRevoke
+		return storage.TokenSet{}, &fault.Error{Code: fault.Authentication, Message: "revoked"}
+	})
+	revokeErr := make(chan error, 1)
+	go func() {
+		_, err := ts.AccessToken(t.Context(), true)
+		revokeErr <- err
+	}()
+	<-revokeEntered
+	// Re-authorize the SAME account_id ("acc-replacement"); revision stays unchanged, generation bumps.
+	connectMockOAuth(t, mgr, conn.StorageID, "replacement")
+	revAfterReauth, _ := mgr.Revision(conn.StorageID)
+	close(releaseRevoke)
+	if err := <-revokeErr; !hasFaultCode(err, fault.StorageChanged) {
+		t.Fatalf("expected STORAGE_CONNECTION_CHANGED for late revocation, got %v", err)
+	}
+	if st, _ := mgr.AuthStatus(conn.StorageID); !st.Connected {
+		t.Fatal("late refresh revocation disconnected re-authorized login")
+	}
+	if rev, _ := mgr.Revision(conn.StorageID); rev != revAfterReauth {
+		t.Fatalf("revision changed after fenced revocation: got %d want %d", rev, revAfterReauth)
+	}
+
+	// Case 5: Transient refresh failure preserves session; real revocation clears credentials while busy and bumps revision.
+	getAuth().setHooks(nil, func(_ context.Context, _, _ string) (storage.TokenSet, error) {
+		return storage.TokenSet{}, &fault.Error{Code: fault.RateLimit, Message: "rate limited"}
+	})
+	if _, err := ts.AccessToken(t.Context(), true); !hasFaultCode(err, fault.RateLimit) {
+		t.Fatalf("expected RATE_LIMIT_ERROR, got %v", err)
+	}
+	if st, _ := mgr.AuthStatus(conn.StorageID); !st.Connected {
+		t.Fatal("transient refresh failure disconnected session")
+	}
+
+	guard2, err := mgr.AcquireExecution(conn.StorageID, revAfterReauth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	getAuth().setHooks(nil, func(_ context.Context, _, _ string) (storage.TokenSet, error) {
+		return storage.TokenSet{}, &fault.Error{Code: fault.Authentication, Message: "invalid_grant"}
+	})
+	if _, err := ts.AccessToken(t.Context(), true); !hasFaultCode(err, fault.Authentication) {
+		t.Fatalf("expected AUTHENTICATION_ERROR on revocation, got %v", err)
+	}
+	guard2.Release()
+	if st, _ := mgr.AuthStatus(conn.StorageID); st.Connected {
+		t.Fatal("revocation did not clear memory session")
+	}
+	rec, _ = mgr.Record(conn.StorageID)
+	if rec.Revision != revAfterReauth+1 || !maps.Equal(rec.Credentials, map[string]string{"client_secret": "sec-1"}) {
+		t.Fatalf("revocation did not clear account credentials and bump revision: %+v", rec)
 	}
 }
 

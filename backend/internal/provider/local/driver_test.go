@@ -6,16 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
-
-func intPtr(v int) *int { return &v }
 
 func mustNewDriver(t *testing.T, root string) *Driver {
 	t.Helper()
@@ -28,8 +26,8 @@ func mustNewDriver(t *testing.T, root string) *Driver {
 
 func assertFaultCode(t *testing.T, err error, code fault.Code) *fault.Error {
 	t.Helper()
-	var fe *fault.Error
-	if !errors.As(err, &fe) {
+	fe, ok := errors.AsType[*fault.Error](err)
+	if !ok {
 		t.Fatalf("expected *fault.Error(%s), got %T (%v)", code, err, err)
 	}
 	if fe.Code != code {
@@ -54,7 +52,7 @@ func TestListsDirectoriesBeforeFilesAndMetadataShape(t *testing.T) {
 	}
 
 	driver := mustNewDriver(t, root)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	listing, err := driver.ReadDirectory(ctx, storage.RootLocation(), storage.DirectoryReadOptions{})
 	if err != nil {
@@ -69,7 +67,7 @@ func TestListsDirectoriesBeforeFilesAndMetadataShape(t *testing.T) {
 	for _, item := range listing.Items {
 		names = append(names, item.Name)
 	}
-	if !reflect.DeepEqual(names, []string{"Folder", "alpha.txt", "zeta.txt"}) {
+	if !slices.Equal(names, []string{"Folder", "alpha.txt", "zeta.txt"}) {
 		t.Fatalf("unexpected item order: %v", names)
 	}
 	if !listing.Items[0].IsDirectory || listing.Items[0].Size != nil || listing.Items[0].CanRename == nil || !*listing.Items[0].CanRename {
@@ -117,7 +115,7 @@ func TestRejectsPathsOutsideRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	driver := mustNewDriver(t, filepath.Join(parent, "root"))
-	ctx := context.Background()
+	ctx := t.Context()
 
 	outsidePaths := []string{
 		"../",
@@ -162,7 +160,7 @@ func TestRejectsPathsOutsideRoot(t *testing.T) {
 
 func TestMissingFileReturnsNotFound(t *testing.T) {
 	driver := mustNewDriver(t, t.TempDir())
-	_, err := driver.GetMetadata(context.Background(), "missing.txt")
+	_, err := driver.GetMetadata(t.Context(), "missing.txt")
 	fe := assertFaultCode(t, err, fault.NotFound)
 	if fe.Details["file_id"] != "missing.txt" {
 		t.Fatalf("expected file_id in details, got %#v", fe.Details)
@@ -204,7 +202,7 @@ func TestRenameFileDirectorySameNameAndRootProtection(t *testing.T) {
 	}
 
 	driver := mustNewDriver(t, root)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	// File rename stays in parent and updates ID.
 	renamed, err := driver.Rename(ctx, "old.txt", "new.txt")
@@ -270,7 +268,7 @@ func TestRenameNeverOverwritesExistingFileDirOrHardLink(t *testing.T) {
 	}
 
 	driver := mustNewDriver(t, root)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	for _, target := range []string{"existing.txt", "existing-dir", "hardlink.txt"} {
 		_, err := driver.Rename(ctx, "old.txt", target)
@@ -292,7 +290,7 @@ func TestRenameNeverOverwritesExistingFileDirOrHardLink(t *testing.T) {
 func TestCaseOnlyRenameAndDistinctCaseHardLink(t *testing.T) {
 	root := t.TempDir()
 	driver := mustNewDriver(t, root)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	// File case-only rename (matches test_api.py case-only scenario).
 	source := filepath.Join(root, "album_ipad.TxT")
@@ -390,7 +388,7 @@ func TestSymlinksAreListedAsNonRenamableAndRejectedDirectly(t *testing.T) {
 			}
 
 			driver := mustNewDriver(t, root)
-			ctx := context.Background()
+			ctx := t.Context()
 
 			items, err := driver.ListFiles(ctx, "")
 			if err != nil {
@@ -450,7 +448,7 @@ func TestRenameRejectsDanglingSymlinkTarget(t *testing.T) {
 	}
 
 	driver := mustNewDriver(t, root)
-	_, err := driver.Rename(context.Background(), "source.txt", "occupied.txt")
+	_, err := driver.Rename(t.Context(), "source.txt", "occupied.txt")
 	assertFaultCode(t, err, fault.RenameConflict)
 
 	if data, err := os.ReadFile(filepath.Join(root, "source.txt")); err != nil || string(data) != "unchanged" {
@@ -512,8 +510,8 @@ func TestRenameOSFailureClassifiedWithoutRetry(t *testing.T) {
 		{"EINVAL", posixEINVAL, nil, fault.Validation, ""},
 		{"ENAMETOOLONG", posixENAMETOOLONG, nil, fault.Validation, ""},
 		{"ENOSPC", posixENOSPC, nil, fault.Provider, ""},
-		{"SHARING_VIOLATION", posixEACCES, intPtr(32), fault.Provider, "Local file is in use"},
-		{"LOCK_VIOLATION", posixEACCES, intPtr(33), fault.Provider, "Local file is in use"},
+		{"SHARING_VIOLATION", posixEACCES, new(32), fault.Provider, "Local file is in use"},
+		{"LOCK_VIOLATION", posixEACCES, new(33), fault.Provider, "Local file is in use"},
 	}
 
 	for _, tc := range cases {
@@ -522,7 +520,7 @@ func TestRenameOSFailureClassifiedWithoutRetry(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(root, "old.txt"), []byte("data"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			original := &syntheticOSError{errno: intPtr(tc.errno), winerror: tc.winerror, msg: "OS diagnostic"}
+			original := &syntheticOSError{errno: new(tc.errno), winerror: tc.winerror, msg: "OS diagnostic"}
 			calls := 0
 			driver := mustNewDriver(t, root)
 			driver.ops = hookFSOps{
@@ -533,7 +531,7 @@ func TestRenameOSFailureClassifiedWithoutRetry(t *testing.T) {
 				},
 			}
 
-			_, err := driver.Rename(context.Background(), "old.txt", "new.txt")
+			_, err := driver.Rename(t.Context(), "old.txt", "new.txt")
 			fe := assertFaultCode(t, err, tc.wantCode)
 			if !errors.Is(err, original) {
 				t.Fatalf("expected cause to be preserved")
@@ -557,7 +555,7 @@ func TestRenameOSFailureClassifiedWithoutRetry(t *testing.T) {
 
 func TestReadPermissionErrorNotReportedAsMissing(t *testing.T) {
 	root := t.TempDir()
-	denied := &syntheticOSError{errno: intPtr(posixEACCES), msg: "Access denied"}
+	denied := &syntheticOSError{errno: new(posixEACCES), msg: "Access denied"}
 	driver := mustNewDriver(t, root)
 	driver.ops = hookFSOps{
 		base: osFSOps{},
@@ -569,13 +567,13 @@ func TestReadPermissionErrorNotReportedAsMissing(t *testing.T) {
 		},
 	}
 
-	_, err := driver.ListFiles(context.Background(), "")
+	_, err := driver.ListFiles(t.Context(), "")
 	fe := assertFaultCode(t, err, fault.PermissionDenied)
 	if fe.Details["path"] != "" {
 		t.Fatalf("expected path detail, got %#v", fe.Details)
 	}
 
-	_, err = driver.GetMetadata(context.Background(), "file.txt")
+	_, err = driver.GetMetadata(t.Context(), "file.txt")
 	fe = assertFaultCode(t, err, fault.PermissionDenied)
 	if fe.Details["file_id"] != "file.txt" {
 		t.Fatalf("expected file_id detail, got %#v", fe.Details)
@@ -587,7 +585,7 @@ func TestConfirmationFailureAfterCommittedWriteReturnsOutcomeUnknown(t *testing.
 	if err := os.WriteFile(filepath.Join(root, "old.txt"), []byte("data"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	statErr := &syntheticOSError{errno: intPtr(posixEACCES), msg: "stat denied after rename"}
+	statErr := &syntheticOSError{errno: new(posixEACCES), msg: "stat denied after rename"}
 	driver := mustNewDriver(t, root)
 	driver.ops = hookFSOps{
 		base: osFSOps{},
@@ -600,7 +598,7 @@ func TestConfirmationFailureAfterCommittedWriteReturnsOutcomeUnknown(t *testing.
 		},
 	}
 
-	_, err := driver.Rename(context.Background(), "old.txt", "new.txt")
+	_, err := driver.Rename(t.Context(), "old.txt", "new.txt")
 	fe := assertFaultCode(t, err, fault.RenameOutcomeUnknown)
 	if !errors.Is(err, statErr) || fe.Details["provider_type"] != "local" || fe.Details["errno"] != posixEACCES {
 		t.Fatalf("unexpected RENAME_OUTCOME_UNKNOWN error: %+v", fe)
@@ -616,7 +614,7 @@ func TestContextCancellationBeforeStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	driver := mustNewDriver(t, root)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	if _, err := driver.ListFiles(ctx, ""); !errors.Is(err, context.Canceled) {
@@ -661,7 +659,7 @@ func TestListFilesReturnsCompleteSortedLargeDirectory(t *testing.T) {
 	}
 
 	driver := mustNewDriver(t, root)
-	items, err := driver.ListFiles(context.Background(), "")
+	items, err := driver.ListFiles(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,6 @@
 package local
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -30,7 +29,7 @@ func TestUnixReadOnlyParentDirectoryReturnsPermissionDenied(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(sub, 0o755) })
 
 	driver := mustNewDriver(t, root)
-	_, err := driver.Rename(context.Background(), "readonly/file.txt", "renamed.txt")
+	_, err := driver.Rename(t.Context(), "readonly/file.txt", "renamed.txt")
 	assertFaultCode(t, err, fault.PermissionDenied)
 
 	if data, err := os.ReadFile(filepath.Join(sub, "file.txt")); err != nil || string(data) != "keep" {
@@ -49,7 +48,7 @@ func TestDarwinNormalizationOnlyRename(t *testing.T) {
 		t.Fatal(err)
 	}
 	driver := mustNewDriver(t, root)
-	renamed, err := driver.Rename(context.Background(), nfdName, nfcUpper)
+	renamed, err := driver.Rename(t.Context(), nfdName, nfcUpper)
 	if err != nil {
 		t.Fatalf("macOS NFD->NFC case rename failed: %v", err)
 	}

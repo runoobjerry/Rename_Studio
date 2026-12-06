@@ -38,12 +38,10 @@ func Definition(info storage.ProviderInfo, opts DefinitionOptions) storage.Provi
 		CacheDirectories: true,
 		ValidateConfig:   ValidateConfig,
 		RenameScope:      renameScope,
-		AuthFactory: func(record storage.Record, persist storage.AuthPersistFunc, guard storage.AuthGuardFunc) (storage.AuthService, error) {
+		AuthFactory: func(record storage.Record) (storage.AuthService, error) {
 			return NewAuthService(
 				opts.RedirectURI,
 				cloud.InitialAuthState(record),
-				persist,
-				guard,
 				AuthOptions{
 					AuthorizeURL: opts.AuthorizeURL,
 					TokenURL:     opts.TokenURL,
@@ -54,15 +52,15 @@ func Definition(info storage.ProviderInfo, opts DefinitionOptions) storage.Provi
 				},
 			), nil
 		},
-		DriverFactory: func(_ storage.Record, auth storage.AuthService) (storage.Driver, error) {
-			if auth == nil {
+		DriverFactory: func(_ storage.Record, tokens storage.TokenSource) (storage.Driver, error) {
+			if tokens == nil {
 				return nil, &fault.Error{
 					Code:    fault.Provider,
 					Message: "OneDrive authentication service is unavailable",
 					Cause:   ErrMissingAuth,
 				}
 			}
-			return NewDriver(auth, DriverOptions{
+			return NewDriver(tokens, DriverOptions{
 				GraphRoot:  opts.GraphRoot,
 				HTTPClient: opts.HTTPClient,
 				Clock:      opts.Clock,

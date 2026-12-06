@@ -118,12 +118,11 @@ func (s *Service) WithWrite(storageID string, revision int, scope *RenameCacheSc
 	s.writing[storageID]++
 	s.cache.mu.Unlock()
 
-	completed := false
-	var writeErr error
+	failed := true
 	defer func() {
 		snap := scope.snapshot()
 		s.cache.mu.Lock()
-		if !completed || writeErr != nil {
+		if failed {
 			s.cache.invalidateLocked(storageID, s.cache.now())
 		} else {
 			s.cache.finishRenameLocked(storageID, revision, snap, s.cache.now())
@@ -134,14 +133,14 @@ func (s *Service) WithWrite(storageID string, revision int, scope *RenameCacheSc
 			s.writing[storageID]--
 		}
 		s.cache.mu.Unlock()
-		if !completed || writeErr != nil {
+		if failed {
 			s.log(slog.LevelDebug, "Cache", "Directory entries invalidated after interrupted write storage_id=%s", storageID)
 		}
 	}()
 
-	writeErr = fn()
-	completed = true
-	return writeErr
+	err := fn()
+	failed = err != nil
+	return err
 }
 
 // ListSiblings lists the direct items of item's parent directory using ModeCached.

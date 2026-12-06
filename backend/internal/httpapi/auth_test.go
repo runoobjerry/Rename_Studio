@@ -27,7 +27,13 @@ import (
 	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
 )
 
-func newAuthTestServer(t *testing.T, frontendOrigin, redirectURI string, mockOAuth *httptest.Server) (*Server, *storage.Manager) {
+func newAuthTestServer(t *testing.T, frontendOrigin string, mockOAuth *httptest.Server) (*Server, *storage.Manager) {
+	t.Helper()
+	srv, mgr, _ := newAuthTestServerWithStatePath(t, frontendOrigin, mockOAuth)
+	return srv, mgr
+}
+
+func newAuthTestServerWithStatePath(t *testing.T, frontendOrigin string, mockOAuth *httptest.Server) (*Server, *storage.Manager, string) {
 	t.Helper()
 	defs := []storage.ProviderDefinition{
 		local.Definition(storage.ProviderInfo{
@@ -43,7 +49,7 @@ func newAuthTestServer(t *testing.T, frontendOrigin, redirectURI string, mockOAu
 			CanRename:    true,
 			BrowserAuth:  true,
 		}, onedrive.DefinitionOptions{
-			RedirectURI:  redirectURI,
+			RedirectURI:  defaultRedirectURI,
 			AuthorizeURL: mockOAuth.URL + "/authorize",
 			TokenURL:     mockOAuth.URL + "/token",
 			GraphMeURL:   mockOAuth.URL + "/me",
@@ -56,7 +62,7 @@ func newAuthTestServer(t *testing.T, frontendOrigin, redirectURI string, mockOAu
 			CanRename:    true,
 			BrowserAuth:  true,
 		}, googledrive.DefinitionOptions{
-			RedirectURI:  redirectURI,
+			RedirectURI:  defaultRedirectURI,
 			AuthorizeURL: mockOAuth.URL + "/google/authorize",
 			TokenURL:     mockOAuth.URL + "/google/token",
 			AboutURL:     mockOAuth.URL + "/google/about",
@@ -73,10 +79,11 @@ func newAuthTestServer(t *testing.T, frontendOrigin, redirectURI string, mockOAu
 		t.Fatal(err)
 	}
 	tmp := t.TempDir()
+	stateFile := filepath.Join(tmp, "settings.json")
 	logger := logging.New(io.Discard, false)
 	dirCache := directory.NewCache(config.CacheSettings{}, directory.CacheOptions{Logger: logger})
 	previews := rename.NewPreviewStore(rename.StoreOptions{})
-	mgr, err := storage.Bootstrap(reg, statefile.New(filepath.Join(tmp, "settings.json"), logger), filepath.Join(tmp, "files"), storage.ManagerOptions{
+	mgr, err := storage.Bootstrap(reg, statefile.New(stateFile, logger), filepath.Join(tmp, "files"), storage.ManagerOptions{
 		CacheInvalidator: dirCache,
 		OnReset:          previews.Clear,
 		Logger:           logger,
@@ -95,8 +102,8 @@ func newAuthTestServer(t *testing.T, frontendOrigin, redirectURI string, mockOAu
 		Preview: previewSvc,
 		Execute: executeSvc,
 		Single:  singleSvc,
-	}, logger, WithRedirectURI(redirectURI))
-	return srv, mgr
+	}, logger, WithRedirectURI(defaultRedirectURI))
+	return srv, mgr, stateFile
 }
 
 func TestOAuthHTTPEndpointsAndCallbackHTML(t *testing.T) {
@@ -114,8 +121,7 @@ func TestOAuthHTTPEndpointsAndCallbackHTML(t *testing.T) {
 	}))
 	defer mockOAuth.Close()
 
-	const redirectURI = "http://localhost:8000/auth/storage/callback"
-	srv, mgr := newAuthTestServer(t, origin, redirectURI, mockOAuth)
+	srv, mgr := newAuthTestServer(t, origin, mockOAuth)
 	defer func() { _ = mgr.Close(context.Background()) }()
 
 	// Local storage does not use browser auth -> 422 VALIDATION_ERROR.
@@ -156,7 +162,7 @@ func TestOAuthHTTPEndpointsAndCallbackHTML(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &startBody); err != nil {
 		t.Fatal(err)
 	}
-	if len(startBody) != 2 || startBody["redirect_uri"] != redirectURI {
+	if len(startBody) != 2 || startBody["redirect_uri"] != defaultRedirectURI {
 		t.Fatalf("unexpected auth start shape (must not expose state key): %v", startBody)
 	}
 	authURL, _ := url.Parse(startBody["authorization_url"].(string))
@@ -235,7 +241,7 @@ func TestAuthCallbackEscapesHTMLInScriptPayload(t *testing.T) {
 	mockOAuth := httptest.NewServer(http.NotFoundHandler())
 	defer mockOAuth.Close()
 
-	srv, mgr := newAuthTestServer(t, "http://localhost:5173/</script>", "http://localhost:8000/auth/storage/callback", mockOAuth)
+	srv, mgr := newAuthTestServer(t, "http://localhost:5173/</script>", mockOAuth)
 	defer func() { _ = mgr.Close(context.Background()) }()
 
 	res := send(srv, "GET", "/auth/storage/callback?error=access_denied", "", nil)
@@ -286,8 +292,7 @@ func TestGoogleDriveHTTPOAuthSecretIsolationAndRenameFlow(t *testing.T) {
 	}))
 	defer mockGoogle.Close()
 
-	const redirectURI = "http://localhost:8000/auth/storage/callback"
-	srv, mgr := newAuthTestServer(t, origin, redirectURI, mockGoogle)
+	srv, mgr := newAuthTestServer(t, origin, mockGoogle)
 	defer func() { _ = mgr.Close(context.Background()) }()
 
 	// Create Google Drive connection with client_secret; secret must never appear in responses.
