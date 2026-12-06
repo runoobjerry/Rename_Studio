@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">Rename Studio — 改名魔杖</title>
+  <desc id="desc">杖头带有居中长方形镂空的实心魔术棒，杖头上方有一大一小两枚星芒。</desc>
+  <defs>
+    <linearGradient id="symbol-depth" gradientUnits="userSpaceOnUse" x1="0" y1="24" x2="0" y2="205">
+      <stop offset="0" stop-color="#32614D"/>
+      <stop offset=".54" stop-color="#173C2D"/>
+      <stop offset="1" stop-color="#0B2118"/>
+    </linearGradient>
+  </defs>
+  <g id="symbol" fill="url(#symbol-depth)" transform="translate(128 128) scale(1.014) translate(-136 -128)">
+    <path id="wand" fill-rule="evenodd" d="M54 172L149 77Q155 71 161 77L179 95Q185 101 179 107L85 201H60Q52 201 52 193V178Q52 174 54 172Z M155 84.04L171.96 101L152.44 120.52L135.48 103.56Z"/>
+    <path id="underline" d="M151 164H191Q200 164 200 173V192Q200 201 191 201H114Z"/>
+    <path id="spark-main" transform="translate(198 60) scale(.9) translate(-194 -64)" d="M194 37Q198 37 200 47Q203 56 214 59Q220 60 220 64Q220 68 211 69Q202 71 199 82Q198 90 194 90Q190 90 188 81Q185 72 175 69Q168 68 168 64Q168 60 177 58Q186 56 188 47Q190 37 194 37Z"/>
+    <path id="spark-small" transform="translate(7 -3)" d="M153 28Q155 28 156 33Q158 39 164 40Q168 41 168 43Q168 45 163 46Q158 47 156 53Q155 58 153 58Q151 58 150 53Q148 47 142 46Q138 45 138 43Q138 41 143 40Q148 38 150 33Q151 28 153 28Z"/>
+  </g>
+</svg>
+

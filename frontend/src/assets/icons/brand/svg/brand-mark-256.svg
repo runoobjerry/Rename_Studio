@@ -1,7 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 38 38" overflow="visible">
-  <title>Rename Studio</title>
-  <rect width="38" height="38" rx="12" fill="#00ff9d"/>
-  <svg x="9" y="9" width="20" height="20" viewBox="0 0 24 24" fill="#04130d">
-    <path d="m20.45 6 .49-1.06L22 4.45c.39-.18.39-.73 0-.91l-1.06-.49L20.45 2c-.18-.39-.73-.39-.91 0l-.49 1.06-1.05.49c-.39.18-.39.73 0 .91l1.06.49.49 1.05c.17.39.73.39.9 0M8.95 6l.49-1.06 1.06-.49c.39-.18.39-.73 0-.91l-1.06-.48L8.95 2c-.17-.39-.73-.39-.9 0l-.49 1.06-1.06.49c-.39.18-.39.73 0 .91l1.06.49L8.05 6c.17.39.73.39.9 0m10.6 7.5-.49 1.06-1.06.49c-.39.18-.39.73 0 .91l1.06.49.49 1.06c.18.39.73.39.91 0l.49-1.06 1.05-.5c.39-.18.39-.73 0-.91l-1.06-.49-.49-1.06c-.17-.38-.73-.38-.9.01m-1.84-4.38-2.83-2.83a.996.996 0 0 0-1.41 0L2.29 17.46c-.39.39-.39 1.02 0 1.41l2.83 2.83c.39.39 1.02.39 1.41 0L17.7 10.53c.4-.38.4-1.02.01-1.41m-3.5 2.09L12.8 9.8l1.38-1.38 1.41 1.41z"/>
-  </svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">Rename Studio — 改名魔杖</title>
+  <desc id="desc">杖头带有居中长方形镂空的实心魔术棒，杖头上方有一大一小两枚星芒。</desc>
+  <defs>
+    <linearGradient id="tile-green" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="256">
+      <stop offset="0" stop-color="#00FF9D"/>
+      <stop offset="1" stop-color="#00BE72"/>
+    </linearGradient>
+    <linearGradient id="symbol-depth" gradientUnits="userSpaceOnUse" x1="0" y1="24" x2="0" y2="205">
+      <stop offset="0" stop-color="#32614D"/>
+      <stop offset=".54" stop-color="#173C2D"/>
+      <stop offset="1" stop-color="#0B2118"/>
+    </linearGradient>
+    <filter id="symbol-shadow" filterUnits="userSpaceOnUse" x="36" y="10" width="212" height="224" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2.2"/>
+      <feOffset dy="3" result="shadow-alpha"/>
+      <feFlood flood-color="#003C29" flood-opacity=".25"/>
+      <feComposite in2="shadow-alpha" operator="in" result="shadow"/>
+      <feMerge><feMergeNode in="shadow"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect id="background" width="256" height="256" rx="51.71" fill="url(#tile-green)"/>
+  <g id="symbol" fill="url(#symbol-depth)" filter="url(#symbol-shadow)" transform="translate(128 128) scale(1.014) translate(-136 -128)">
+    <path id="wand" fill-rule="evenodd" d="M54 172L149 77Q155 71 161 77L179 95Q185 101 179 107L85 201H60Q52 201 52 193V178Q52 174 54 172Z M155 84.04L171.96 101L152.44 120.52L135.48 103.56Z"/>
+    <path id="underline" d="M151 164H191Q200 164 200 173V192Q200 201 191 201H114Z"/>
+    <path id="spark-main" transform="translate(198 60) scale(.9) translate(-194 -64)" d="M194 37Q198 37 200 47Q203 56 214 59Q220 60 220 64Q220 68 211 69Q202 71 199 82Q198 90 194 90Q190 90 188 81Q185 72 175 69Q168 68 168 64Q168 60 177 58Q186 56 188 47Q190 37 194 37Z"/>
+    <path id="spark-small" transform="translate(7 -3)" d="M153 28Q155 28 156 33Q158 39 164 40Q168 41 168 43Q168 45 163 46Q158 47 156 53Q155 58 153 58Q151 58 150 53Q148 47 142 46Q138 45 138 43Q138 41 143 40Q148 38 150 33Q151 28 153 28Z"/>
+  </g>
 </svg>
+
