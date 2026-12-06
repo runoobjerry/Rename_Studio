@@ -78,5 +78,8 @@ export function useRenameExecution(isCurrentSession: (session: string) => boolea
         } }, "warning");
       }
     },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["storages"], exact: true });
+    },
   });
 }
