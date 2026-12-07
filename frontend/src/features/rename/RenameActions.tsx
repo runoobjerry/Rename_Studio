@@ -82,7 +82,7 @@ export function RenameActions({
 
   return (
     <>
-      <Stack direction="row" spacing={1.25} className="rename-action-bar">
+      <Stack direction="row" spacing={1.25} className="panel rename-action-bar">
         <Button
           fullWidth
           variant="outlined"

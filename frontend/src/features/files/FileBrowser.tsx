@@ -347,7 +347,7 @@ const FileBrowserRow = memo(function FileBrowserRow({ item, rowIndex, selected, 
       <div className="file-name-actions">
         <FileNameTooltip name={item.name} nameRef={nameRef}>
           <span className="file-name-cell">
-            {item.is_directory ? <ButtonBase className="directory-name" disabled={navigationDisabled}
+            {item.is_directory ? <ButtonBase className="directory-name" disableRipple disabled={navigationDisabled}
               onClick={(event) => {
                 event.stopPropagation();
                 if (item.location && onNavigateLocation) onNavigateLocation(item.location, parentLocation);

@@ -5,14 +5,6 @@
   color: var(--app-text);
 }
 
-.sidebar-meta {
-  display: grid;
-  gap: 2px;
-  margin-top: 4px;
-  padding: 10px 12px 2px;
-  border-top: 1px solid var(--app-border);
-}
-
 .workspace-page {
   display: flex;
   flex-direction: column;
@@ -32,11 +24,13 @@
 .panel-heading {
   display: flex;
   flex: 0 0 auto;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
-  padding: 11px 14px;
-  border-bottom: 1px solid var(--app-border);
+  gap: 8px 12px;
+  margin-bottom: 8px;
+  padding-block: 0;
+  padding-inline: 13px 0;
 }
 
 .panel-heading h2 {
@@ -145,17 +139,6 @@
   min-width: 0;
 }
 
-.browser > .panel-heading,
-.preview > .panel-heading,
-.rule-editor-heading {
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  margin-bottom: 8px;
-  padding-block: 0;
-  padding-inline: 13px 0;
-  border-bottom: 0;
-}
-
 .browser > .panel-heading {
   min-height: 30px;
 }
@@ -236,6 +219,11 @@
   color: inherit;
   border-radius: var(--app-corner-radius);
   text-align: left;
+}
+
+.directory-name:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
 }
 
 .file-name-cell .file-name {
@@ -386,8 +374,6 @@
 .rule-parameter-fields {
   overflow-y: auto;
   padding: 12px;
-  scrollbar-color: var(--app-scrollbar-thumb) transparent;
-  scrollbar-width: thin;
 }
 
 .rule-actions {
@@ -425,35 +411,35 @@
 
 .rename-action-bar {
   padding: 10px;
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-corner-radius);
-  background: var(--app-surface);
-  box-shadow: var(--app-panel-shadow);
 }
 
 .file-table-wrap,
 .preview-table-wrap,
-.rule-editor-panel .rule-list {
+.rule-editor-panel .rule-list,
+.rule-parameter-fields {
   scrollbar-color: var(--app-scrollbar-thumb) transparent;
   scrollbar-width: thin;
 }
 
 .file-table-wrap::-webkit-scrollbar,
 .preview-table-wrap::-webkit-scrollbar,
-.rule-editor-panel .rule-list::-webkit-scrollbar {
+.rule-editor-panel .rule-list::-webkit-scrollbar,
+.rule-parameter-fields::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
 .file-table-wrap::-webkit-scrollbar-track,
 .preview-table-wrap::-webkit-scrollbar-track,
-.rule-editor-panel .rule-list::-webkit-scrollbar-track {
+.rule-editor-panel .rule-list::-webkit-scrollbar-track,
+.rule-parameter-fields::-webkit-scrollbar-track {
   background: transparent;
 }
 
 .file-table-wrap::-webkit-scrollbar-thumb,
 .preview-table-wrap::-webkit-scrollbar-thumb,
-.rule-editor-panel .rule-list::-webkit-scrollbar-thumb {
+.rule-editor-panel .rule-list::-webkit-scrollbar-thumb,
+.rule-parameter-fields::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 999px;
   background: var(--app-scrollbar-thumb);
@@ -462,7 +448,8 @@
 
 .file-table-wrap::-webkit-scrollbar-thumb:hover,
 .preview-table-wrap::-webkit-scrollbar-thumb:hover,
-.rule-editor-panel .rule-list::-webkit-scrollbar-thumb:hover {
+.rule-editor-panel .rule-list::-webkit-scrollbar-thumb:hover,
+.rule-parameter-fields::-webkit-scrollbar-thumb:hover {
   background: var(--app-scrollbar-thumb-hover);
   background-clip: padding-box;
 }
