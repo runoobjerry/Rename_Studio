@@ -33,5 +33,21 @@
         "savedHelp": "Key saved. Leave blank to keep the existing value. Changing client configuration will require you to sign in again."
       }
     }
+  },
+  "baidu_netdisk": {
+    "name": "Baidu Netdisk",
+    "accountLabel": "Baidu account",
+    "fields": {
+      "client_id": {
+        "label": "AppKey",
+        "createLabel": "AppKey (Can be filled out later)"
+      },
+      "client_secret": {
+        "label": "SecretKey",
+        "help": "Enter the SecretKey for your Baidu Netdisk Open Platform app, then save and sign in to your Baidu account.",
+        "createHelp": "Use your own Baidu Netdisk Open Platform AppKey and SecretKey. Save both before signing in.",
+        "savedHelp": "Key saved. Leave blank to keep the existing value. Changing app configuration will require you to sign in again."
+      }
+    }
   }
 }

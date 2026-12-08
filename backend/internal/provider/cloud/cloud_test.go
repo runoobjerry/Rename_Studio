@@ -581,3 +581,131 @@ func TestOAuthServiceMemoryCacheLifecycle(t *testing.T) {
 		t.Fatalf("expected ACCOUNT_NOT_CONNECTED after ClearCredentials, got %v", err)
 	}
 }
+
+func TestClientApplyAuthAndInspectSuccess(t *testing.T) {
+	t0 := time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC)
+	clk := newFakeClock(t0)
+	auth := &stubAuth{tokens: []string{"tok-expired", "tok-fresh"}}
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		if r.Header.Get("Authorization") != "" {
+			t.Errorf("expected no Authorization header, got %q", r.Header.Get("Authorization"))
+		}
+		tok := r.URL.Query().Get("access_token")
+		w.Header().Set("Content-Type", "application/json")
+		switch n {
+		case 1:
+			if tok != "tok-expired" {
+				t.Errorf("attempt 1 expected tok-expired, got %q", tok)
+			}
+			_, _ = w.Write([]byte(`{"errno":111}`))
+		case 2:
+			if tok != "tok-fresh" {
+				t.Errorf("attempt 2 expected tok-fresh, got %q", tok)
+			}
+			_, _ = w.Write([]byte(`{"errno":31034}`))
+		default:
+			_, _ = w.Write([]byte(`{"errno":0,"ok":true}`))
+		}
+	}))
+	defer srv.Close()
+
+	client := NewClient(ClientConfig{
+		ProviderType: "baidu_netdisk",
+		Auth:         auth,
+		HTTPClient:   srv.Client(),
+		Clock:        clk,
+		Backoff:      func(int) time.Duration { return 25 * time.Millisecond },
+		ApplyAuth: func(req *http.Request, token string) {
+			q := req.URL.Query()
+			q.Set("access_token", token)
+			req.URL.RawQuery = q.Encode()
+		},
+		InspectSuccess: func(_ int, _ http.Header, body []byte) *fault.Error {
+			switch {
+			case bytes.Contains(body, []byte(`"errno":111`)):
+				return &fault.Error{Code: fault.Authentication, Message: "expired"}
+			case bytes.Contains(body, []byte(`"errno":31034`)):
+				return &fault.Error{Code: fault.RateLimit, Message: "throttled"}
+			default:
+				return nil
+			}
+		},
+		MaxAuthRefreshes: 1,
+	})
+
+	done := make(chan error, 1)
+	go func() {
+		resp, err := client.Do(t.Context(), Request{
+			Method: http.MethodGet,
+			URL:    srv.URL + "/xpan/file?method=list",
+		})
+		if err == nil && !bytes.Contains(resp.Body, []byte(`"ok":true`)) {
+			err = errors.New("unexpected response body")
+		}
+		done <- err
+	}()
+
+	waitDeadline := clk.NextWait(t)
+	clk.Advance(waitDeadline)
+
+	if err := <-done; err != nil {
+		t.Fatalf("expected recovery after HTTP 200 auth refresh + rate limit, got %v", err)
+	}
+	if auth.forced.Load() != 1 || calls.Load() != 3 {
+		t.Fatalf("expected 1 forced refresh and 3 calls, got forced=%d calls=%d", auth.forced.Load(), calls.Load())
+	}
+}
+
+func TestOAuthServiceDisablePKCEAndCommaScopes(t *testing.T) {
+	t0 := time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC)
+	svc := NewOAuthService(OAuthServiceConfig{
+		ProviderType:        "baidu_netdisk",
+		RedirectURI:         "http://localhost:8000/auth/storage/callback",
+		AuthorizeURL:        "https://pan.baidu.com/union/oauth/authorize",
+		DisablePKCE:         true,
+		RequireClientSecret: true,
+		RequiredScope:       "netdisk",
+		Clock:               newFakeClock(t0),
+		ExchangeToken: func(
+			_ context.Context,
+			_ *http.Client,
+			clientID, clientSecret, code, _, redirectURI string,
+			now time.Time,
+		) (TokenSet, error) {
+			if clientID != "app-key" || clientSecret != "secret-key" || code != "auth-code" || redirectURI == "" {
+				return TokenSet{}, errors.New("unexpected exchange params")
+			}
+			return TokenSet{
+				AccessToken:  "access-1",
+				RefreshToken: "refresh-1",
+				ExpiresAt:    now.Add(time.Hour),
+				Scope:        "basic,netdisk",
+				ScopePresent: true,
+			}, nil
+		},
+		LoadProfile: func(_ context.Context, _ *http.Client, _ string) (AccountProfile, error) {
+			return AccountProfile{ID: "12345", DisplayName: new("Tester")}, nil
+		},
+	}, map[string]string{
+		"client_id":     "app-key",
+		"client_secret": "secret-key",
+	})
+
+	authURL, err := svc.BuildAuthorizationURL("", "state-1", "verifier-unused")
+	if err != nil {
+		t.Fatalf("BuildAuthorizationURL failed: %v", err)
+	}
+	if strings.Contains(authURL, "code_challenge") {
+		t.Fatalf("expected PKCE parameters omitted when DisablePKCE=true, got %s", authURL)
+	}
+	tokens, profile, err := svc.ExchangeAndLoadProfile(t.Context(), "auth-code", "verifier-unused", "")
+	if err != nil {
+		t.Fatalf("ExchangeAndLoadProfile failed: %v", err)
+	}
+	if tokens.Scope != "netdisk" || profile.ID != "12345" {
+		t.Fatalf("unexpected exchange outcome: tokens=%+v profile=%+v", tokens, profile)
+	}
+}

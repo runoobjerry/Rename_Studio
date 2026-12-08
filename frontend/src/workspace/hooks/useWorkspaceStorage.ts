@@ -172,11 +172,13 @@ export function useWorkspaceStorage({ pauseFileQueries, onLocalRootSelected, dir
             !result.location || !["root", "id"].includes(result.location.kind)) throw new NavigationError("cancelled");
         target.validateListing(result);
       }
-      if (refresh && !signal?.aborted && result.breadcrumbs &&
+      if (refresh && !signal?.aborted &&
           result.storage_id === storageId && result.revision === activeStorage?.revision) {
-        const live = new Map(result.breadcrumbs.map((crumb, index, chain) => [JSON.stringify(crumb.location), {
-          name: crumb.name, parent: JSON.stringify(chain[index - 1]?.location),
-        }]));
+        const live = result.breadcrumbs
+          ? new Map(result.breadcrumbs.map((crumb, index, chain) => [JSON.stringify(crumb.location), {
+            name: crumb.name, parent: JSON.stringify(chain[index - 1]?.location),
+          }]))
+          : null;
         const children = new Map(result.items.map((item) => [item.id, item]));
         const scope = { queryKey: ["files", storageId, result.revision] };
         const changed = queryClient.getQueriesData<DirectoryListing>(scope).some(([, cached]) => {
@@ -186,10 +188,11 @@ export function useWorkspaceStorage({ pauseFileQueries, onLocalRootSelected, dir
               const current = children.get(item.id);
               return !current || !current.is_directory || current.name !== item.name;
             });
-          return childChanged || cached?.breadcrumbs?.some((crumb, index, chain) => {
+          const ancestryChanged = live !== null && Boolean(cached?.breadcrumbs?.some((crumb, index, chain) => {
             const current = live.get(JSON.stringify(crumb.location));
             return current && (current.name !== crumb.name || current.parent !== JSON.stringify(chain[index - 1]?.location));
-          });
+          }));
+          return childChanged || ancestryChanged;
         });
         if (changed) {
           // Removing old directory queries also cancels their pending responses.

@@ -14,7 +14,7 @@
 
 位置对象拒绝未知字段。`path` 将反斜杠转为 `/`，移除重复、开头和结尾的分隔符，并拒绝 `.`、`..` 路径分量。
 
-通过 [Provider 定义](../providers/index.md#endpoint-get-storage-providers)的 `locations` 确认连接支持的位置类型。OneDrive 和 Google Drive 的目录读取只接受 `root` 和 `id`。
+通过 [Provider 定义](../providers/index.md#endpoint-get-storage-providers)的 `locations` 确认连接支持的位置类型。OneDrive 和 Google Drive 的目录读取只接受 `root` 和 `id`；百度网盘的目录读取接受 `root` 和 `path`。
 
 ```json
 {"kind":"root"}

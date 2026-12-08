@@ -18,7 +18,7 @@ flowchart LR
   Storage --> Repo[statefile 原子状态文件]
   Storage --> Drivers[storage.Driver / Provider]
   Drivers --> Local[本地文件系统]
-  Drivers --> Cloud[OneDrive / Google Drive API]
+  Drivers --> Cloud[OneDrive / Google Drive / 百度网盘 API]
 ```
 
 图展示主要业务调用，服务显式装配与 Provider 组织见[后端架构](backend/ARCHITECTURE.md#依赖与对象装配)。扩展消息仅请求工作台导航，详见[扩展架构](browser-extensions/ARCHITECTURE.md)。
@@ -83,6 +83,6 @@ flowchart LR
 
 ## 能力边界
 
-支持本地目录、OneDrive 个人版与 Google Drive「我的云端硬盘」，规则能力由[规则 API](api/rules/index.md) 定义。选中文件夹只重命名其自身，不递归修改内部文件。当前不提供持久化改名历史、撤销/重做、规则集 UI 或页面关闭后的任务结果提醒。
+支持本地目录、OneDrive 个人版、Google Drive「我的云端硬盘」与百度网盘，规则能力由[规则 API](api/rules/index.md) 定义。选中文件夹只重命名其自身，不递归修改内部文件。当前不提供持久化改名历史、撤销/重做、规则集 UI 或页面关闭后的任务结果提醒。
 
 开发模式由 Vite 代理 `/api` 至本地 Go 服务；发布模式将预构建前端内嵌为单一可执行文件，单进程同时提供静态页面、根路径 API 与 `/api`。进程内状态不支持多实例或外部负载均衡部署。环境搭建见[开发与发布](DEVELOPMENT.md#环境与开发启动)，发布边界与日志见[发布包启动与日志](LAUNCHER.md)及[发布流程](DEVELOPMENT.md#发布流程)。

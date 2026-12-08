@@ -60,6 +60,7 @@ const reasonPresentations = new Map<string, ReasonPresentation>([
   ["NAME_RESERVED_WINDOWS", { code: "VALIDATION_ERROR", key: "errors:nameReserved" }],
   ["NAME_TOO_LONG", { code: "VALIDATION_ERROR", key: "errors:nameLength", params: ["max_length"] }],
   ["ONEDRIVE_PATH_TOO_LONG", { code: "VALIDATION_ERROR", key: "errors:pathLength", params: ["max_length"] }],
+  ["BAIDU_NETDISK_PATH_TOO_LONG", { code: "VALIDATION_ERROR", key: "errors:pathLength", params: ["max_length"] }],
   ["ONEDRIVE_NAME_INVALID_PREFIX", { code: "VALIDATION_ERROR", key: "errors:oneDriveStart", params: ["prefixes"] }],
   ["ONEDRIVE_FOLDER_INVALID_PREFIX", { code: "VALIDATION_ERROR", key: "errors:oneDriveFolderStart", params: ["prefixes"] }],
   ["NAME_RESERVED_ONEDRIVE", { code: "VALIDATION_ERROR", key: "errors:oneDriveReserved" }],

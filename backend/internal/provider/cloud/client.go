@@ -34,6 +34,8 @@ type ClientConfig struct {
 	Logger                 *logging.Logger
 	TransportReadErrorMsg  string
 	TransportWriteErrorMsg string
+	ApplyAuth              func(req *http.Request, token string)
+	InspectSuccess         func(status int, header http.Header, body []byte) *fault.Error
 	MapError               func(status int, header http.Header, body []byte) *fault.Error
 	IsRetryableStatus      func(status int, mapped *fault.Error) bool
 	Backoff                func(attempt int) time.Duration
@@ -87,6 +89,11 @@ func NewClient(cfg ClientConfig) *Client {
 	cfg.LogModule = cmp.Or(cfg.LogModule, "Cloud")
 	cfg.TransportReadErrorMsg = cmp.Or(cfg.TransportReadErrorMsg, "Cloud provider request failed")
 	cfg.TransportWriteErrorMsg = cmp.Or(cfg.TransportWriteErrorMsg, "Remote write outcome is unknown; metadata must be checked")
+	if cfg.ApplyAuth == nil {
+		cfg.ApplyAuth = func(req *http.Request, token string) {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+	}
 	if cfg.Backoff == nil {
 		cfg.Backoff = BackoffDelay
 	}
@@ -182,6 +189,7 @@ func (c *Client) Do(ctx context.Context, req Request) (Response, error) {
 		var mapped *fault.Error
 		var transportErr error
 		var throttled bool
+		var authRejected bool
 		send := func(ioCtx context.Context) error {
 			if req.Writing {
 				var cancel context.CancelFunc
@@ -210,13 +218,21 @@ func (c *Client) Do(ctx context.Context, req Request) (Response, error) {
 				req.Method, req.Writing, attempt+1, resp.StatusCode, elapsed)
 			response = Response{StatusCode: resp.StatusCode, Header: resp.Header, Body: body}
 			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-				if req.Accept != nil {
-					return req.Accept(body)
+				if c.cfg.InspectSuccess != nil {
+					mapped = c.cfg.InspectSuccess(resp.StatusCode, resp.Header, body)
 				}
-				return nil
+				if mapped == nil {
+					if req.Accept != nil {
+						return req.Accept(body)
+					}
+					return nil
+				}
+				authRejected = mapped.Code == fault.Authentication
+			} else {
+				mapped = c.cfg.MapError(resp.StatusCode, resp.Header, body)
+				authRejected = resp.StatusCode == http.StatusUnauthorized
 			}
 
-			mapped = c.cfg.MapError(resp.StatusCode, resp.Header, body)
 			throttled = resp.StatusCode == http.StatusTooManyRequests || mapped.Code == fault.RateLimit
 			if throttled {
 				delay := c.RetryDelay(resp.Header.Get("Retry-After"), attempt)
@@ -271,12 +287,12 @@ func (c *Client) Do(ctx context.Context, req Request) (Response, error) {
 			}
 			return Response{}, mapped
 		}
-		if response.StatusCode == http.StatusUnauthorized && attempts <= MaxRetries &&
+		if authRejected && attempts <= MaxRetries &&
 			(c.cfg.MaxAuthRefreshes == 0 || authRefreshes < c.cfg.MaxAuthRefreshes) {
 			if req.Writing {
 				refused = mapped
 			}
-			c.Log(slog.LevelDebug, "Retrying provider request after refreshing authorization status=401")
+			c.Log(slog.LevelDebug, "Retrying provider request after refreshing authorization status=%d", response.StatusCode)
 			forceRefresh = true
 			authRefreshes++
 			continue
@@ -306,13 +322,13 @@ func (c *Client) sendOnce(ctx context.Context, req Request, token string) (*http
 	for k, v := range req.Headers {
 		httpReq.Header.Set(k, v)
 	}
-	httpReq.Header.Set("Authorization", "Bearer "+token)
+	c.cfg.ApplyAuth(httpReq, token)
 
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
 		return nil, nil, err
 	}
-	body, readErr := readBounded(resp.Body, MaxAPIResponseBytes)
+	body, readErr := ReadBounded(resp.Body, MaxAPIResponseBytes)
 	_ = resp.Body.Close()
 	if readErr != nil {
 		return nil, nil, readErr

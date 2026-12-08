@@ -73,10 +73,11 @@ func TestBuiltinRegistryCapabilities(t *testing.T) {
 		t.Fatal(err)
 	}
 	defs := reg.Definitions()
-	if len(defs) != 3 {
-		t.Fatalf("expected 3 builtin providers, got %d", len(defs))
+	if len(defs) != 4 {
+		t.Fatalf("expected 4 builtin providers, got %d", len(defs))
 	}
-	if defs[0].ProviderType != "local" || defs[1].ProviderType != "onedrive" || defs[2].ProviderType != "google_drive" {
+	if defs[0].ProviderType != "local" || defs[1].ProviderType != "onedrive" ||
+		defs[2].ProviderType != "google_drive" || defs[3].ProviderType != "baidu_netdisk" {
 		t.Fatalf("unexpected provider order: %+v", defs)
 	}
 
@@ -94,6 +95,11 @@ func TestBuiltinRegistryCapabilities(t *testing.T) {
 		googleDef.AuthFactory == nil || googleDef.DriverFactory == nil {
 		t.Fatalf("unexpected google_drive definition: %+v %v", googleDef, err)
 	}
+	baiduDef, err := reg.Definition("baidu_netdisk")
+	if err != nil || !baiduDef.CacheDirectories || !baiduDef.AcceptsClientSecret || !baiduDef.Info.BrowserAuth ||
+		baiduDef.Info.BrowserNavigation != nil || baiduDef.AuthFactory == nil || baiduDef.DriverFactory == nil {
+		t.Fatalf("unexpected baidu_netdisk definition: %+v %v", baiduDef, err)
+	}
 
 	limits := DefaultWriteLimits()
 	if len(limits) != len(defs) {
@@ -101,7 +107,8 @@ func TestBuiltinRegistryCapabilities(t *testing.T) {
 	}
 	if limits["local"].MaxConcurrency != 10 || limits["local"].MinInterval != 0 ||
 		limits["onedrive"].MaxConcurrency != 2 || limits["onedrive"].MinInterval != 200*time.Millisecond ||
-		limits["google_drive"].MaxConcurrency != 4 || limits["google_drive"].MinInterval != 100*time.Millisecond {
+		limits["google_drive"].MaxConcurrency != 4 || limits["google_drive"].MinInterval != 100*time.Millisecond ||
+		limits["baidu_netdisk"].MaxConcurrency != 2 || limits["baidu_netdisk"].MinInterval != 300*time.Millisecond {
 		t.Fatalf("unexpected DefaultWriteLimits: %+v", limits)
 	}
 }
@@ -147,11 +154,20 @@ func TestUnifiedInterfacesAccommodateProviderDifferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if odInfo.HasClientSecret || !gdInfo.HasClientSecret {
-		t.Fatalf("unexpected secret flags: od=%v gd=%v", odInfo.HasClientSecret, gdInfo.HasClientSecret)
+	bdInfo, err := mgr.Create(storage.CreateRequest{
+		ProviderType: "baidu_netdisk",
+		Name:         "Baidu Netdisk",
+		Config:       map[string]any{"client_id": "bd-client"},
+		ClientSecret: &secret,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if odInfo.HasClientSecret || !gdInfo.HasClientSecret || !bdInfo.HasClientSecret {
+		t.Fatalf("unexpected secret flags: od=%v gd=%v bd=%v", odInfo.HasClientSecret, gdInfo.HasClientSecret, bdInfo.HasClientSecret)
 	}
 
-	// Acquire all three drivers through the same storage.Driver interface and verify provider-specific contracts.
+	// Acquire all four drivers through the same storage.Driver interface and verify provider-specific contracts.
 	localLease, err := mgr.AcquireDriver(storage.DefaultConnectionID)
 	if err != nil {
 		t.Fatal(err)
@@ -167,38 +183,55 @@ func TestUnifiedInterfacesAccommodateProviderDifferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer gdLease.Release()
+	bdLease, err := mgr.AcquireDriver(bdInfo.StorageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bdLease.Release()
 
 	localDrv := localLease.Driver()
 	odDrv := odLease.Driver()
 	gdDrv := gdLease.Driver()
+	bdDrv := bdLease.Driver()
 
-	// Name normalization: local and OneDrive fold case, Google Drive preserves case sensitivity.
+	// Name normalization: local, OneDrive, and Baidu Netdisk fold case; Google Drive preserves case sensitivity.
 	if localDrv.NormalizeName("Report.TXT") != localDrv.NormalizeName("report.txt") {
 		t.Fatal("local should normalize case-insensitively")
 	}
 	if odDrv.NormalizeName("Report.TXT") != odDrv.NormalizeName("report.txt") {
 		t.Fatal("onedrive should normalize case-insensitively")
 	}
+	if bdDrv.NormalizeName("Report.TXT") != bdDrv.NormalizeName("report.txt") {
+		t.Fatal("baidu_netdisk should normalize case-insensitively")
+	}
 	if gdDrv.NormalizeName("Report.TXT") == gdDrv.NormalizeName("report.txt") {
 		t.Fatal("google_drive should preserve case sensitivity")
 	}
 
 	// Target name policy: Google Drive allows slashes and Windows reserved names; OneDrive/local reject them.
-	sampleFile := storage.FileItem{ID: "item-1", Name: "old.txt"}
+	sampleFile := storage.FileItem{ID: "item-1", Name: "old.txt", Path: "old.txt"}
 	if localDrv.ValidateTargetName(sampleFile, "CON") == nil || odDrv.ValidateTargetName(sampleFile, "CON") == nil {
 		t.Fatal("local and onedrive should reject reserved name CON")
 	}
 	if gdDrv.ValidateTargetName(sampleFile, "CON") != nil || gdDrv.ValidateTargetName(sampleFile, "a/b") != nil {
 		t.Fatal("google_drive should permit CON and slashes in titles")
 	}
+	if bdDrv.ValidateTargetName(sampleFile, "a/b") == nil {
+		t.Fatal("baidu_netdisk should reject slashes in filenames")
+	}
 
-	// Cloud providers reject PathLocation before touching network; local accepts it.
+	// ID-addressed cloud providers reject PathLocation; path-addressed Baidu Netdisk rejects IDLocation.
 	for _, drv := range []storage.Driver{odDrv, gdDrv} {
 		_, err := drv.ReadDirectory(context.Background(), storage.PathLocation("folder"), storage.DirectoryReadOptions{})
 		var fe *fault.Error
 		if !errors.As(err, &fe) || fe.Code != fault.Validation {
 			t.Fatalf("%s should reject PathLocation with VALIDATION_ERROR, got %v", drv.ProviderType(), err)
 		}
+	}
+	if _, err := bdDrv.ReadDirectory(context.Background(), storage.IDLocation("123"), storage.DirectoryReadOptions{}); err == nil {
+		t.Fatal("baidu_netdisk should reject IDLocation")
+	} else if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.Validation {
+		t.Fatalf("baidu_netdisk should reject IDLocation with VALIDATION_ERROR, got %v", err)
 	}
 }
 
@@ -247,7 +280,7 @@ func TestCloudConfigValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, providerType := range []string{"onedrive", "google_drive"} {
+	for _, providerType := range []string{"onedrive", "google_drive", "baidu_netdisk"} {
 		cfg, err := reg.ValidateConfig(providerType, map[string]any{})
 		if err != nil || len(cfg) != 1 || cfg["client_id"] != nil {
 			t.Fatalf("%s empty config: %#v %v", providerType, cfg, err)

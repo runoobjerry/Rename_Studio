@@ -4,7 +4,9 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"path"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -421,6 +423,41 @@ func (c *Cache) invalidateDirectoryLocked(key DirectoryKey, parent *storage.Loca
 			snap.staleParents = map[storage.Location]struct{}{*effectiveParent: {}}
 		}
 		c.applyRenameLocked(resolvedKey.StorageID, snap, nil, now)
+	case storage.LocationPath:
+		c.invalidatePathSubtreeLocked(resolvedKey, parent, entry, now)
+	}
+}
+
+func (c *Cache) invalidatePathSubtreeLocked(
+	key DirectoryKey,
+	parent *storage.Location,
+	entry *cacheEntry,
+	now time.Time,
+) {
+	target := strings.Trim(key.Location.Value, "/")
+	if target == "" {
+		c.invalidateLocked(key.StorageID, now)
+		return
+	}
+	prefix := target + "/"
+	var effectiveParent storage.Location
+	switch {
+	case parent != nil:
+		effectiveParent = *parent
+	case entry != nil && entry.parent != nil:
+		effectiveParent = *entry.parent
+	default:
+		effectiveParent = storage.RootLocation()
+		if p := path.Dir(target); p != "." {
+			effectiveParent = storage.PathLocation(p)
+		}
+	}
+	for _, item := range c.store.entriesForStorage(key.StorageID, now) {
+		isTargetOrParent := item.key.Location == key.Location || item.key.Location == effectiveParent
+		isDescendant := item.key.Location.Kind == storage.LocationPath && strings.HasPrefix(item.key.Location.Value, prefix)
+		if isTargetOrParent || isDescendant {
+			c.store.deleteEntry(item)
+		}
 	}
 }
 
@@ -684,7 +721,14 @@ func patchParent(entry *cacheEntry, updates map[string]renameUpdate) (*cacheEntr
 			newPath = parentPath + "/" + cur.Name
 		}
 
+		resource := prev.RenameResource
+		if cur.ID != prev.ID && resource.ID == prev.ID {
+			resource.ID = cur.ID
+		}
+
 		listing.Items[idx] = storage.FileItem{
+			RenameResource:  resource,
+			RenameParent:    prev.RenameParent,
 			ID:              cur.ID,
 			Name:            cur.Name,
 			Path:            newPath,

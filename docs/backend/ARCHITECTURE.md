@@ -18,7 +18,7 @@
 | [`internal/storage/execution.go`](../../backend/internal/storage/execution.go)、[`rename_scope.go`](../../backend/internal/storage/rename_scope.go)、[`files.go`](../../backend/internal/storage/files.go)、[`name.go`](../../backend/internal/storage/name.go) | 统一 `Driver`、`TokenSource` 与 `AuthService` 端口、文件与位置模型、Unicode 大小写折叠、连接与资源级重命名占用 |
 | [`internal/storage/registry.go`](../../backend/internal/storage/registry.go)、[`internal/provider/builtin.go`](../../backend/internal/provider/builtin.go)、[`builtin.json`](../../backend/internal/provider/builtin.json) | Provider 定义与能力一致性校验、内置 Provider 显式注册与默认写入限流汇总 |
 | [`internal/provider/cloud/`](../../backend/internal/provider/cloud) | 云盘共用 OAuth 2.0 PKCE 协议客户端与内存令牌缓存、HTTP/2 客户端、请求重试预算、连接级限流冷却、祖先解析与脱敏日志 |
-| [`internal/provider/local/`](../../backend/internal/provider/local)、[`onedrive/`](../../backend/internal/provider/onedrive)、[`googledrive/`](../../backend/internal/provider/googledrive) | 本地文件系统、OneDrive 个人账号与 Google Drive（My Drive）的驱动、名称校验与认证实现 |
+| [`internal/provider/local/`](../../backend/internal/provider/local)、[`onedrive/`](../../backend/internal/provider/onedrive)、[`googledrive/`](../../backend/internal/provider/googledrive)、[`baidunetdisk/`](../../backend/internal/provider/baidunetdisk) | 本地文件系统、OneDrive 个人账号、Google Drive（My Drive）与百度网盘的驱动、名称校验与认证实现 |
 | [`internal/folderpicker/`](../../backend/internal/folderpicker) | 本地原生目录选择服务（Windows DPI 与对话框置顶协调、macOS 与 Linux 系统对话框映射） |
 | [`internal/directory/`](../../backend/internal/directory) | 目录四模式读取、TLRU 缓存、祖先反向索引、并发请求合并、代次围栏与写后缓存修补/失效 |
 | [`internal/rules/`](../../backend/internal/rules) | 8 条内置规则定义（[`builtin.json`](../../backend/internal/rules/builtin.json)）、强类型配置校验与按序名称变换 |
@@ -61,7 +61,7 @@ flowchart TB
   Providers ---|"顶层装配"| Entry["builtin.go · builtin.json"]
   Providers ---|"cloud"| Cloud["OAuthService · Client · 重试预算与限流冷却 · 目录路由与辅助"]
   Providers ---|"local"| Local["definition.go · driver.go · 平台文件系统与无覆盖改名"]
-  Providers ---|"第三方云盘"| CloudProvider["OneDrive · Google Drive"]
+  Providers ---|"第三方云盘"| CloudProvider["OneDrive · Google Drive · 百度网盘"]
 ```
 
 ### 本地 Provider
@@ -76,13 +76,13 @@ flowchart TB
 
 云盘共用能力位于 [`cloud`](../../backend/internal/provider/cloud)：
 
-- **OAuth 协议与令牌缓存**：`OAuthService` 基于 `golang.org/x/oauth2`（强制 `AuthStyleInParams`）封装 PKCE（S256）授权 URL 拼装、授权码换取、账号身份拉取、刷新请求与纯内存锁 `mu` 保护的令牌缓存，按配置支持 `client_secret` 隔离与必选 `scope` 校验，不持有 `pendingAuth`、`commitMu` 或上层回调。会话过期、版本与凭据代次校验、跨连接去重、原子落盘及 `ManagedTokenSource` 并发单飞刷新统一由 `storage.Manager` 编排。
-- **HTTP 传输边界**：业务与 OAuth 请求共用传输配置。TLS 握手优先协商 HTTP/2，否则使用 HTTP/1.1。客户端禁用自动重定向以防止凭据跨源转发，并限制响应体读取量。
+- **OAuth 协议与令牌缓存**：`OAuthService` 基于 `golang.org/x/oauth2`（强制 `AuthStyleInParams`）封装 PKCE（S256，可按 Provider 关闭）授权 URL 拼装、授权码换取、账号身份拉取、刷新请求与纯内存锁 `mu` 保护的令牌缓存，按配置支持 `client_secret` 隔离、自定义 Token 交换/刷新钩子与必选 `scope` 校验，不持有 `pendingAuth`、`commitMu` 或上层回调。会话过期、版本与凭据代次校验、跨连接去重、原子落盘及 `ManagedTokenSource` 并发单飞刷新统一由 `storage.Manager` 编排。
+- **HTTP 传输边界**：业务与 OAuth 请求共用传输配置。TLS 握手优先协商 HTTP/2，否则使用 HTTP/1.1。客户端禁用自动重定向以防止凭据跨源转发，并限制响应体读取量。支持按 Provider 自定义鉴权注入与 HTTP 2xx 业务错误识别（如百度网盘 Query Token 与 JSON `errno`）。
 - **重试、冷却与不确定写入**：[`Client`](../../backend/internal/provider/cloud/client.go) 按请求计重试预算，并根据 `Retry-After` 等信息维护连接级限流冷却。OAuth Token 交换、刷新与账号信息读取不自动重试。写入遇到传输错误、HTTP 408 或 5xx 时，原写入可能仍在进行，由执行服务按文件 ID 限次核对。见[操作结果](../api/executions/index.md#execution-outcomes)。
 
 ### 第三方云盘实现与接入
 
-- **职责边界**：各 Provider 复用云盘共享能力，自行实现服务商协议、账号身份核验、完整分页校验、名称约束与元数据映射。代码入口见 [OneDrive](../../backend/internal/provider/onedrive)与 [Google Drive](../../backend/internal/provider/googledrive)。
+- **职责边界**：各 Provider 复用云盘共享能力，自行实现服务商协议、账号身份核验、完整分页校验、名称约束与元数据映射。代码入口见 [OneDrive](../../backend/internal/provider/onedrive)、[Google Drive](../../backend/internal/provider/googledrive) 与 [百度网盘](../../backend/internal/provider/baidunetdisk)。百度网盘目录采用 `root` / `path` 寻址，文件与目录身份沿用稳定的 `fs_id`。
 - **读写调度**：单项与多文件重命名均逐文件调用远端改名接口。按多个 ID 读取元数据时使用有界并发。需要补齐父目录显示路径的云盘可在多文件写入前通过 `storage.RenameParentResolver` 解析父路径。
 - **接入新 Provider**：实现 `storage.Driver`（云盘通过 `storage.TokenSource` 获取访问令牌，并实现 `storage.AuthService` 供 `storage.Manager` 编排），在对应包的 `definition.go` 中声明配置校验、能力、`RenameScope` 与工厂，再在 [`builtin.json`](../../backend/internal/provider/builtin.json) 与 [`builtin.go`](../../backend/internal/provider/builtin.go) 中显式注册；注册表在启动时校验 `BrowserAuth`、`AuthFactory` 与 `AcceptsClientSecret` 等元数据一致性。
 

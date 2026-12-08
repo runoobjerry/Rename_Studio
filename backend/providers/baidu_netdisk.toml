@@ -1,0 +1,3 @@
+[rename]
+max_concurrency = 5
+min_interval = "100ms"

@@ -505,8 +505,7 @@ func (s *Service) invalidateFailedRead(
 	s.cache.mu.Lock()
 	defer s.cache.mu.Unlock()
 
-	locKind := read.key.Location.Kind
-	if !s.canPublishLocked(read) || (locKind != storage.LocationID && locKind != storage.LocationRoot) {
+	if !s.canPublishLocked(read) {
 		return nil
 	}
 	now := s.cache.now()

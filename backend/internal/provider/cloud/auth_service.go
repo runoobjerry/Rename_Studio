@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"golang.org/x/oauth2"
 
@@ -32,11 +33,14 @@ type OAuthServiceConfig struct {
 	AuthURLParams       []oauth2.AuthCodeOption
 	ExchangeParams      []oauth2.AuthCodeOption
 	TokenEndpoint       OAuthTokenEndpoint
+	ExchangeToken       func(ctx context.Context, httpClient *http.Client, clientID, clientSecret, code, codeVerifier, redirectURI string, now time.Time) (TokenSet, error)
+	RefreshToken        func(ctx context.Context, httpClient *http.Client, clientID, clientSecret, refreshToken string, now time.Time) (TokenSet, error)
 	LoadProfile         func(ctx context.Context, httpClient *http.Client, accessToken string) (AccountProfile, error)
 	HTTPClient          *http.Client
 	Timeout             time.Duration
 	Clock               Clock
 	Logger              *logging.Logger
+	DisablePKCE         bool
 	RequireClientSecret bool
 	RequiredScope       string
 	MissingCredsMsg     string
@@ -170,7 +174,9 @@ func (a *OAuthService) BuildAuthorizationURL(redirectURI, state, codeVerifier st
 
 	effectiveRedirect := a.effectiveRedirectURI(redirectURI)
 	authOpts := make([]oauth2.AuthCodeOption, 0, 1+len(a.cfg.AuthURLParams))
-	authOpts = append(authOpts, oauth2.S256ChallengeOption(codeVerifier))
+	if !a.cfg.DisablePKCE {
+		authOpts = append(authOpts, oauth2.S256ChallengeOption(codeVerifier))
+	}
 	authOpts = append(authOpts, a.cfg.AuthURLParams...)
 	return a.oauthConfig(clientID, clientSecret, effectiveRedirect).AuthCodeURL(state, authOpts...), nil
 }
@@ -193,16 +199,31 @@ func (a *OAuthService) ExchangeAndLoadProfile(
 	}
 
 	effectiveRedirect := a.effectiveRedirectURI(redirectURI)
-	tokenSet, err := ExchangeCode(
-		ctx,
-		a.httpClient,
-		a.oauthConfig(clientID, clientSecret, effectiveRedirect),
-		code,
-		codeVerifier,
-		a.cfg.TokenEndpoint,
-		a.clock.Now(),
-		a.cfg.ExchangeParams...,
-	)
+	var tokenSet TokenSet
+	var err error
+	if a.cfg.ExchangeToken != nil {
+		tokenSet, err = a.cfg.ExchangeToken(
+			ctx,
+			a.httpClient,
+			clientID,
+			clientSecret,
+			code,
+			codeVerifier,
+			effectiveRedirect,
+			a.clock.Now(),
+		)
+	} else {
+		tokenSet, err = ExchangeCode(
+			ctx,
+			a.httpClient,
+			a.oauthConfig(clientID, clientSecret, effectiveRedirect),
+			code,
+			codeVerifier,
+			a.cfg.TokenEndpoint,
+			a.clock.Now(),
+			a.cfg.ExchangeParams...,
+		)
+	}
 	if err != nil {
 		return TokenSet{}, AccountProfile{}, err
 	}
@@ -242,14 +263,27 @@ func (a *OAuthService) RefreshTokens(ctx context.Context, refreshToken, prevScop
 	}
 
 	a.logDebug("Refreshing provider authorization provider=%s", a.cfg.ProviderType)
-	tokenSet, err := RefreshToken(
-		ctx,
-		a.httpClient,
-		a.oauthConfig(clientID, clientSecret, a.cfg.RedirectURI),
-		refreshToken,
-		a.cfg.TokenEndpoint,
-		a.clock.Now(),
-	)
+	var tokenSet TokenSet
+	var err error
+	if a.cfg.RefreshToken != nil {
+		tokenSet, err = a.cfg.RefreshToken(
+			ctx,
+			a.httpClient,
+			clientID,
+			clientSecret,
+			refreshToken,
+			a.clock.Now(),
+		)
+	} else {
+		tokenSet, err = RefreshToken(
+			ctx,
+			a.httpClient,
+			a.oauthConfig(clientID, clientSecret, a.cfg.RedirectURI),
+			refreshToken,
+			a.cfg.TokenEndpoint,
+			a.clock.Now(),
+		)
+	}
 	if err != nil {
 		return TokenSet{}, err
 	}
@@ -341,7 +375,10 @@ func (a *OAuthService) notConnectedError() error {
 }
 
 func hasScope(scope, required string) bool {
-	return slices.Contains(strings.Fields(scope), required)
+	tokens := strings.FieldsFunc(scope, func(r rune) bool {
+		return unicode.IsSpace(r) || r == ','
+	})
+	return slices.Contains(tokens, required)
 }
 
 type persistedAuthState struct {

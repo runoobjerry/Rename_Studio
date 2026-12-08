@@ -223,7 +223,7 @@ func GetBearerJSON(
 	if err != nil {
 		return unavailable(err)
 	}
-	body, readErr := readBounded(resp.Body, MaxAuthResponseBytes)
+	body, readErr := ReadBounded(resp.Body, MaxAuthResponseBytes)
 	_ = resp.Body.Close()
 	if readErr != nil {
 		return unavailable(readErr)
@@ -242,7 +242,8 @@ func GetBearerJSON(
 	return nil
 }
 
-func readBounded(r io.Reader, limit int64) ([]byte, error) {
+// ReadBounded reads up to limit bytes from r and returns an error if r exceeds limit.
+func ReadBounded(r io.Reader, limit int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {
 		return nil, err

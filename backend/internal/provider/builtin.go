@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/runoobjerry/Rename_Studio/backend/internal/logging"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/provider/baidunetdisk"
 	"github.com/runoobjerry/Rename_Studio/backend/internal/provider/googledrive"
 	"github.com/runoobjerry/Rename_Studio/backend/internal/provider/local"
 	"github.com/runoobjerry/Rename_Studio/backend/internal/provider/onedrive"
@@ -70,6 +71,15 @@ var builtinSpecs = map[string]builtinSpec{
 		defaultWriteLimits: googledrive.DefaultWriteLimits,
 		build: func(info storage.ProviderInfo, cfg registryConfig) storage.ProviderDefinition {
 			return googledrive.Definition(info, googledrive.DefinitionOptions{
+				RedirectURI: cfg.redirectURI,
+				Logger:      cfg.logger,
+			})
+		},
+	},
+	baidunetdisk.ProviderType: {
+		defaultWriteLimits: baidunetdisk.DefaultWriteLimits,
+		build: func(info storage.ProviderInfo, cfg registryConfig) storage.ProviderDefinition {
+			return baidunetdisk.Definition(info, baidunetdisk.DefinitionOptions{
 				RedirectURI: cfg.redirectURI,
 				Logger:      cfg.logger,
 			})

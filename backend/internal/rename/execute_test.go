@@ -599,3 +599,84 @@ func TestExecuteCachePatchAndInvalidationIntegration(t *testing.T) {
 		t.Fatalf("expected cache miss after unknown write invalidation, listCalls=%d -> %d", callsBefore, drv.listCalls)
 	}
 }
+
+func TestExecuteConsecutiveBatchRenamesWithPatchedCache(t *testing.T) {
+	drv := newStableDriver(map[string]string{
+		"1": "alpha.txt",
+		"2": "beta.txt",
+	})
+	for id, item := range drv.items {
+		item.RenameResource = storage.RenameResource{Drive: "drive-1", ID: id}
+		item.RenameParent = storage.RenameResource{Drive: "drive-1", ID: drv.dirID}
+		drv.items[id] = item
+	}
+
+	env := newTestEnv(t, drv, testEnvOptions{
+		storageID:        "stable",
+		canRename:        true,
+		cacheDirectories: true,
+		engine: mappingEngine(map[string]string{
+			"alpha.txt":    "alpha-v1.txt",
+			"beta.txt":     "beta-v1.txt",
+			"alpha-v1.txt": "alpha-v2.txt",
+			"beta-v1.txt":  "beta-v2.txt",
+		}),
+	})
+
+	rootLoc := storage.RootLocation()
+	if _, err := env.directories.ListDirectory(t.Context(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached}); err != nil {
+		t.Fatal(err)
+	}
+
+	// First batch rename: preview hits cache, execute verifies live and patches cache in-place.
+	preview1, err := env.preview.Preview(t.Context(), PreviewRequest{
+		StorageID: "stable",
+		Location:  &rootLoc,
+		FileIDs:   []string{"1", "2"},
+	})
+	if err != nil || !preview1.Valid {
+		t.Fatalf("first preview failed: %+v %v", preview1, err)
+	}
+	res1, err := env.execute.Execute(t.Context(), preview1.PreviewID)
+	if err != nil || res1.Status != ExecutionCompleted || res1.Counts != (ResultCounts{Renamed: 2}) {
+		t.Fatalf("first execute failed: %+v %v", res1, err)
+	}
+
+	// Second batch rename on the exact same files: preview hits patched cache without calling driver,
+	// and execute revalidation must succeed instead of failing with PREVIEW_EXPIRED.
+	listCallsBefore := drv.listCalls
+	preview2, err := env.preview.Preview(t.Context(), PreviewRequest{
+		StorageID: "stable",
+		Location:  &rootLoc,
+		FileIDs:   []string{"1", "2"},
+	})
+	if err != nil || !preview2.Valid {
+		t.Fatalf("second preview failed: %+v %v", preview2, err)
+	}
+	if drv.listCalls != listCallsBefore {
+		t.Fatalf("second preview should reuse patched directory cache, got %d -> %d list calls", listCallsBefore, drv.listCalls)
+	}
+	res2, err := env.execute.Execute(t.Context(), preview2.PreviewID)
+	if err != nil || res2.Status != ExecutionCompleted || res2.Counts != (ResultCounts{Renamed: 2}) {
+		t.Fatalf("second execute failed: %+v %v", res2, err)
+	}
+
+	// Verify cached listing reflects second batch names and preserves RenameResource/RenameParent.
+	listCallsAfter := drv.listCalls
+	cached, err := env.directories.ListDirectory(t.Context(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if drv.listCalls != listCallsAfter {
+		t.Fatalf("expected cache hit after second batch rename, got %d -> %d list calls", listCallsAfter, drv.listCalls)
+	}
+	if len(cached.Items) != 2 || cached.Items[0].Name != "alpha-v2.txt" || cached.Items[1].Name != "beta-v2.txt" {
+		t.Fatalf("unexpected final cached names: %+v", cached.Items)
+	}
+	for _, item := range cached.Items {
+		if item.RenameResource != (storage.RenameResource{Drive: "drive-1", ID: item.ID}) ||
+			item.RenameParent != (storage.RenameResource{Drive: "drive-1", ID: drv.dirID}) {
+			t.Fatalf("expected preserved rename identity after consecutive patches, got %+v", item)
+		}
+	}
+}

@@ -125,5 +125,53 @@
     "browser_auth": true,
     "browser_navigation": "google_drive_my_drive",
     "local_picker": false
+  },
+  {
+    "provider_type": "baidu_netdisk",
+    "config_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "client_id": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Client Id"
+        }
+      },
+      "title": "BaiduNetdiskConfig",
+      "type": "object"
+    },
+    "config_fields": [
+      {
+        "key": "client_id",
+        "input_type": "text",
+        "target": "config",
+        "required": false,
+        "nullable": true
+      },
+      {
+        "key": "client_secret",
+        "input_type": "text",
+        "target": "client_secret",
+        "required": false,
+        "nullable": false
+      }
+    ],
+    "icon": "cloud",
+    "locations": [
+      "root",
+      "path"
+    ],
+    "can_rename": true,
+    "browser_auth": true,
+    "browser_navigation": null,
+    "local_picker": false
   }
 ]

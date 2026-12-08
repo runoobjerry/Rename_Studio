@@ -91,6 +91,8 @@ describe("error presentation without translation or UI", () => {
       .toEqual({ key: "errors:nameCharacters", values: { characters: "< >", control_characters: "0-31" } });
     expect(resolveErrorPresentation(error({ code: "VALIDATION_ERROR", details: { reason: "ONEDRIVE_NAME_INVALID_PREFIX",
       params: { prefixes: ["~$", " ~"] } } }))).toEqual({ key: "errors:oneDriveStart", values: { prefixes: '"~$" " ~"' } });
+    expect(resolveErrorPresentation(error({ code: "VALIDATION_ERROR", details: { reason: "BAIDU_NETDISK_PATH_TOO_LONG",
+      params: { max_length: 1000 } } }))).toEqual({ key: "errors:pathLength", values: { max_length: 1000 } });
   });
 
   it("uses safe fallbacks without inferring categories from diagnostics", () => {

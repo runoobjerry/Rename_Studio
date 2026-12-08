@@ -106,10 +106,10 @@ func TestBasicRoutes(t *testing.T) {
 		}
 		res = send(s, "GET", base+"/storage-providers", "", nil)
 		var list []map[string]json.RawMessage
-		if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &list) != nil || len(list) != 3 {
+		if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &list) != nil || len(list) != 4 {
 			t.Fatalf("unexpected providers: %d %s", res.Code, res.Body)
 		}
-		for i, kind := range []string{"local", "onedrive", "google_drive"} {
+		for i, kind := range []string{"local", "onedrive", "google_drive", "baidu_netdisk"} {
 			if len(list[i]) != 9 || string(list[i]["provider_type"]) != fmt.Sprintf("%q", kind) {
 				t.Fatalf("provider %d: %s", i, res.Body)
 			}

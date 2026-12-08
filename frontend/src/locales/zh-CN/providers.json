@@ -33,5 +33,21 @@
         "savedHelp": "已保存密钥；留空保留原值。更改客户端配置后需重新登录。"
       }
     }
+  },
+  "baidu_netdisk": {
+    "name": "百度网盘",
+    "accountLabel": "百度账号",
+    "fields": {
+      "client_id": {
+        "label": "AppKey",
+        "createLabel": "AppKey（可稍后配置）"
+      },
+      "client_secret": {
+        "label": "SecretKey",
+        "help": "请填写百度网盘开放平台应用的 SecretKey，保存后登录百度账号。",
+        "createHelp": "使用自行创建的百度网盘开放平台应用 AppKey 和 SecretKey；两项保存后才能登录。",
+        "savedHelp": "已保存密钥；留空保留原值。更改应用配置后需重新登录。"
+      }
+    }
   }
 }

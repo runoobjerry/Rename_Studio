@@ -517,3 +517,99 @@ func TestResolveAncestryPrefixReuseAndConflicts(t *testing.T) {
 		t.Fatalf("expected ErrDirectoryMetadataConflict on missing parent, got %v", err)
 	}
 }
+
+func TestPathAddressedDirectoryCacheInvalidationAndPatching(t *testing.T) {
+	clk := newFakeClock(1000)
+	cache := NewCache(config.CacheSettings{TTL: 600, EmptyTTL: 30, MaxEntries: 16}, CacheOptions{Now: clk.Now})
+
+	putPath := func(rel string, items []storage.FileItem) DirectoryKey {
+		loc := storage.RootLocation()
+		var parentPath *string
+		var parentLoc *storage.Location
+		if rel != "" {
+			loc = storage.PathLocation(rel)
+			idx := strings.LastIndex(rel, "/")
+			if idx < 0 {
+				pp := ""
+				parentPath = &pp
+				pl := storage.RootLocation()
+				parentLoc = &pl
+			} else {
+				pp := rel[:idx]
+				parentPath = &pp
+				pl := storage.PathLocation(pp)
+				parentLoc = &pl
+			}
+		}
+		key := DirectoryKey{StorageID: "bd-1", Revision: 1, Location: loc}
+		cache.Put(key, storage.DirectoryListing{
+			Provider:       "baidu_netdisk",
+			Path:           rel,
+			ParentPath:     parentPath,
+			Location:       &loc,
+			ParentLocation: parentLoc,
+			Items:          items,
+		}, nil)
+		return key
+	}
+
+	rootKey := putPath("", []storage.FileItem{
+		{ID: "1", Name: "photos", Path: "photos", IsDirectory: true, Location: locPtr(storage.PathLocation("photos")), ParentLocation: locPtr(storage.RootLocation())},
+		{ID: "2", Name: "docs", Path: "docs", IsDirectory: true, Location: locPtr(storage.PathLocation("docs")), ParentLocation: locPtr(storage.RootLocation())},
+	})
+	photosKey := putPath("photos", []storage.FileItem{
+		{
+			RenameResource: storage.RenameResource{ID: "10"},
+			RenameParent:   storage.RenameResource{ID: "/photos"},
+			ID:             "10",
+			Name:           "old.jpg",
+			Path:           "photos/old.jpg",
+			ParentPath:     "photos",
+			IsDirectory:    false,
+			Location:       locPtr(storage.PathLocation("photos/old.jpg")),
+			ParentLocation: locPtr(storage.PathLocation("photos")),
+		},
+	})
+	nestedKey := putPath("photos/2026", []storage.FileItem{})
+	docsKey := putPath("docs", []storage.FileItem{})
+
+	// File rename patches the path-addressed parent listing in place without clearing sibling directories.
+	fileScope := NewRenameCacheScope()
+	fileScope.ObserveFile("10", storage.PathLocation("photos"), "old.jpg", storage.RenameFile{
+		ID:             "10",
+		Name:           "new.jpg",
+		Path:           strPtr("photos/new.jpg"),
+		ParentPath:     strPtr("photos"),
+		IsDirectory:    false,
+		Location:       locPtr(storage.PathLocation("photos/new.jpg")),
+		ParentLocation: locPtr(storage.PathLocation("photos")),
+	}, true)
+	cache.FinishRename("bd-1", 1, fileScope)
+
+	patched, ok := cache.Get(photosKey)
+	if !ok || len(patched.Items) != 1 || patched.Items[0].Name != "new.jpg" || patched.Items[0].Path != "photos/new.jpg" {
+		t.Fatalf("expected patched photos listing, got ok=%v listing=%+v", ok, patched)
+	}
+	if patched.Items[0].RenameResource != (storage.RenameResource{ID: "10"}) ||
+		patched.Items[0].RenameParent != (storage.RenameResource{ID: "/photos"}) {
+		t.Fatalf("expected patched item to preserve RenameResource and RenameParent, got %+v", patched.Items[0])
+	}
+	if _, ok := cache.Get(docsKey); !ok {
+		t.Fatal("expected unrelated docs listing to remain cached")
+	}
+
+	// Invalidating a path directory removes itself, descendants, and parent, while keeping unrelated paths.
+	cache.InvalidateDirectory(photosKey, nil)
+	if _, ok := cache.Get(photosKey); ok {
+		t.Fatal("expected photos listing invalidated")
+	}
+	if _, ok := cache.Get(nestedKey); ok {
+		t.Fatal("expected nested photos/2026 listing invalidated")
+	}
+	if _, ok := cache.Get(rootKey); ok {
+		t.Fatal("expected parent root listing invalidated")
+	}
+	if _, ok := cache.Get(docsKey); !ok {
+		t.Fatal("expected unrelated docs listing preserved after photos invalidation")
+	}
+}

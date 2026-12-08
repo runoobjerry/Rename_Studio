@@ -19,14 +19,14 @@
 
 | 字段 | 类型 | 可空 | 说明 |
 | --- | --- | --- | --- |
-| `provider_type` | string | 否 | 稳定标识。内置 `local`、`onedrive`、`google_drive`。 |
+| `provider_type` | string | 否 | 稳定标识。内置 `local`、`onedrive`、`google_drive`、`baidu_netdisk`。 |
 | `config_schema` | object | 否 | `config` 的 JSON Schema，不包含凭据。 |
 | `config_fields` | array of StorageConfigField | 否 | 按显示顺序排列的配置字段。 |
 | `icon` | string | 否 | `computer` 或 `cloud`。 |
 | `locations` | array of string | 否 | 此 Provider 接受的 [`StorageLocation.kind`](../common/locations.md#locations) 值。 |
 | `can_rename` | boolean | 否 | 是否支持重命名。 |
 | `browser_auth` | boolean | 否 | 是否使用浏览器授权。 |
-| `browser_navigation` | string | 是 | 外部浏览器导航适配器的稳定标识。OneDrive 为 `onedrive_personal`，Google Drive 为 `google_drive_my_drive`，Local 为 `null`。 |
+| `browser_navigation` | string | 是 | 外部浏览器导航适配器的稳定标识。OneDrive 为 `onedrive_personal`，Google Drive 为 `google_drive_my_drive`，Local 与百度网盘为 `null`。 |
 | `local_picker` | boolean | 否 | 是否支持连接级本地目录选择器。 |
 
 #### 嵌套对象：StorageConfigField
@@ -53,8 +53,9 @@
 | `local` | `root_path` | string | 是 | 否 | 1–4096 字符；后端电脑上已存在的目录；保存为解析后的绝对路径。 |
 | `onedrive` | `client_id` | string | 否 | 是 | 默认 `null`；最长 200 字符；去除两端空白后不能为空。 |
 | `google_drive` | `client_id` | string | 否 | 是 | 默认 `null`；最长 200 字符；去除两端空白后不能为空。 |
+| `baidu_netdisk` | `client_id` | string | 否 | 是 | 默认 `null`；对应百度网盘开放平台 AppKey；最长 200 字符；去除两端空白后不能为空。 |
 
-`client_secret` 在创建、更新请求的顶层提交。服务端按 Provider 声明的能力校验，内置实现中仅 Google Drive 支持。Google Drive 的 Client ID 和 Secret 均就绪后才能授权，可以先保存不完整配置。
+`client_secret` 在创建、更新请求的顶层提交。服务端按 Provider 声明的能力校验，内置实现中 Google Drive 与百度网盘支持。两者的 Client ID（AppKey）和 Secret（SecretKey）均就绪后才能授权，可以先保存不完整配置。
 
 <a id="endpoint-get-storage-providers"></a>
 ### 列出 Provider 定义
@@ -132,6 +133,25 @@ GET /storage-providers
     "can_rename": true,
     "browser_auth": true,
     "browser_navigation": "google_drive_my_drive",
+    "local_picker": false
+  },
+  {
+    "provider_type": "baidu_netdisk",
+    "config_schema": {
+      "additionalProperties": false,
+      "properties": {"client_id":{"anyOf":[{"maxLength":200,"type":"string"},{"type":"null"}],"default":null,"title":"Client Id"}},
+      "title": "BaiduNetdiskConfig",
+      "type": "object"
+    },
+    "config_fields": [
+      {"key":"client_id","input_type":"text","target":"config","required":false,"nullable":true},
+      {"key":"client_secret","input_type":"text","target":"client_secret","required":false,"nullable":false}
+    ],
+    "icon": "cloud",
+    "locations": ["root","path"],
+    "can_rename": true,
+    "browser_auth": true,
+    "browser_navigation": null,
     "local_picker": false
   }
 ]
