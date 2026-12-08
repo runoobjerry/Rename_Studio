@@ -79,7 +79,7 @@ export function NumberField({ id, label, value, min, max, disabled = false, onCh
           bgcolor: "var(--app-surface-muted)",
           font: "inherit",
           fontSize: 13,
-          fontWeight: 700,
+          fontWeight: 600,
           textAlign: "center",
           outline: "none",
           appearance: "textfield",

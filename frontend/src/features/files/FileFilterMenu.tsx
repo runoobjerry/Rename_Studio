@@ -54,7 +54,7 @@ export function FileFilterMenu({ type, keyword, extensions, disabled = false,
       }}
     >
       <FormControl disabled={disabled}>
-        <FormLabel id={`${id}-type`} sx={{ fontSize: 12, fontWeight: 700 }}>
+        <FormLabel id={`${id}-type`} sx={{ fontSize: 12, fontWeight: 500 }}>
           {t("files:filters.type")}
         </FormLabel>
         <RadioGroup row aria-labelledby={`${id}-type`} name={`${id}-type`} value={type}
@@ -110,7 +110,7 @@ export function FileFilterMenu({ type, keyword, extensions, disabled = false,
       </Box>}
       <Divider sx={{ width: 0, minWidth: "100%" }} />
       <FormControl disabled={disabled} fullWidth size="small" sx={{ width: 0, minWidth: "100%", gap: "6px" }}>
-        <FormLabel htmlFor={`${id}-name`} sx={{ fontSize: 12, fontWeight: 700 }}>
+        <FormLabel htmlFor={`${id}-name`} sx={{ fontSize: 12, fontWeight: 500 }}>
           {t("files:filters.name")}
         </FormLabel>
         <OutlinedInput

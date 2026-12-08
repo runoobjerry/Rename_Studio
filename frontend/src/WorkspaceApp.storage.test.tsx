@@ -86,7 +86,7 @@ describe("cloud default path integration", () => {
     expect(screen.queryByRole("button", { name: "打开文件夹" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "设为默认" }));
     await waitFor(() => expect(savedCloud("user-onedrive", "account-a")).toEqual(photos));
-    expect(await screen.findByText("已将“照片”设为当前账号的默认路径。")).toBeInTheDocument();
+    expect(await screen.findByText("当前账号的默认路径已更新。")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("checkbox", { name: "选择文件夹 文档" }));
     fireEvent.click(screen.getByRole("button", { name: "刷新预览" }));

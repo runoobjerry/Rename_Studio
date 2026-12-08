@@ -369,7 +369,7 @@ export function useWorkspaceStorage({ pauseFileQueries, onLocalRootSelected, dir
   const setDefaultCloudPath = useCallback(() => {
     if (!cloudAccountId || !cloudReady || !files.isSuccess || files.isFetching || files.error) return;
     void appSettings.save({ cloud_default_locations: { [storageId]: { account_id: cloudAccountId, location: files.data.location! } } })
-      .then(() => notify(files.data.path ? { key: "files:notifications.defaultSaved", values: { path: files.data.path } } : { key: "files:notifications.defaultRootSaved" }))
+      .then(() => notify({ key: "files:notifications.defaultSaved" }))
       .catch((error: Error) => notify({ key: "files:notifications.defaultSaveFailed", error, errorContext: "settings" }, "error"));
   }, [cloudAccountId, cloudReady, files.isSuccess, files.isFetching, files.error, files.data, storageId, notify, appSettings.save]);
 

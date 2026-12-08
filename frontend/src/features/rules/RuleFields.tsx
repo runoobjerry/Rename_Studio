@@ -525,7 +525,7 @@ function SerializeFields({ rule, onChange }: RuleFieldsProps) {
             <Box key={key}>
               <FormControlLabel
                 label={toggle}
-                slotProps={{ typography: { variant: "caption", sx: { fontWeight: 700 } } }}
+                slotProps={{ typography: { variant: "caption", sx: { fontWeight: 500 } } }}
                 control={
                   <Switch
                     size="small"

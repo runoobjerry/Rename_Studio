@@ -18,7 +18,7 @@ export function RadioFilterMenu<T extends string>({
     <FilterPopover id={id} label={label} active={selected !== "all"} disabled={disabled}
       paperSx={{ display: "flex", flexDirection: "column", pb: "6px" }}>
       <FormControl disabled={disabled}>
-        <FormLabel id={`${id}-label`} sx={{ fontSize: 12, fontWeight: 700 }}>{label}</FormLabel>
+        <FormLabel id={`${id}-label`} sx={{ fontSize: 12, fontWeight: 500 }}>{label}</FormLabel>
         <RadioGroup aria-labelledby={`${id}-label`} name={`${id}-status`} value={selected}
           sx={{ mr: "-16px" }}
           onChange={(event) => onChange(event.target.value as T)}>

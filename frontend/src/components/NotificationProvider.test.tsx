@@ -14,7 +14,7 @@ function Actions() {
       <button onClick={() => notify("部分修改失败", "warning")}>新通知</button>
       <button onClick={() => notify("请求失败", "error")}>错误通知</button>
       <button onClick={() => notify({ key: "files:notifications.completed", values: { count: 2 } })}>数量通知</button>
-      <button onClick={() => notify({ key: "files:notifications.defaultSaved", values: { path: "<b>工作目录</b>" } })}>路径通知</button>
+      <button onClick={() => notify({ key: "files:notifications.defaultSaveFailed", values: { message: "<b>工作目录</b>" } })}>路径通知</button>
       <button onClick={() => { notify("保存完成"); notify("部分修改失败", "warning"); }}>连续通知</button>
     </>
   );
@@ -28,10 +28,10 @@ describe("shared notifications", () => {
     await act(async () => { await i18n.changeLanguage("en-US"); });
     expect(screen.getByRole("alert")).toHaveTextContent("Renaming completed. Items renamed: 2.");
     fireEvent.click(screen.getByRole("button", { name: "路径通知" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Set “<b>工作目录</b>” as the default location for the current account.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not save the default location: <b>工作目录</b>");
     expect(screen.getByRole("alert").querySelector("b")).toBeNull();
     await act(async () => { await i18n.changeLanguage("zh-CN"); });
-    expect(screen.getByRole("alert")).toHaveTextContent("已将“<b>工作目录</b>”设为当前账号的默认路径。");
+    expect(screen.getByRole("alert")).toHaveTextContent("默认路径保存失败：<b>工作目录</b>");
   });
   it("auto-closes notifications after five seconds", () => {
     vi.useFakeTimers();

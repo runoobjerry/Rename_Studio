@@ -251,10 +251,10 @@ export function createAppTheme(mode: PaletteMode, locale = "en-US") {
     },
     shape: { borderRadius: cornerRadius },
     typography: {
-      fontFamily: 'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-      h4: { fontWeight: 760, letterSpacing: "-0.035em" },
-      h6: { fontWeight: 720, letterSpacing: "-0.015em" },
-      button: { fontWeight: 700, textTransform: "none" },
+      fontFamily: '-apple-system, BlinkMacSystemFont, "Inter Variable", "Inter", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", "Helvetica Neue", "Microsoft YaHei", sans-serif',
+      h4: { fontWeight: 700, letterSpacing: "-0.035em" },
+      h6: { fontWeight: 700, letterSpacing: "-0.015em" },
+      button: { fontWeight: 600, textTransform: "none" },
     },
     components: {
       ...(dark && {
@@ -312,7 +312,7 @@ export function createAppTheme(mode: PaletteMode, locale = "en-US") {
       },
       MuiChip: {
         styleOverrides: {
-          root: { fontWeight: 700 },
+          root: { fontWeight: 600 },
         },
       },
       MuiFormLabel: {
@@ -413,7 +413,7 @@ export function createAppTheme(mode: PaletteMode, locale = "en-US") {
           head: {
             color: tokens.text.primary,
             backgroundColor: tokens.surface.muted,
-            fontWeight: 700,
+            fontWeight: 600,
           },
         },
       },

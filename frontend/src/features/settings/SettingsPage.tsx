@@ -131,7 +131,7 @@ export function SettingsPage({ preference, onPreferenceChange, onBack, executing
           <Card variant="outlined">
             <Button fullWidth color="inherit" disabled={Boolean(resetDisabledReason) || resetPending}
               onClick={() => setConfirmOpen(true)} endIcon={<KeyboardArrowRightIcon />}
-              sx={{ typography: "body2", fontWeight: 500, justifyContent: "space-between", textAlign: "left", px: { xs: 2, sm: 2.5 }, py: 2 }}>
+              sx={{ borderRadius: 0, typography: "body2", fontWeight: 500, justifyContent: "space-between", textAlign: "left", px: { xs: 2, sm: 2.5 }, py: 2 }}>
               {t("resetAction")}
             </Button>
           </Card>
@@ -154,7 +154,7 @@ export function SettingsPage({ preference, onPreferenceChange, onBack, executing
             <Button fullWidth color="inherit" href="https://github.com/runoobjerry/Rename_Studio"
               target="_blank" rel="noopener noreferrer" aria-label={t("sourceAria")}
               endIcon={<GitHubIcon />}
-              sx={{ typography: "body2", fontWeight: 500, justifyContent: "space-between", textAlign: "left", px: { xs: 2, sm: 2.5 }, py: 2 }}>
+              sx={{ borderRadius: 0, typography: "body2", fontWeight: 500, justifyContent: "space-between", textAlign: "left", px: { xs: 2, sm: 2.5 }, py: 2 }}>
               {t("source")}
             </Button>
             <Divider />
