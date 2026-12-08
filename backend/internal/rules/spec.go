@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"strconv"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/jsonvalue"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/jsonvalue"
 )
 
 const maxRules = 20

@@ -4,8 +4,8 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/directory"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/directory"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/storage"
 )
 
 type listFilesRequest struct {

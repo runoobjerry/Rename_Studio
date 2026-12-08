@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/config"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/config"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/storage"
 )
 
 type memRepo struct {

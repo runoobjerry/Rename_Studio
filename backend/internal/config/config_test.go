@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/rename/scheduler"
 )
 
 func clearConfigEnv(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/fault"
 )
 
 func classifyPlatformOSError(err error) (code fault.Code, msg string, posixNum *int, winNum *int) {

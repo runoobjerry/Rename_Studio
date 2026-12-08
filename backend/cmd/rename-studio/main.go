@@ -12,9 +12,9 @@ import (
 	"runtime"
 	"syscall"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/app"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/tray"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/webui"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/app"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/tray"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/webui"
 )
 
 type cliFlags struct {

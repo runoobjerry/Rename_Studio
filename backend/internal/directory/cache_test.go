@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/config"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/config"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/storage"
 )
 
 type fakeClock struct {
@@ -252,9 +252,9 @@ func TestOriginalFolderIdentityInvalidatesSubtreeWhenResultTypeDisagrees(t *test
 func TestUnsafePatchInvalidatesAffectedParent(t *testing.T) {
 	otherLoc := storage.IDLocation("other")
 	cases := []struct {
-		name        string
-		parentLoc   *storage.Location
-		otherEvict  bool
+		name       string
+		parentLoc  *storage.Location
+		otherEvict bool
 	}{
 		{name: "missing-parent", parentLoc: nil, otherEvict: false},
 		{name: "moved-parent", parentLoc: &otherLoc, otherEvict: true},

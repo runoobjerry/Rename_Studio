@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/config"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/config"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/logging"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/storage"
 )
 
 const (

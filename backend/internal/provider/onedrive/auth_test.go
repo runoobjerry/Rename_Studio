@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider/onedrive"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/provider/onedrive"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

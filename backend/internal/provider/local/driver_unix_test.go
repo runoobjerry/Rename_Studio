@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/fault"
 )
 
 func TestUnixReadOnlyParentDirectoryReturnsPermissionDenied(t *testing.T) {

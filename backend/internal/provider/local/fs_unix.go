@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/storage"
 )
 
 type osFSOps struct{}

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/fault"
 )
 
 const authSessionTTL = 10 * time.Minute

@@ -4,11 +4,11 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider/cloud"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/logging"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/provider/cloud"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/rename/scheduler"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/storage"
 )
 
 const ProviderType = "onedrive"

@@ -9,7 +9,7 @@ import (
 
 	"github.com/ncruces/zenity"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/fault"
 )
 
 // chooseLocalDirectory opens the backend host's native directory chooser via ncruces/zenity.

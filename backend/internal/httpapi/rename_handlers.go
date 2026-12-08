@@ -4,9 +4,9 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/rename"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/rules"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/storage"
 )
 
 func (s *Server) createPreview(r *http.Request) (any, error) {

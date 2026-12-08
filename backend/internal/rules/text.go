@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/fault"
 )
 
 type matchOccurrence string

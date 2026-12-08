@@ -9,14 +9,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/directory"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/folderpicker"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/statefile"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/directory"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/folderpicker"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/logging"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/provider"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/rules"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/statefile"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/storage"
 )
 
 func TestListFilesLocalContractAndValidation(t *testing.T) {

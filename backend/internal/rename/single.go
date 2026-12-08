@@ -5,11 +5,11 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/directory"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/directory"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/logging"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/rename/scheduler"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/storage"
 )
 
 // SingleOptions configures optional SingleRenameService collaborators and timeouts.

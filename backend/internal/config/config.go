@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/rename/scheduler"
 )
 
 type Settings struct {

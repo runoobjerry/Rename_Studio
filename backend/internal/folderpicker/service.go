@@ -6,8 +6,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/storage"
 )
 
 const dialogTitle = "选择本地根文件夹"

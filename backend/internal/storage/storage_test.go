@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/statefile"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/provider"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/statefile"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/storage"
 )
 
 type spyCache struct {

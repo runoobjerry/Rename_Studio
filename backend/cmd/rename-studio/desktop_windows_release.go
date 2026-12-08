@@ -2,7 +2,7 @@
 
 package main
 
-import "github.com/runoobjerry/Rename_Studio_Go/backend/internal/tray"
+import "github.com/runoobjerry/Rename_Studio/backend/internal/tray"
 
 const useDesktopTray = true
 

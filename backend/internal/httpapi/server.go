@@ -19,13 +19,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/directory"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/folderpicker"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/directory"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/folderpicker"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/logging"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/rename"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/rules"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/storage"
 )
 
 type storageService interface {
@@ -412,7 +412,7 @@ func appFrames() string {
 	var locations []string
 	for {
 		frame, more := frames.Next()
-		if name, ok := strings.CutPrefix(frame.Function, "github.com/runoobjerry/Rename_Studio_Go/backend/"); ok {
+		if name, ok := strings.CutPrefix(frame.Function, "github.com/runoobjerry/Rename_Studio/backend/"); ok {
 			locations = append(locations, name+":"+strconv.Itoa(frame.Line))
 		}
 		if !more {

@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/webui"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/webui"
 )
 
 type targetSpec struct {
@@ -47,7 +47,7 @@ func (t targetSpec) archiveName(version string) string {
 	return fmt.Sprintf("Rename_Studio-v%s-%s-%s.%s", version, t.goos, t.goarch, ext)
 }
 
-const appPkgPath = "github.com/runoobjerry/Rename_Studio_Go/backend/internal/app"
+const appPkgPath = "github.com/runoobjerry/Rename_Studio/backend/internal/app"
 
 var (
 	semverRe              = regexp.MustCompile(`^v?((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:alpha|beta|rc)(?:0|[1-9][0-9]*))?)$`)

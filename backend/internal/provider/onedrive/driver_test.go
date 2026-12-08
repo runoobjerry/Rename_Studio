@@ -17,15 +17,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/config"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/directory"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/provider/onedrive"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rename/scheduler"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/rules"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/statefile"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/config"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/directory"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/provider/onedrive"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/rename"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/rename/scheduler"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/rules"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/statefile"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/storage"
 )
 
 type fixedAuth struct{}

@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/fault"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/logging"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/fault"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/logging"
 )
 
 // Repository persists the atomic v3 storage state document.

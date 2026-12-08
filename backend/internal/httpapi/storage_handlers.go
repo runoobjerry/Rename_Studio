@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/jsonvalue"
-	"github.com/runoobjerry/Rename_Studio_Go/backend/internal/storage"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/jsonvalue"
+	"github.com/runoobjerry/Rename_Studio/backend/internal/storage"
 )
 
 func (s *Server) listStorages(*http.Request) (any, error) {
