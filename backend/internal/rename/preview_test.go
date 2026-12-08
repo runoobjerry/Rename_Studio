@@ -1,6 +1,7 @@
 package rename
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -34,15 +35,13 @@ func (r *memRepo) Load() (*storage.State, error) {
 	if r.state == nil {
 		return nil, nil
 	}
-	s := storage.CloneState(*r.state)
-	return &s, nil
+	return new(storage.CloneState(*r.state)), nil
 }
 
 func (r *memRepo) Save(state storage.State) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s := storage.CloneState(state)
-	r.state = &s
+	r.state = new(storage.CloneState(state))
 	return nil
 }
 
@@ -75,11 +74,7 @@ func (f funcRuleEngine) Apply(specs []rules.Spec, items []rules.Item) ([]string,
 
 func constantEngine(value string) RuleEngine {
 	return funcRuleEngine(func(_ []rules.Spec, items []rules.Item) ([]string, error) {
-		out := make([]string, len(items))
-		for i := range items {
-			out[i] = value
-		}
-		return out, nil
+		return slices.Repeat([]string{value}, len(items)), nil
 	})
 }
 
@@ -119,29 +114,17 @@ type testEnv struct {
 type testEnvOptions struct {
 	writes           *scheduler.Scheduler
 	storageID        string
-	providerType     string
 	canRename        bool
 	cacheDirectories bool
 	engine           RuleEngine
-	storeOpts        StoreOptions
 	execOpts         ExecuteOptions
-	singleOpts       SingleOptions
 }
 
 func newTestEnv(t *testing.T, driver storage.Driver, opts testEnvOptions) *testEnv {
 	t.Helper()
-	storageID := opts.storageID
-	if storageID == "" {
-		storageID = "local"
-	}
-	providerType := opts.providerType
-	if providerType == "" {
-		providerType = driver.ProviderType()
-	}
+	storageID := cmp.Or(opts.storageID, "local")
+	providerType := driver.ProviderType()
 	clock := newFakeClock()
-	if opts.storeOpts.Now == nil {
-		opts.storeOpts.Now = clock.Now
-	}
 	if opts.execOpts.Now == nil {
 		opts.execOpts.Now = clock.Now
 	}
@@ -168,7 +151,7 @@ func newTestEnv(t *testing.T, driver storage.Driver, opts testEnvOptions) *testE
 	}
 
 	dirCache := directory.NewCache(config.CacheSettings{}, directory.CacheOptions{Now: clock.Now})
-	store := NewPreviewStore(opts.storeOpts)
+	store := NewPreviewStore(StoreOptions{Now: clock.Now})
 	rec := storage.Record{
 		StorageID:    storageID,
 		ProviderType: providerType,
@@ -205,7 +188,7 @@ func newTestEnv(t *testing.T, driver storage.Driver, opts testEnvOptions) *testE
 		writes = scheduler.New(nil)
 	}
 	executeSvc := NewExecuteService(mgr, dirs, store, previewSvc, writes, opts.execOpts)
-	singleSvc := NewSingleRenameService(mgr, dirs, writes, opts.singleOpts)
+	singleSvc := NewSingleRenameService(mgr, dirs, writes, SingleOptions{})
 
 	return &testEnv{
 		manager:     mgr,
@@ -264,7 +247,7 @@ func TestPreviewEmptyRulesReadOnly(t *testing.T) {
 	}
 	env := newLocalEnv(t, root, nil)
 
-	resp, err := env.preview.Preview(context.Background(), PreviewRequest{
+	resp, err := env.preview.Preview(t.Context(), PreviewRequest{
 		StorageID: "local",
 		FileIDs:   []string{"one.txt"},
 	})
@@ -296,10 +279,9 @@ func TestPreviewKnownDirectoryUsesSingleListing(t *testing.T) {
 	drv := &countingDriver{Driver: base}
 	env := newTestEnv(t, drv, testEnvOptions{storageID: "local", canRename: true})
 
-	loc := storage.RootLocation()
-	resp, err := env.preview.Preview(context.Background(), PreviewRequest{
+	resp, err := env.preview.Preview(t.Context(), PreviewRequest{
 		StorageID: "local",
-		Location:  &loc,
+		Location:  new(storage.RootLocation()),
 		FileIDs:   []string{"one.txt"},
 	})
 	if err != nil {
@@ -329,10 +311,9 @@ func TestPreviewRequestOrderControlsRuleContextAndItems(t *testing.T) {
 			env := newLocalEnv(t, root, indexEngine())
 			var loc *storage.Location
 			if knownDir {
-				l := storage.RootLocation()
-				loc = &l
+				loc = new(storage.RootLocation())
 			}
-			resp, err := env.preview.Preview(context.Background(), PreviewRequest{
+			resp, err := env.preview.Preview(t.Context(), PreviewRequest{
 				StorageID: "local",
 				Location:  loc,
 				FileIDs:   []string{"002.jpg", "001.jpg"},
@@ -366,30 +347,29 @@ func TestPreviewValidationErrorsAndConflicts(t *testing.T) {
 
 	// Duplicate file_ids -> VALIDATION_ERROR with PREVIEW_DUPLICATE_FILE_IDS.
 	env := newLocalEnv(t, root, nil)
-	_, err := env.preview.Preview(context.Background(), PreviewRequest{
+	_, err := env.preview.Preview(t.Context(), PreviewRequest{
 		StorageID: "local",
 		FileIDs:   []string{"one.txt", "one.txt"},
 	})
-	var fe *fault.Error
-	if !errors.As(err, &fe) || fe.Code != fault.Validation || fe.Details["reason"] != "PREVIEW_DUPLICATE_FILE_IDS" ||
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.Validation || fe.Details["reason"] != "PREVIEW_DUPLICATE_FILE_IDS" ||
 		!reflect.DeepEqual(fe.Details["file_ids"], []string{"one.txt"}) {
 		t.Fatalf("expected PREVIEW_DUPLICATE_FILE_IDS, got %v", err)
 	}
 
 	// Missing item in requested directory -> PREVIEW_ITEMS_NOT_IN_DIRECTORY.
 	rootLoc := storage.RootLocation()
-	_, err = env.preview.Preview(context.Background(), PreviewRequest{
+	_, err = env.preview.Preview(t.Context(), PreviewRequest{
 		StorageID: "local",
 		Location:  &rootLoc,
 		FileIDs:   []string{"one.txt", "missing.txt"},
 	})
-	if !errors.As(err, &fe) || fe.Code != fault.Validation || fe.Details["reason"] != "PREVIEW_ITEMS_NOT_IN_DIRECTORY" ||
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.Validation || fe.Details["reason"] != "PREVIEW_ITEMS_NOT_IN_DIRECTORY" ||
 		!reflect.DeepEqual(fe.Details["file_ids"], []string{"missing.txt"}) {
 		t.Fatalf("expected PREVIEW_ITEMS_NOT_IN_DIRECTORY, got %v", err)
 	}
 
 	// Directory allowed in preview.
-	dirResp, err := env.preview.Preview(context.Background(), PreviewRequest{
+	dirResp, err := env.preview.Preview(t.Context(), PreviewRequest{
 		StorageID: "local",
 		FileIDs:   []string{"folder"},
 	})
@@ -399,7 +379,7 @@ func TestPreviewValidationErrorsAndConflicts(t *testing.T) {
 
 	// Duplicate targets -> both items conflict with baseline conflict message.
 	dupEnv := newLocalEnv(t, root, constantEngine("same.txt"))
-	dupResp, err := dupEnv.preview.Preview(context.Background(), PreviewRequest{
+	dupResp, err := dupEnv.preview.Preview(t.Context(), PreviewRequest{
 		StorageID: "local",
 		FileIDs:   []string{"one.txt", "two.txt"},
 	})
@@ -413,7 +393,7 @@ func TestPreviewValidationErrorsAndConflicts(t *testing.T) {
 
 	// Existing file conflict (case-insensitive on local).
 	existEnv := newLocalEnv(t, root, constantEngine("OCCUPIED.TXT"))
-	existResp, err := existEnv.preview.Preview(context.Background(), PreviewRequest{
+	existResp, err := existEnv.preview.Preview(t.Context(), PreviewRequest{
 		StorageID: "local",
 		FileIDs:   []string{"one.txt"},
 	})
@@ -437,7 +417,7 @@ func TestPreviewSameNameOwnersCaseRulesAndPermissions(t *testing.T) {
 		engine:    mappingEngine(map[string]string{"same": "free", "old": "same"}),
 	})
 	rootLoc := storage.RootLocation()
-	resp, err := env.preview.Preview(context.Background(), PreviewRequest{
+	resp, err := env.preview.Preview(t.Context(), PreviewRequest{
 		StorageID: "stable",
 		Location:  &rootLoc,
 		FileIDs:   []string{"selected", "other"},
@@ -455,7 +435,7 @@ func TestPreviewSameNameOwnersCaseRulesAndPermissions(t *testing.T) {
 		canRename: true,
 		engine:    mappingEngine(map[string]string{}),
 	})
-	unchangedResp, err := unchangedEnv.preview.Preview(context.Background(), PreviewRequest{
+	unchangedResp, err := unchangedEnv.preview.Preview(t.Context(), PreviewRequest{
 		StorageID: "stable",
 		Location:  &rootLoc,
 		FileIDs:   []string{"selected"},
@@ -471,7 +451,7 @@ func TestPreviewSameNameOwnersCaseRulesAndPermissions(t *testing.T) {
 		canRename: true,
 		engine:    mappingEngine(map[string]string{"A": "x", "B": "X"}),
 	})
-	caseResp, err := caseEnv.preview.Preview(context.Background(), PreviewRequest{
+	caseResp, err := caseEnv.preview.Preview(t.Context(), PreviewRequest{
 		StorageID: "stable",
 		Location:  &rootLoc,
 		FileIDs:   []string{"1", "2"},
@@ -481,14 +461,14 @@ func TestPreviewSameNameOwnersCaseRulesAndPermissions(t *testing.T) {
 	}
 
 	// Item with can_rename: false cannot be renamed even via target_name.
-	canRenameFalse := false
-	caseDrv.setCanRename("1", &canRenameFalse)
-	target := "renamed"
-	permResp, err := caseEnv.preview.Preview(context.Background(), PreviewRequest{
+	item := caseDrv.items["1"]
+	item.CanRename = new(false)
+	caseDrv.items["1"] = item
+	permResp, err := caseEnv.preview.Preview(t.Context(), PreviewRequest{
 		StorageID:  "stable",
 		Location:   &rootLoc,
 		FileIDs:    []string{"1"},
-		TargetName: &target,
+		TargetName: new("renamed"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -501,13 +481,12 @@ func TestPreviewSameNameOwnersCaseRulesAndPermissions(t *testing.T) {
 
 	// Provider without can_rename rejects preview.
 	roEnv := newTestEnv(t, caseDrv, testEnvOptions{storageID: "stable", canRename: false})
-	_, err = roEnv.preview.Preview(context.Background(), PreviewRequest{
+	_, err = roEnv.preview.Preview(t.Context(), PreviewRequest{
 		StorageID: "stable",
 		Location:  &rootLoc,
 		FileIDs:   []string{"1"},
 	})
-	var fe *fault.Error
-	if !errors.As(err, &fe) || fe.Code != fault.Validation {
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.Validation {
 		t.Fatalf("expected validation error for non-renamable storage, got %v", err)
 	}
 }
@@ -534,14 +513,12 @@ func TestPreviewConcurrentResetAndRevisionChangeFence(t *testing.T) {
 	env = newTestEnv(t, drv, testEnvOptions{storageID: "local", canRename: true})
 
 	// Create an existing preview before the failing replacement.
-	loc := storage.RootLocation()
-	_, err = env.preview.Preview(context.Background(), PreviewRequest{
+	_, err = env.preview.Preview(t.Context(), PreviewRequest{
 		StorageID: "local",
-		Location:  &loc,
+		Location:  new(storage.RootLocation()),
 		FileIDs:   []string{"one.txt"},
 	})
-	var fe *fault.Error
-	if !errors.As(err, &fe) || fe.Code != fault.StorageChanged {
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.StorageChanged {
 		t.Fatalf("expected STORAGE_CONNECTION_CHANGED after concurrent reset, got %v", err)
 	}
 
@@ -556,8 +533,7 @@ func TestPreviewConcurrentResetAndRevisionChangeFence(t *testing.T) {
 
 func TestPreviewStoreExpiryPurgeReleaseAndIsolation(t *testing.T) {
 	clock := newFakeClock()
-	ttl := 10 * time.Minute
-	store := NewPreviewStore(StoreOptions{TTL: &ttl, Now: clock.Now})
+	store := NewPreviewStore(StoreOptions{TTL: new(10 * time.Minute), Now: clock.Now})
 	src := storage.FileItem{ID: "one.txt", Name: "one.txt", Path: "one.txt"}
 	req := PreviewRequest{StorageID: "local", FileIDs: []string{"one.txt"}}
 	items := []PreviewItem{{FileID: "one.txt", OriginalName: "one.txt", NewName: "one.txt", Valid: true}}
@@ -583,13 +559,12 @@ func TestPreviewStoreExpiryPurgeReleaseAndIsolation(t *testing.T) {
 
 	// Direct Get on expired snapshot returns PREVIEW_EXPIRED.
 	_, err = store.Get(first.PreviewID)
-	var fe *fault.Error
-	if !errors.As(err, &fe) || fe.Code != fault.PreviewExpired {
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.PreviewExpired {
 		t.Fatalf("expected PREVIEW_EXPIRED, got %v", err)
 	}
 	// Second get after eviction returns PREVIEW_NOT_FOUND.
 	_, err = store.Get(first.PreviewID)
-	if !errors.As(err, &fe) || fe.Code != fault.PreviewNotFound {
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.PreviewNotFound {
 		t.Fatalf("expected PREVIEW_NOT_FOUND after eviction, got %v", err)
 	}
 
@@ -603,7 +578,7 @@ func TestPreviewStoreExpiryPurgeReleaseAndIsolation(t *testing.T) {
 	store.Release(second.PreviewID, "local")
 	store.Release(second.PreviewID, "local")
 	_, err = store.Get(second.PreviewID)
-	if !errors.As(err, &fe) || fe.Code != fault.PreviewNotFound {
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.PreviewNotFound {
 		t.Fatalf("expected PREVIEW_NOT_FOUND after Release, got %v", err)
 	}
 }

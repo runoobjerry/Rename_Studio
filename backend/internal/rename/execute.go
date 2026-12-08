@@ -171,31 +171,13 @@ func (s *ExecuteService) finishProgress(previewID string, phase Phase, errMsg *s
 	s.progress[previewID] = entry
 }
 
-type executeResult struct {
-	resp ExecuteResponse
-	err  error
-}
-
 // Execute starts the batch rename task detached from caller cancellation so closing
 // the frontend page does not interrupt an accepted rename, while returning ctx.Err()
 // promptly if the caller disconnects.
 func (s *ExecuteService) Execute(ctx context.Context, previewID string) (ExecuteResponse, error) {
-	accepted, finish, err := s.writes.Accept(ctx)
-	if err != nil {
-		return ExecuteResponse{}, writeNotStarted(err)
-	}
-	done := make(chan executeResult, 1)
-	go func() {
-		defer finish()
-		resp, err := s.run(accepted, previewID)
-		done <- executeResult{resp: resp, err: err}
-	}()
-	select {
-	case res := <-done:
-		return res.resp, res.err
-	case <-ctx.Done():
-		return ExecuteResponse{}, ctx.Err()
-	}
+	return runDetached(ctx, s.writes, func(accepted context.Context) (ExecuteResponse, error) {
+		return s.run(accepted, previewID)
+	})
 }
 
 func (s *ExecuteService) run(ctx context.Context, previewID string) (ExecuteResponse, error) {
@@ -231,8 +213,7 @@ func (s *ExecuteService) run(ctx context.Context, previewID string) (ExecuteResp
 		if finished {
 			return
 		}
-		msg := progressErrorMessage(execErr)
-		s.finishProgress(previewID, PhaseFailed, &msg, false)
+		s.finishProgress(previewID, PhaseFailed, new(progressErrorMessage(execErr)), false)
 	}()
 
 	s.log(slog.LevelDebug, "Batch rename revalidation started storage_id=%s operation_id=%s", storageID, previewID)
@@ -373,8 +354,7 @@ func (s *ExecuteService) executeSnapshot(
 		}
 		if !item.Changed {
 			execItem.Status = StatusSkipped
-			orig := item.OriginalName
-			execItem.ActualName = &orig
+			execItem.ActualName = new(item.OriginalName)
 		} else {
 			changed = append(changed, item)
 		}
@@ -415,40 +395,26 @@ func (s *ExecuteService) executeSnapshot(
 	}
 
 	requests := make([]storage.RenameRequest, len(changed))
-	sourceParents := make(map[string]storage.Location, len(changed))
+	var folderIDs []string
 	for i, item := range changed {
 		requests[i] = storage.RenameRequest{
 			FileID:  item.FileID,
 			NewName: item.NewName,
 		}
-		sourceParents[item.FileID] = byID[item.FileID].ParentDirectory()
-	}
-
-	var folderIDs []string
-	for _, src := range snapshot.Sources {
-		if src.IsDirectory {
-			if _, ok := sourceParents[src.ID]; ok {
-				folderIDs = append(folderIDs, src.ID)
-			}
+		if byID[item.FileID].IsDirectory {
+			folderIDs = append(folderIDs, item.FileID)
 		}
 	}
 	scope := directory.NewRenameCacheScope(folderIDs...)
 
 	observe := func(fileID string, file *storage.FileItem, outcomeErr *fault.Error, targetConfirmed bool) {
-		parent := sourceParents[fileID]
+		src := byID[fileID]
+		parent := src.ParentDirectory()
 		if outcomeErr != nil {
 			scope.ObserveError(fileID, parent, outcomeErr)
 			return
 		}
-		if file != nil {
-			scope.ObserveFile(fileID, parent, byID[fileID].Name, file.ToRenameFile(), targetConfirmed)
-		}
-	}
-
-	recordProgress := func(count int) {
-		s.updateProgress(snapshot.PreviewID, func(p *Progress) {
-			p.Processed += count
-		})
+		scope.ObserveFile(fileID, parent, src.Name, file.ToRenameFile(), targetConfirmed)
 	}
 
 	s.updateProgress(snapshot.PreviewID, func(p *Progress) {
@@ -458,7 +424,15 @@ func (s *ExecuteService) executeSnapshot(
 	guard.InvalidateAliasCaches()
 	defer guard.InvalidateAliasCaches()
 	writeErr := s.directories.WithWrite(snapshot.Request.StorageID, snapshot.ConnectionRevision, scope, func() error {
-		return s.writeItems(ctx, driver, snapshot, requests, byID, items, indexByID, recordProgress, observe)
+		return s.writeItems(ctx, batchWrite{
+			driver:    driver,
+			snapshot:  snapshot,
+			requests:  requests,
+			sources:   byID,
+			items:     items,
+			indexByID: indexByID,
+			observe:   observe,
+		})
 	})
 	if writeErr != nil {
 		return ExecuteResponse{}, writeErr
@@ -466,38 +440,45 @@ func (s *ExecuteService) executeSnapshot(
 	return buildExecuteResponse(snapshot.PreviewID, items), nil
 }
 
-func (s *ExecuteService) writeItems(
-	ctx context.Context,
-	driver storage.Driver,
-	snapshot PreviewSnapshot,
-	requests []storage.RenameRequest,
-	sources map[string]storage.FileItem,
-	items []ExecuteItem,
-	indexByID map[string]int,
-	onProcessed func(int),
-	observe func(string, *storage.FileItem, *fault.Error, bool),
-) error {
+type batchWrite struct {
+	driver    storage.Driver
+	snapshot  PreviewSnapshot
+	requests  []storage.RenameRequest
+	sources   map[string]storage.FileItem
+	items     []ExecuteItem
+	indexByID map[string]int
+	observe   func(string, *storage.FileItem, *fault.Error, bool)
+}
+
+func (s *ExecuteService) writeItems(ctx context.Context, batch batchWrite) error {
 	dispatch, cancel := context.WithTimeout(ctx, s.writeTimeout)
 	defer cancel()
-	op := s.writes.Operation(dispatch, driver.ProviderType(), scheduler.Connection{
-		ID: snapshot.Request.StorageID, Revision: snapshot.ConnectionRevision,
+	op := s.writes.Operation(dispatch, batch.driver.ProviderType(), scheduler.Connection{
+		ID: batch.snapshot.Request.StorageID, Revision: batch.snapshot.ConnectionRevision,
 	})
 	defer op.Stop()
 
-	results := make([]itemWriteResult[storage.FileItem], len(requests))
+	results := make([]itemWriteResult[storage.FileItem], len(batch.requests))
 	var next atomic.Int64
 	var workers sync.WaitGroup
-	for range min(op.Parallelism(), len(requests)) {
+	for range min(op.Parallelism(), len(batch.requests)) {
 		workers.Go(func() {
 			for !op.Done() {
 				i := int(next.Add(1)) - 1
-				if i >= len(requests) {
+				if i >= len(batch.requests) {
 					return
 				}
-				req := requests[i]
-				outcome := runItemWrite(op, req, func(ctx context.Context) (storage.FileItem, error) {
-					return driver.RenameItem(ctx, sources[req.FileID], req.NewName)
-				}, driver.GetMetadata, func(file storage.FileItem) string { return file.Name }, observe, s.logger)
+				req := batch.requests[i]
+				outcome := runItemWrite(op, itemWriteSpec[storage.FileItem]{
+					req: req,
+					write: func(ctx context.Context) (storage.FileItem, error) {
+						return batch.driver.RenameItem(ctx, batch.sources[req.FileID], req.NewName)
+					},
+					read:    batch.driver.GetMetadata,
+					nameOf:  func(file storage.FileItem) string { return file.Name },
+					observe: batch.observe,
+					logger:  s.logger,
+				})
 				results[i] = outcome
 				if outcome.err != nil {
 					if !dispatchInterrupted(outcome.err) {
@@ -505,7 +486,9 @@ func (s *ExecuteService) writeItems(
 					}
 					return
 				}
-				onProcessed(1)
+				s.updateProgress(batch.snapshot.PreviewID, func(p *Progress) {
+					p.Processed++
+				})
 			}
 		})
 	}
@@ -539,10 +522,10 @@ func (s *ExecuteService) writeItems(
 	}
 	if unexpected != nil {
 		s.log(slog.LevelError, "Rename dispatch interrupted storage_id=%s operation_id=%s",
-			snapshot.Request.StorageID, snapshot.PreviewID)
+			batch.snapshot.Request.StorageID, batch.snapshot.PreviewID)
 	}
-	for i, req := range requests {
-		item := &items[indexByID[req.FileID]]
+	for i, req := range batch.requests {
+		item := &batch.items[batch.indexByID[req.FileID]]
 		result := results[i]
 		switch {
 		case result.fault != nil:
@@ -558,35 +541,23 @@ func (s *ExecuteService) writeItems(
 
 func recordExecuteFailure(item *ExecuteItem, fe *fault.Error) {
 	item.Status = failureStatus(fe)
-	msg := fe.Message
-	code := fe.Code
-	item.Error = &msg
-	item.ErrorCode = &code
+	item.Error = new(fe.Message)
+	item.ErrorCode = new(fe.Code)
 	item.Details = nonEmptyDetails(fe.Details)
 	item.ActualName = extractActualName(fe.Details)
-	item.CurrentFile = nil
 }
 
 func recordExecuteSuccess(item *ExecuteItem, current storage.FileItem) {
 	item.Status = StatusRenamed
-	item.Error = nil
-	item.ErrorCode = nil
-	item.Details = nil
-	newName := item.NewName
-	item.ActualName = &newName
-	fileCopy := storage.CloneFileItem(current)
-	item.CurrentFile = &fileCopy
+	item.ActualName = new(item.NewName)
+	item.CurrentFile = new(storage.CloneFileItem(current))
 }
 
 func buildExecuteResponse(previewID string, items []ExecuteItem) ExecuteResponse {
-	incomplete := false
-	for _, item := range items {
-		// A skipped write still makes a batch incomplete when it carries the stop error.
-		if item.ErrorCode != nil {
-			incomplete = true
-			break
-		}
-	}
+	// A skipped write still makes a batch incomplete when it carries the stop error.
+	incomplete := slices.ContainsFunc(items, func(item ExecuteItem) bool {
+		return item.ErrorCode != nil
+	})
 	status := ExecutionCompleted
 	if incomplete {
 		status = ExecutionIncomplete

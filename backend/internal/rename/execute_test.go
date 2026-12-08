@@ -3,6 +3,7 @@ package rename
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,7 +29,6 @@ type stableDriver struct {
 	loseResponse      bool
 	unreadableAfter   bool
 	overrideConfirmed map[string]string
-	failTargets       map[string]bool
 	dirID             string
 	listCalls         int
 	verifyCalls       int
@@ -39,38 +39,23 @@ func newStableDriver(names map[string]string) *stableDriver {
 		providerType:      "stable",
 		items:             make(map[string]storage.FileItem, len(names)),
 		overrideConfirmed: make(map[string]string),
-		failTargets:       make(map[string]bool),
 		dirID:             "directory",
 	}
-	keys := make([]string, 0, len(names))
-	for k := range names {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
+	keys := slices.Sorted(maps.Keys(names))
 	d.order = keys
 	for _, id := range keys {
 		name := names[id]
-		loc := storage.IDLocation(id)
-		parentLoc := storage.RootLocation()
 		d.items[id] = storage.FileItem{
 			ID:             id,
 			Name:           name,
 			Path:           "display/" + name,
 			ParentPath:     "display",
 			IsDirectory:    false,
-			Location:       &loc,
-			ParentLocation: &parentLoc,
+			Location:       new(storage.IDLocation(id)),
+			ParentLocation: new(storage.RootLocation()),
 		}
 	}
 	return d
-}
-
-func (d *stableDriver) setCanRename(id string, v *bool) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	item := d.items[id]
-	item.CanRename = v
-	d.items[id] = item
 }
 
 func (d *stableDriver) ProviderType() string { return d.providerType }
@@ -153,9 +138,6 @@ func (d *stableDriver) Rename(ctx context.Context, fileID, newName string) (stor
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.failTargets[newName] {
-		return storage.FileItem{}, &fault.Error{Code: fault.Provider, Message: "Write rejected"}
-	}
 	item, ok := d.items[fileID]
 	if !ok {
 		return storage.FileItem{}, &fault.Error{Code: fault.NotFound, Message: "Item missing"}
@@ -232,6 +214,16 @@ func (d *gatedWriteDriver) RenameSingle(ctx context.Context, id, newName string)
 	return item.ToRenameFile(), err
 }
 
+type executeResult struct {
+	resp ExecuteResponse
+	err  error
+}
+
+type singleResult struct {
+	resp SingleExecuteResponse
+	err  error
+}
+
 func TestSingleAndBatchShareProviderBudgetAcrossConnections(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		writes := scheduler.New(map[string]scheduler.Limits{"stable": {MaxConcurrency: 1}})
@@ -253,9 +245,8 @@ func TestSingleAndBatchShareProviderBudgetAcrossConnections(t *testing.T) {
 			t.Fatal(err)
 		}
 		root := storage.RootLocation()
-		name := "AA"
 		snap, err := env.preview.Preview(t.Context(), PreviewRequest{
-			StorageID: "stable", Location: &root, FileIDs: []string{"a"}, TargetName: &name,
+			StorageID: "stable", Location: &root, FileIDs: []string{"a"}, TargetName: new("AA"),
 		})
 		if err != nil || !snap.Valid {
 			t.Fatalf("preview: %+v %v", snap, err)
@@ -359,16 +350,16 @@ func TestExecuteValidPreviewOnceAndSnapshotIsolation(t *testing.T) {
 		FileIDs:    []string{"one.txt"},
 		TargetName: &target,
 	}
-	preview, err := env.preview.Preview(context.Background(), req)
+	preview, err := env.preview.Preview(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Mutating request and returned preview response must not affect execution.
-	tampered := "tampered.txt"
-	req.TargetName = &tampered
+	target = "tampered.txt"
+	req.FileIDs[0] = "tampered.txt"
 	preview.Items[0].NewName = "response-tampered.txt"
 
-	res, err := env.execute.Execute(context.Background(), preview.PreviewID)
+	res, err := env.execute.Execute(t.Context(), preview.PreviewID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,9 +376,8 @@ func TestExecuteValidPreviewOnceAndSnapshotIsolation(t *testing.T) {
 	}
 
 	// Second execution of consumed preview returns PREVIEW_NOT_FOUND.
-	_, err = env.execute.Execute(context.Background(), preview.PreviewID)
-	var fe *fault.Error
-	if !errors.As(err, &fe) || fe.Code != fault.PreviewNotFound {
+	_, err = env.execute.Execute(t.Context(), preview.PreviewID)
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.PreviewNotFound {
 		t.Fatalf("expected PREVIEW_NOT_FOUND on replay, got %v", err)
 	}
 }
@@ -399,7 +389,7 @@ func TestExecuteRevalidationRejectionsAndExecutionStartedFalse(t *testing.T) {
 			t.Fatal(err)
 		}
 		env := newLocalEnv(t, root, mappingEngine(map[string]string{"one.txt": "new.txt"}))
-		preview, err := env.preview.Preview(context.Background(), PreviewRequest{
+		preview, err := env.preview.Preview(t.Context(), PreviewRequest{
 			StorageID: "local",
 			FileIDs:   []string{"one.txt"},
 		})
@@ -409,9 +399,8 @@ func TestExecuteRevalidationRejectionsAndExecutionStartedFalse(t *testing.T) {
 		if err := os.Rename(filepath.Join(root, "one.txt"), filepath.Join(root, "external.txt")); err != nil {
 			t.Fatal(err)
 		}
-		_, err = env.execute.Execute(context.Background(), preview.PreviewID)
-		var fe *fault.Error
-		if !errors.As(err, &fe) || fe.Code != fault.PreviewExpired || fe.Details["execution_started"] != false {
+		_, err = env.execute.Execute(t.Context(), preview.PreviewID)
+		if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.PreviewExpired || fe.Details["execution_started"] != false {
 			t.Fatalf("expected PREVIEW_EXPIRED with execution_started=false, got %v", err)
 		}
 	})
@@ -424,16 +413,15 @@ func TestExecuteRevalidationRejectionsAndExecutionStartedFalse(t *testing.T) {
 			}
 		}
 		env := newLocalEnv(t, root, mappingEngine(map[string]string{"one.txt": "occupied.txt"}))
-		preview, err := env.preview.Preview(context.Background(), PreviewRequest{
+		preview, err := env.preview.Preview(t.Context(), PreviewRequest{
 			StorageID: "local",
 			FileIDs:   []string{"one.txt"},
 		})
 		if err != nil || preview.Valid {
 			t.Fatalf("expected invalid preview: %+v %v", preview, err)
 		}
-		_, err = env.execute.Execute(context.Background(), preview.PreviewID)
-		var fe *fault.Error
-		if !errors.As(err, &fe) || fe.Code != fault.Validation || fe.Details["execution_started"] != false {
+		_, err = env.execute.Execute(t.Context(), preview.PreviewID)
+		if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.Validation || fe.Details["execution_started"] != false {
 			t.Fatalf("expected VALIDATION_ERROR with execution_started=false, got %v", err)
 		}
 		prog, err := env.execute.Progress(preview.PreviewID)
@@ -448,7 +436,7 @@ func TestExecuteRevalidationRejectionsAndExecutionStartedFalse(t *testing.T) {
 			t.Fatal(err)
 		}
 		env := newLocalEnv(t, root, mappingEngine(map[string]string{"one.txt": "target.txt"}))
-		preview, err := env.preview.Preview(context.Background(), PreviewRequest{
+		preview, err := env.preview.Preview(t.Context(), PreviewRequest{
 			StorageID: "local",
 			FileIDs:   []string{"one.txt"},
 		})
@@ -458,9 +446,8 @@ func TestExecuteRevalidationRejectionsAndExecutionStartedFalse(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(root, "target.txt"), []byte("external"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_, err = env.execute.Execute(context.Background(), preview.PreviewID)
-		var fe *fault.Error
-		if !errors.As(err, &fe) || fe.Code != fault.PreviewExpired || fe.Details["execution_started"] != false {
+		_, err = env.execute.Execute(t.Context(), preview.PreviewID)
+		if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.PreviewExpired || fe.Details["execution_started"] != false {
 			t.Fatalf("expected PREVIEW_EXPIRED on new conflict, got %v", err)
 		}
 	})
@@ -476,14 +463,14 @@ func TestExecuteDirectoryRenameDoesNotRenameChildren(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := newLocalEnv(t, root, mappingEngine(map[string]string{"season-one": "season-01"}))
-	preview, err := env.preview.Preview(context.Background(), PreviewRequest{
+	preview, err := env.preview.Preview(t.Context(), PreviewRequest{
 		StorageID: "local",
 		FileIDs:   []string{"season-one"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := env.execute.Execute(context.Background(), preview.PreviewID)
+	res, err := env.execute.Execute(t.Context(), preview.PreviewID)
 	if err != nil || res.Status != ExecutionCompleted {
 		t.Fatalf("unexpected execute result: %+v %v", res, err)
 	}
@@ -502,7 +489,7 @@ func TestUnknownReconciledWithDifferentActualNameReportsFailed(t *testing.T) {
 		engine:    mappingEngine(map[string]string{"A": "X", "B": "Y"}),
 	})
 	rootLoc := storage.RootLocation()
-	preview, err := env.preview.Preview(context.Background(), PreviewRequest{
+	preview, err := env.preview.Preview(t.Context(), PreviewRequest{
 		StorageID: "stable",
 		Location:  &rootLoc,
 		FileIDs:   []string{"1", "2"},
@@ -510,7 +497,7 @@ func TestUnknownReconciledWithDifferentActualNameReportsFailed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := env.execute.Execute(context.Background(), preview.PreviewID)
+	res, err := env.execute.Execute(t.Context(), preview.PreviewID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -537,7 +524,7 @@ func TestExecuteCachePatchAndInvalidationIntegration(t *testing.T) {
 
 	// Prime the directory cache.
 	rootLoc := storage.RootLocation()
-	if _, err := env.directories.ListDirectory(context.Background(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached}); err != nil {
+	if _, err := env.directories.ListDirectory(t.Context(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached}); err != nil {
 		t.Fatal(err)
 	}
 	if drv.listCalls != 1 {
@@ -545,7 +532,7 @@ func TestExecuteCachePatchAndInvalidationIntegration(t *testing.T) {
 	}
 
 	// Preview reuses cached directory listing (still 1 list call).
-	preview, err := env.preview.Preview(context.Background(), PreviewRequest{
+	preview, err := env.preview.Preview(t.Context(), PreviewRequest{
 		StorageID: "stable",
 		Location:  &rootLoc,
 		FileIDs:   []string{"1"},
@@ -558,7 +545,7 @@ func TestExecuteCachePatchAndInvalidationIntegration(t *testing.T) {
 	}
 
 	// Execute does 1 verify read, renames file 1, and patches cache in-place.
-	res, err := env.execute.Execute(context.Background(), preview.PreviewID)
+	res, err := env.execute.Execute(t.Context(), preview.PreviewID)
 	if err != nil || res.Status != ExecutionCompleted {
 		t.Fatalf("execute failed: %+v %v", res, err)
 	}
@@ -568,7 +555,7 @@ func TestExecuteCachePatchAndInvalidationIntegration(t *testing.T) {
 
 	// Cached read after execute hits the patched cache without calling driver!
 	callsBefore := drv.listCalls
-	listing, err := env.directories.ListDirectory(context.Background(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached})
+	listing, err := env.directories.ListDirectory(t.Context(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -586,10 +573,10 @@ func TestExecuteCachePatchAndInvalidationIntegration(t *testing.T) {
 		cacheDirectories: true,
 		engine:           mappingEngine(map[string]string{"beta.txt": "beta-new.txt"}),
 	})
-	if _, err := env2.directories.ListDirectory(context.Background(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached}); err != nil {
+	if _, err := env2.directories.ListDirectory(t.Context(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached}); err != nil {
 		t.Fatal(err)
 	}
-	p2, err := env2.preview.Preview(context.Background(), PreviewRequest{
+	p2, err := env2.preview.Preview(t.Context(), PreviewRequest{
 		StorageID: "stable",
 		Location:  &rootLoc,
 		FileIDs:   []string{"2"},
@@ -599,13 +586,13 @@ func TestExecuteCachePatchAndInvalidationIntegration(t *testing.T) {
 	}
 	drv.loseResponse = true
 	drv.unreadableAfter = true
-	res2, err := env2.execute.Execute(context.Background(), p2.PreviewID)
+	res2, err := env2.execute.Execute(t.Context(), p2.PreviewID)
 	if err != nil || res2.Status != ExecutionIncomplete || res2.Items[0].Status != StatusUnknown {
 		t.Fatalf("expected unknown execute result: %+v %v", res2, err)
 	}
 	// Cache must be empty after unknown write so next cached read hits driver.
 	callsBefore = drv.listCalls
-	if _, err := env2.directories.ListDirectory(context.Background(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached}); err != nil {
+	if _, err := env2.directories.ListDirectory(t.Context(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached}); err != nil {
 		t.Fatal(err)
 	}
 	if drv.listCalls != callsBefore+1 {

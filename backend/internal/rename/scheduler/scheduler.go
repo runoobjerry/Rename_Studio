@@ -181,8 +181,7 @@ func Attempt(ctx context.Context, readyAt func() time.Time, call func(context.Co
 	defer func() {
 		q.mu.Lock()
 		defer q.mu.Unlock()
-		var fe *fault.Error
-		if !completed || (errors.As(err, &fe) && fe.Code == fault.RenameOutcomeUnknown) {
+		if fe, ok := errors.AsType[*fault.Error](err); !completed || (ok && fe.Code == fault.RenameOutcomeUnknown) {
 			work.pending = true
 			work.operation.pending++
 		}

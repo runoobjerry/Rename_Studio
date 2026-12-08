@@ -61,11 +61,6 @@ func (s *SingleRenameService) Wait(ctx context.Context) error {
 	return s.writes.Wait(ctx)
 }
 
-type singleResult struct {
-	resp SingleExecuteResponse
-	err  error
-}
-
 // Execute starts a direct single-item rename detached from caller cancellation so
 // closing the frontend page does not prevent completion or cache reconciliation,
 // while returning ctx.Err() promptly if the caller disconnects.
@@ -74,22 +69,9 @@ func (s *SingleRenameService) Execute(
 	storageID string,
 	req SingleExecuteRequest,
 ) (SingleExecuteResponse, error) {
-	accepted, finish, err := s.writes.Accept(ctx)
-	if err != nil {
-		return SingleExecuteResponse{}, writeNotStarted(err)
-	}
-	done := make(chan singleResult, 1)
-	go func() {
-		defer finish()
-		resp, err := s.run(accepted, storageID, req)
-		done <- singleResult{resp: resp, err: err}
-	}()
-	select {
-	case res := <-done:
-		return res.resp, res.err
-	case <-ctx.Done():
-		return SingleExecuteResponse{}, ctx.Err()
-	}
+	return runDetached(ctx, s.writes, func(accepted context.Context) (SingleExecuteResponse, error) {
+		return s.run(accepted, storageID, req)
+	})
 }
 
 func (s *SingleRenameService) run(
@@ -143,9 +125,7 @@ func (s *SingleRenameService) run(
 			scope.ObserveError(fileID, req.Location, outcomeErr)
 			return
 		}
-		if file != nil {
-			scope.ObserveFile(fileID, req.Location, req.OriginalName, *file, targetConfirmed)
-		}
+		scope.ObserveFile(fileID, req.Location, req.OriginalName, *file, targetConfirmed)
 	}
 
 	guard.InvalidateAliasCaches()
@@ -158,11 +138,16 @@ func (s *SingleRenameService) run(
 			ID: storageID, Revision: req.Revision,
 		})
 		defer op.Stop()
-		outcome = runItemWrite(op, storage.RenameRequest{
-			FileID: req.FileID, NewName: req.TargetName,
-		}, func(ctx context.Context) (storage.RenameFile, error) {
-			return driver.RenameSingle(ctx, req.FileID, req.TargetName)
-		}, driver.GetSingleMetadata, func(file storage.RenameFile) string { return file.Name }, observe, s.logger)
+		outcome = runItemWrite(op, itemWriteSpec[storage.RenameFile]{
+			req: storage.RenameRequest{FileID: req.FileID, NewName: req.TargetName},
+			write: func(ctx context.Context) (storage.RenameFile, error) {
+				return driver.RenameSingle(ctx, req.FileID, req.TargetName)
+			},
+			read:    driver.GetSingleMetadata,
+			nameOf:  func(file storage.RenameFile) string { return file.Name },
+			observe: observe,
+			logger:  s.logger,
+		})
 		if dispatchInterrupted(outcome.err) {
 			return writeNotStarted(outcome.err)
 		}
@@ -181,24 +166,21 @@ func (s *SingleRenameService) run(
 	if outcome.fault != nil {
 		fe := outcome.fault
 		item.Status = failureStatus(fe)
-		msg := fe.Message
-		code := fe.Code
-		item.Error = &msg
-		item.ErrorCode = &code
+		item.Error = new(fe.Message)
+		item.ErrorCode = new(fe.Code)
 		item.Details = nonEmptyDetails(fe.Details)
 		item.ActualName = extractActualName(fe.Details)
 		execStatus = ExecutionIncomplete
 		s.log(
 			slog.LevelWarn,
 			"Single rename incomplete status=%s error_code=%s duration_ms=%.2f storage_id=%s operation_id=%s",
-			item.Status, code, elapsedMS(started), storageID, req.OperationID,
+			item.Status, fe.Code, elapsedMS(started), storageID, req.OperationID,
 		)
 	} else {
 		fileCopy := storage.CloneRenameFile(*outcome.file)
-		actual := fileCopy.Name
 		item.Status = StatusRenamed
 		item.CurrentFile = &fileCopy
-		item.ActualName = &actual
+		item.ActualName = new(fileCopy.Name)
 		execStatus = ExecutionCompleted
 		s.log(
 			slog.LevelInfo,
@@ -207,11 +189,12 @@ func (s *SingleRenameService) run(
 		)
 	}
 
-	items := []SingleExecuteItem{item}
+	var counts ResultCounts
+	addStatusCount(&counts, item.Status)
 	return SingleExecuteResponse{
 		OperationID: req.OperationID,
 		Status:      execStatus,
-		Counts:      countsFromSingleItems(items),
-		Items:       items,
+		Counts:      counts,
+		Items:       []SingleExecuteItem{item},
 	}, nil
 }

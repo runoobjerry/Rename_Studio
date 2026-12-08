@@ -39,20 +39,16 @@ func (d *directDriver) GetMetadataMany(context.Context, []string) ([]storage.Fil
 	return nil, errors.New("not used by single rename")
 }
 func (d *directDriver) renameFile(name string) storage.RenameFile {
-	loc := storage.IDLocation("opaque-id")
-	parentLoc := storage.RootLocation()
 	rf := storage.RenameFile{
 		ID:             "opaque-id",
 		Name:           name,
 		IsDirectory:    false,
-		Location:       &loc,
-		ParentLocation: &parentLoc,
+		Location:       new(storage.IDLocation("opaque-id")),
+		ParentLocation: new(storage.RootLocation()),
 	}
 	if !d.noDisplayPaths {
-		p := name
-		pp := ""
-		rf.Path = &p
-		rf.ParentPath = &pp
+		rf.Path = new(name)
+		rf.ParentPath = new("")
 	}
 	return rf
 }
@@ -127,7 +123,6 @@ func singleReq() SingleExecuteRequest {
 }
 
 func TestSingleUnknownWriteReconciledOnceWithoutReplay(t *testing.T) {
-	strPtr := func(s string) *string { return &s }
 	cases := []struct {
 		name          string
 		confirmedName *string
@@ -138,25 +133,25 @@ func TestSingleUnknownWriteReconciledOnceWithoutReplay(t *testing.T) {
 	}{
 		{
 			name:          "confirmed-target",
-			confirmedName: strPtr("new.txt"),
+			confirmedName: new("new.txt"),
 			wantStatus:    StatusRenamed,
 			wantExec:      ExecutionCompleted,
-			wantActual:    strPtr("new.txt"),
+			wantActual:    new("new.txt"),
 		},
 		{
 			name:          "confirmed-different-name",
-			confirmedName: strPtr("external.txt"),
+			confirmedName: new("external.txt"),
 			wantStatus:    StatusFailed,
 			wantExec:      ExecutionIncomplete,
-			wantCode:      func() *fault.Code { c := fault.Provider; return &c }(),
-			wantActual:    strPtr("external.txt"),
+			wantCode:      new(fault.Provider),
+			wantActual:    new("external.txt"),
 		},
 		{
 			name:          "unconfirmed-unknown",
 			confirmedName: nil,
 			wantStatus:    StatusUnknown,
 			wantExec:      ExecutionIncomplete,
-			wantCode:      func() *fault.Code { c := fault.RenameOutcomeUnknown; return &c }(),
+			wantCode:      new(fault.RenameOutcomeUnknown),
 			wantActual:    nil,
 		},
 	}
@@ -168,7 +163,7 @@ func TestSingleUnknownWriteReconciledOnceWithoutReplay(t *testing.T) {
 				confirmedName: tc.confirmedName,
 			}
 			env := newTestEnv(t, drv, testEnvOptions{storageID: "direct", canRename: true})
-			res, err := env.single.Execute(context.Background(), "direct", singleReq())
+			res, err := env.single.Execute(t.Context(), "direct", singleReq())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -196,11 +191,10 @@ func TestSingleUnknownWriteReconciledOnceWithoutReplay(t *testing.T) {
 }
 
 func TestSingleDirectResponseRequiresConfirmedTargetName(t *testing.T) {
-	other := "unexpected.txt"
-	drv := &directDriver{directName: &other}
+	drv := &directDriver{directName: new("unexpected.txt")}
 	env := newTestEnv(t, drv, testEnvOptions{storageID: "direct", canRename: true})
 
-	res, err := env.single.Execute(context.Background(), "direct", singleReq())
+	res, err := env.single.Execute(t.Context(), "direct", singleReq())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +210,7 @@ func TestSingleRenameAllowsNilDisplayPaths(t *testing.T) {
 	drv := &directDriver{noDisplayPaths: true}
 	env := newTestEnv(t, drv, testEnvOptions{storageID: "direct", canRename: true})
 
-	res, err := env.single.Execute(context.Background(), "direct", singleReq())
+	res, err := env.single.Execute(t.Context(), "direct", singleReq())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,9 +226,8 @@ func TestSingleRenameRejectsStaleRevisionBusyAndUnsupportedBeforeWriting(t *test
 
 	stale := singleReq()
 	stale.Revision = 2
-	_, err := env.single.Execute(context.Background(), "direct", stale)
-	var fe *fault.Error
-	if !errors.As(err, &fe) || fe.Code != fault.StorageChanged {
+	_, err := env.single.Execute(t.Context(), "direct", stale)
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.StorageChanged {
 		t.Fatalf("expected STORAGE_CONNECTION_CHANGED, got %v", err)
 	}
 
@@ -242,15 +235,15 @@ func TestSingleRenameRejectsStaleRevisionBusyAndUnsupportedBeforeWriting(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = env.single.Execute(context.Background(), "direct", singleReq())
+	_, err = env.single.Execute(t.Context(), "direct", singleReq())
 	guard.Release()
-	if !errors.As(err, &fe) || fe.Code != fault.StorageBusy {
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.StorageBusy {
 		t.Fatalf("expected STORAGE_BUSY, got %v", err)
 	}
 
 	roEnv := newTestEnv(t, drv, testEnvOptions{storageID: "direct", canRename: false})
-	_, err = roEnv.single.Execute(context.Background(), "direct", singleReq())
-	if !errors.As(err, &fe) || fe.Code != fault.Validation {
+	_, err = roEnv.single.Execute(t.Context(), "direct", singleReq())
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.Validation {
 		t.Fatalf("expected VALIDATION_ERROR for non-renamable storage, got %v", err)
 	}
 	if drv.writes != 0 {
@@ -264,7 +257,7 @@ func TestCancelledSingleWriteContinuesAndReleasesConnection(t *testing.T) {
 	drv := &directDriver{started: started, release: release}
 	env := newTestEnv(t, drv, testEnvOptions{storageID: "direct", canRename: true})
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	errCh := make(chan error, 1)
 	go func() {
 		_, err := env.single.Execute(ctx, "direct", singleReq())
@@ -288,14 +281,13 @@ func TestCancelledSingleWriteContinuesAndReleasesConnection(t *testing.T) {
 	}
 
 	// Another single rename must be rejected with STORAGE_BUSY while write finishes.
-	_, busyErr := env.single.Execute(context.Background(), "direct", singleReq())
-	var fe *fault.Error
-	if !errors.As(busyErr, &fe) || fe.Code != fault.StorageBusy {
+	_, busyErr := env.single.Execute(t.Context(), "direct", singleReq())
+	if fe, ok := errors.AsType[*fault.Error](busyErr); !ok || fe.Code != fault.StorageBusy {
 		t.Fatalf("expected STORAGE_BUSY while detached write runs, got %v", busyErr)
 	}
 
 	close(release)
-	if err := env.single.Wait(context.Background()); err != nil {
+	if err := env.single.Wait(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -336,11 +328,11 @@ func TestCancelledSingleWritePatchesDirectoryCache(t *testing.T) {
 	})
 
 	rootLoc := storage.RootLocation()
-	if _, err := env.directories.ListDirectory(context.Background(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached}); err != nil {
+	if _, err := env.directories.ListDirectory(t.Context(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached}); err != nil {
 		t.Fatal(err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	errCh := make(chan error, 1)
 	go func() {
 		_, err := env.single.Execute(ctx, "stable", SingleExecuteRequest{
@@ -361,12 +353,12 @@ func TestCancelledSingleWritePatchesDirectoryCache(t *testing.T) {
 	}
 
 	close(drv.release)
-	if err := env.single.Wait(context.Background()); err != nil {
+	if err := env.single.Wait(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
 	callsBefore := drv.listCalls
-	listing, err := env.directories.ListDirectory(context.Background(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached})
+	listing, err := env.directories.ListDirectory(t.Context(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached})
 	if err != nil || drv.listCalls != callsBefore {
 		t.Fatalf("expected patched cache hit after cancelled single write: calls=%d->%d err=%v", callsBefore, drv.listCalls, err)
 	}
@@ -386,10 +378,10 @@ func TestSingleAndBatchMutualExclusionAndCachePatching(t *testing.T) {
 
 	// Prime cache and create a preview for item 2.
 	rootLoc := storage.RootLocation()
-	if _, err := env.directories.ListDirectory(context.Background(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached}); err != nil {
+	if _, err := env.directories.ListDirectory(t.Context(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached}); err != nil {
 		t.Fatal(err)
 	}
-	preview, err := env.preview.Preview(context.Background(), PreviewRequest{
+	preview, err := env.preview.Preview(t.Context(), PreviewRequest{
 		StorageID: "stable",
 		Location:  &rootLoc,
 		FileIDs:   []string{"2"},
@@ -399,7 +391,7 @@ func TestSingleAndBatchMutualExclusionAndCachePatching(t *testing.T) {
 	}
 
 	// Single rename of item 1 patches cached parent directory and does NOT consume item 2's preview.
-	singleRes, err := env.single.Execute(context.Background(), "stable", SingleExecuteRequest{
+	singleRes, err := env.single.Execute(t.Context(), "stable", SingleExecuteRequest{
 		OperationID:  "72ec54b8-8818-42ec-9ca1-7ae217976c53",
 		Revision:     1,
 		FileID:       "1",
@@ -413,7 +405,7 @@ func TestSingleAndBatchMutualExclusionAndCachePatching(t *testing.T) {
 
 	// Cached listing reflects single rename without extra driver call.
 	callsBefore := drv.listCalls
-	listing, err := env.directories.ListDirectory(context.Background(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached})
+	listing, err := env.directories.ListDirectory(t.Context(), "stable", rootLoc, directory.ListOptions{Mode: directory.ModeCached})
 	if err != nil || drv.listCalls != callsBefore {
 		t.Fatalf("expected patched cache hit after single rename: calls=%d->%d err=%v", callsBefore, drv.listCalls, err)
 	}
@@ -431,10 +423,9 @@ func TestSingleAndBatchMutualExclusionAndCachePatching(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = env.execute.Execute(context.Background(), preview.PreviewID)
+	_, err = env.execute.Execute(t.Context(), preview.PreviewID)
 	guard.Release()
-	var fe *fault.Error
-	if !errors.As(err, &fe) || fe.Code != fault.StorageBusy {
+	if fe, ok := errors.AsType[*fault.Error](err); !ok || fe.Code != fault.StorageBusy {
 		t.Fatalf("expected STORAGE_BUSY while connection is occupied, got %v", err)
 	}
 }

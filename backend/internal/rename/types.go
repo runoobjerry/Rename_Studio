@@ -282,14 +282,6 @@ func countsFromExecuteItems(items []ExecuteItem) ResultCounts {
 	return counts
 }
 
-func countsFromSingleItems(items []SingleExecuteItem) ResultCounts {
-	var counts ResultCounts
-	for _, item := range items {
-		addStatusCount(&counts, item.Status)
-	}
-	return counts
-}
-
 func addStatusCount(counts *ResultCounts, status ItemStatus) {
 	switch status {
 	case StatusRenamed:

@@ -34,7 +34,7 @@ type PreviewService struct {
 	logger      *logging.Logger
 }
 
-// NewPreviewService constructs a PreviewService. If store is nil, a default store is created.
+// NewPreviewService constructs a PreviewService.
 func NewPreviewService(
 	manager StorageManager,
 	directories DirectoryService,
@@ -42,9 +42,6 @@ func NewPreviewService(
 	store *PreviewStore,
 	opts ServiceOptions,
 ) *PreviewService {
-	if store == nil {
-		store = NewPreviewStore(StoreOptions{})
-	}
 	return &PreviewService{
 		manager:     manager,
 		directories: directories,
@@ -149,12 +146,6 @@ func (s *PreviewService) evaluate(
 	defer lease.Release()
 	driver := lease.Driver()
 
-	def, err := s.manager.ProviderDefinition(req.StorageID)
-	if err != nil {
-		return nil, nil, false, err
-	}
-	supportsRename := def.Info.CanRename
-
 	if dupIDs := duplicateStrings(req.FileIDs); len(dupIDs) > 0 {
 		return nil, nil, false, &fault.Error{
 			Code:    fault.Validation,
@@ -181,8 +172,7 @@ func (s *PreviewService) evaluate(
 		}
 		prefetchedSiblings = listing.Items
 		if listing.Location != nil {
-			canonical := *listing.Location
-			req.Location = &canonical
+			req.Location = new(*listing.Location)
 		}
 		byID := make(map[string]storage.FileItem, len(prefetchedSiblings))
 		for _, item := range prefetchedSiblings {
@@ -275,15 +265,19 @@ func (s *PreviewService) evaluate(
 
 	// Any target occupied by another item in the directory conflicts, including
 	// items selected for renaming in the same batch (swap/cycle/chain).
-	nameOwners := make(map[string]map[string]struct{}, len(siblings))
+	type nameOwner struct {
+		id       string
+		multiple bool
+	}
+	nameOwners := make(map[string]nameOwner, len(siblings))
 	for _, sibling := range siblings {
 		norm := driver.NormalizeName(sibling.Name)
-		owners := nameOwners[norm]
-		if owners == nil {
-			owners = make(map[string]struct{}, 1)
-			nameOwners[norm] = owners
+		if cur, ok := nameOwners[norm]; !ok {
+			nameOwners[norm] = nameOwner{id: sibling.ID}
+		} else if cur.id != sibling.ID {
+			cur.multiple = true
+			nameOwners[norm] = cur
 		}
-		owners[sibling.ID] = struct{}{}
 	}
 
 	results := make([]PreviewItem, len(files))
@@ -296,30 +290,25 @@ func (s *PreviewService) evaluate(
 		var errMsg *string
 		var details map[string]any
 		if issue := driver.ValidateTargetName(item, newName); issue != nil {
-			msg := issue.Message
-			errMsg = &msg
+			errMsg = new(issue.Message)
 			details = issue.Details()
 		}
 
 		canRenameFalse := item.CanRename != nil && !*item.CanRename
-		if (!supportsRename || canRenameFalse) && changed {
-			msg := "This item cannot be renamed with the current permissions"
-			errMsg = &msg
-			reason := "ITEM_RENAME_UNAVAILABLE"
-			if !supportsRename {
-				reason = "RENAME_UNSUPPORTED"
-			}
+		if canRenameFalse && changed {
+			errMsg = new("This item cannot be renamed with the current permissions")
 			details = map[string]any{
-				"reason": reason,
+				"reason": "ITEM_RENAME_UNAVAILABLE",
 				"params": map[string]any{},
 			}
 		}
 
 		// Pre-existing duplicate names may remain unchanged; only changed targets create conflicts.
-		conflict := changed && (targetCounts[normTarget] > 1 || hasOtherOwner(nameOwners[normTarget], item.ID))
+		owner, occupied := nameOwners[normTarget]
+		otherOwned := occupied && (owner.multiple || owner.id != item.ID)
+		conflict := changed && (targetCounts[normTarget] > 1 || otherOwned)
 		if conflict && errMsg == nil {
-			msg := "目标名称出现重复"
-			errMsg = &msg
+			errMsg = new("目标名称出现重复")
 		}
 
 		valid := errMsg == nil && !conflict
@@ -352,29 +341,17 @@ func (s *PreviewService) logPhase(storageID, phase string, itemCount int, starte
 
 func duplicateStrings(values []string) []string {
 	counts := make(map[string]int, len(values))
-	order := make([]string, 0, len(values))
 	for _, v := range values {
-		if counts[v] == 0 {
-			order = append(order, v)
-		}
 		counts[v]++
 	}
 	var duplicates []string
-	for _, v := range order {
+	for _, v := range values {
 		if counts[v] > 1 {
 			duplicates = append(duplicates, v)
+			counts[v] = 0
 		}
 	}
 	return duplicates
-}
-
-func hasOtherOwner(owners map[string]struct{}, selfID string) bool {
-	for id := range owners {
-		if id != selfID {
-			return true
-		}
-	}
-	return false
 }
 
 func previewConnectionChangedError() error {

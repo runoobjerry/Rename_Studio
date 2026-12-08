@@ -57,6 +57,43 @@ func dispatchInterrupted(err error) bool {
 		errors.Is(err, scheduler.ErrStopped)
 }
 
+func runDetached[T any](
+	ctx context.Context,
+	writes *scheduler.Scheduler,
+	fn func(context.Context) (T, error),
+) (T, error) {
+	var zero T
+	accepted, finish, err := writes.Accept(ctx)
+	if err != nil {
+		return zero, writeNotStarted(err)
+	}
+	type result struct {
+		resp T
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		defer finish()
+		resp, err := fn(accepted)
+		done <- result{resp: resp, err: err}
+	}()
+	select {
+	case res := <-done:
+		return res.resp, res.err
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	}
+}
+
+type itemWriteSpec[T any] struct {
+	req     storage.RenameRequest
+	write   func(context.Context) (T, error)
+	read    func(context.Context, string) (T, error)
+	nameOf  func(T) string
+	observe func(fileID string, file *T, err *fault.Error, targetConfirmed bool)
+	logger  *logging.Logger
+}
+
 type itemWriteResult[T any] struct {
 	file      *T
 	fault     *fault.Error
@@ -73,17 +110,9 @@ func callProvider[T any](call func() (T, error)) (value T, err error) {
 	return call()
 }
 
-func runItemWrite[T any](
-	op *scheduler.Operation,
-	req storage.RenameRequest,
-	write func(context.Context) (T, error),
-	read func(context.Context, string) (T, error),
-	nameOf func(T) string,
-	observe func(string, *T, *fault.Error, bool),
-	logger *logging.Logger,
-) itemWriteResult[T] {
+func runItemWrite[T any](op *scheduler.Operation, spec itemWriteSpec[T]) itemWriteResult[T] {
 	ctx, work := op.Work()
-	value, err := callProvider(func() (T, error) { return write(ctx) })
+	value, err := callProvider(func() (T, error) { return spec.write(ctx) })
 	out := itemWriteResult[T]{attempted: work.Attempted()}
 	if err == nil {
 		out.file = &value
@@ -105,9 +134,7 @@ func runItemWrite[T any](
 		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), reconcileTimeout)
 		defer cancel()
 	}
-	out.file, out.fault = resolveOutcome(ctx, func(ctx context.Context, fileID string) (T, error) {
-		return callProvider(func() (T, error) { return read(ctx, fileID) })
-	}, nameOf, req, out.file, out.fault, observe, logger)
+	out.file, out.fault = resolveOutcome(ctx, spec, out.file, out.fault)
 	work.Resolve(isUnknownFault(out.fault))
 	return out
 }
@@ -121,8 +148,7 @@ func nonEmptyDetails(src map[string]any) map[string]any {
 
 func extractActualName(details map[string]any) *string {
 	if s, ok := details["actual_name"].(string); ok {
-		v := s
-		return &v
+		return new(s)
 	}
 	return nil
 }
@@ -132,39 +158,36 @@ func extractActualName(details map[string]any) *string {
 // confirmation for both paths.
 func resolveOutcome[T any](
 	ctx context.Context,
-	readMetadata func(context.Context, string) (T, error),
-	nameOf func(T) string,
-	req storage.RenameRequest,
+	spec itemWriteSpec[T],
 	file *T,
 	fe *fault.Error,
-	observe func(fileID string, file *T, err *fault.Error, targetConfirmed bool),
-	logger *logging.Logger,
 ) (*T, *fault.Error) {
 	var unknown *fault.Error
 	if isUnknownFault(fe) {
 		unknown = fe
 		// A lost response must be verified by resource identity, never replayed.
-		if logger != nil {
-			logger.Printf(slog.LevelDebug, "Rename", "Checking metadata after an uncertain write")
+		if spec.logger != nil {
+			spec.logger.Printf(slog.LevelDebug, "Rename", "Checking metadata after an uncertain write")
+		}
+		readMetadata := func(ctx context.Context, fileID string) (T, error) {
+			return callProvider(func() (T, error) { return spec.read(ctx, fileID) })
 		}
 		var confirmed *T
 		var metaErr error
 		if errors.Is(unknown, fault.ErrWriteMayStillCommit) {
-			confirmed, metaErr = pollRenameTarget(ctx, readMetadata, nameOf, req)
+			confirmed, metaErr = pollRenameTarget(ctx, readMetadata, spec.nameOf, spec.req)
 		} else {
 			var verified T
-			verified, metaErr = readMetadata(ctx, req.FileID)
+			verified, metaErr = readMetadata(ctx, spec.req.FileID)
 			if metaErr == nil {
 				confirmed = &verified
 			}
 		}
-		if metaErr != nil {
-			if logger != nil {
-				if metaFault, ok := errors.AsType[*fault.Error](metaErr); ok {
-					logger.Printf(slog.LevelDebug, "Rename", "Write metadata could not be verified error_code=%s", metaFault.Code)
-				} else {
-					logger.Printf(slog.LevelDebug, "Rename", "Write metadata could not be verified")
-				}
+		if metaErr != nil && spec.logger != nil {
+			if metaFault, ok := errors.AsType[*fault.Error](metaErr); ok {
+				spec.logger.Printf(slog.LevelDebug, "Rename", "Write metadata could not be verified error_code=%s", metaFault.Code)
+			} else {
+				spec.logger.Printf(slog.LevelDebug, "Rename", "Write metadata could not be verified")
 			}
 		}
 		file = confirmed
@@ -173,8 +196,8 @@ func resolveOutcome[T any](
 		}
 	}
 
-	targetConfirmed := fe == nil && nameOf(*file) == req.NewName
-	observe(req.FileID, file, fe, targetConfirmed)
+	targetConfirmed := fe == nil && spec.nameOf(*file) == spec.req.NewName
+	spec.observe(spec.req.FileID, file, fe, targetConfirmed)
 	if fe != nil || targetConfirmed {
 		return file, fe
 	}
@@ -187,7 +210,7 @@ func resolveOutcome[T any](
 		}
 		cause = unknown
 	}
-	details["actual_name"] = nameOf(*file)
+	details["actual_name"] = spec.nameOf(*file)
 	return nil, &fault.Error{
 		Code:    fault.Provider,
 		Message: "Rename target was not reached; current name was verified",
