@@ -1,5 +1,0 @@
-# Directory listing cache lifetimes are in seconds.
-[directory_listings]
-# ttl = 600
-# empty_ttl = 30
-# max_entries = 64

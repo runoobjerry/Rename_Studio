@@ -12,7 +12,7 @@
 | --- | --- |
 | HTTP 路由、CORS、错误编码、静态资源与实例头 | [`httpapi/server_test.go`](../../backend/internal/httpapi/server_test.go)、[`webui/check_test.go`](../../backend/internal/webui/check_test.go) |
 | 存储连接、设置、授权、目录与重命名 HTTP 契约 | [`httpapi/storage_test.go`](../../backend/internal/httpapi/storage_test.go)、[`auth_test.go`](../../backend/internal/httpapi/auth_test.go)、[`directory_test.go`](../../backend/internal/httpapi/directory_test.go)、[`rename_test.go`](../../backend/internal/httpapi/rename_test.go) |
-| 配置读取、`.env` / `cache.toml` / `providers/*.toml` 与日志会话 | [`config/config_test.go`](../../backend/internal/config/config_test.go)、[`logging/session_test.go`](../../backend/internal/logging/session_test.go) |
+| 配置读取、`.env` / `config.toml` 与日志会话 | [`config/config_test.go`](../../backend/internal/config/config_test.go)、[`logging/session_test.go`](../../backend/internal/logging/session_test.go) |
 | 状态文件原子读写、连接生命周期、revision、名称规范与注册表 | [`statefile/repository_test.go`](../../backend/internal/statefile/repository_test.go)、[`storage/storage_test.go`](../../backend/internal/storage/storage_test.go)、[`name_test.go`](../../backend/internal/storage/name_test.go)、[`registry_test.go`](../../backend/internal/storage/registry_test.go)、[`provider/builtin_test.go`](../../backend/internal/provider/builtin_test.go) |
 | 目录读取模式、TLRU 缓存、并发合并与写后协调 | [`directory/cache_test.go`](../../backend/internal/directory/cache_test.go)、[`directory/service_test.go`](../../backend/internal/directory/service_test.go) |
 | 规则配置校验、Unicode 行为与兼容样本 | [`rules/rules_test.go`](../../backend/internal/rules/rules_test.go)、[`rules_blackbox_test.go`](../../backend/internal/rules/rules_blackbox_test.go)、[`testdata/compatibility.json`](../../backend/internal/rules/testdata/compatibility.json) |

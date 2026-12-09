@@ -27,7 +27,7 @@
 ## 运行边界与单实例
 
 - **监听与来源锁定**：发布模式固定监听 `127.0.0.1:8000`（默认页面 `http://localhost:8000`），将 `FRONTEND_ORIGIN` 锁定为 `http://localhost:8000`、`STORAGE_REDIRECT_URI` 锁定为 `http://localhost:8000/auth/storage/callback`。
-- **数据目录与配置**：按 `--data-dir`、`RENAME_STUDIO_DATA_DIR`、平台默认路径解析数据目录（Windows / Linux 为可执行文件目录，macOS 为 `~/Library/Application Support/Rename Studio`）。程序从数据目录读取 `settings.json`（可通过 `STORAGE_STATE_FILE` 覆盖）与可选的 `.env`、`cache.toml`、`providers/*.toml`（不读取上级 `.env`，进程环境变量优先于 `.env`），运行态文件写入 `<data-dir>/.runtime/`；目录列表缓存仅存放在进程内存中。
+- **数据目录与配置**：按 `--data-dir`、`RENAME_STUDIO_DATA_DIR`、平台默认路径解析数据目录（Windows / Linux 为可执行文件目录，macOS 为 `~/Library/Application Support/Rename Studio`）。程序从数据目录读取 `settings.json`（可通过 `STORAGE_STATE_FILE` 覆盖）与可选的 `.env`、`config.toml`（不读取上级 `.env`，进程环境变量优先于 `.env`），运行态文件写入 `<data-dir>/.runtime/`；目录列表缓存仅存放在进程内存中。
 - **单实例复用**：若 `127.0.0.1:8000` 已被占用，发布模式绕过系统代理读取 `.runtime/session.json` 并探测 `/api/health` 与 `/` 的 `X-Rename-Studio-Instance` 响应头；匹配当前数据目录的实例时打开浏览器页面后退出，不新增托盘或菜单栏图标。端口被其他程序占用或配置无效时，桌面版弹出错误框（日志目录存在时支持打开），终端模式输出至 `stderr`。
 - **安全退出**：关闭浏览器标签页不会中断后端服务或已接受的任务。收到退出信号后，服务停止接收新任务，等待在途写入与核对完成后关闭存储驱动、删除 `.runtime/session.json` 并写入 `.closed` 标记。
 

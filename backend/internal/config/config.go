@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"maps"
@@ -99,13 +100,9 @@ func load(baseDir string, includeParentEnv bool, writeDefaults map[string]schedu
 	if err != nil {
 		return Settings{}, err
 	}
-	cache, err := readCache(filepath.Join(root, "cache.toml"))
+	cache, writes, err := readConfig(filepath.Join(root, "config.toml"), writeDefaults)
 	if err != nil {
-		return Settings{}, fmt.Errorf("invalid cache.toml: %w", err)
-	}
-	writes, err := readRenameWrites(filepath.Join(root, "providers"), writeDefaults)
-	if err != nil {
-		return Settings{}, err
+		return Settings{}, fmt.Errorf("invalid config.toml: %w", err)
 	}
 	return Settings{
 		AppName:            get("APP_NAME", "Rename_Studio"),
@@ -118,57 +115,115 @@ func load(baseDir string, includeParentEnv bool, writeDefaults map[string]schedu
 	}, nil
 }
 
-func readRenameWrites(dir string, writeDefaults map[string]scheduler.Limits) (map[string]scheduler.Limits, error) {
-	policies := make(map[string]scheduler.Limits, len(writeDefaults))
-	for provider, fallback := range writeDefaults {
-		path := filepath.Join(dir, provider+".toml")
-		policy, err := readRenameWritePolicy(path, fallback)
-		if err != nil {
-			return nil, fmt.Errorf("invalid %s: %w", path, err)
-		}
-		policies[provider] = policy
-	}
-	return policies, nil
+type rawConfig struct {
+	Cache     *rawCacheConfig              `toml:"cache"`
+	Providers map[string]rawProviderConfig `toml:"providers"`
 }
 
-func readRenameWritePolicy(path string, policy scheduler.Limits) (scheduler.Limits, error) {
+type rawCacheConfig struct {
+	DirectoryListings *rawDirectoryListings `toml:"directory_listings"`
+}
+
+type rawDirectoryListings struct {
+	TTL        *float64 `toml:"ttl"`
+	EmptyTTL   *float64 `toml:"empty_ttl"`
+	MaxEntries *int     `toml:"max_entries"`
+}
+
+type rawProviderConfig struct {
+	Rename *rawRenamePolicy `toml:"rename"`
+}
+
+type rawRenamePolicy struct {
+	MaxConcurrency *int    `toml:"max_concurrency"`
+	MinInterval    *string `toml:"min_interval"`
+}
+
+func readConfig(path string, writeDefaults map[string]scheduler.Limits) (CacheSettings, map[string]scheduler.Limits, error) {
+	cache := CacheSettings{TTL: 600, EmptyTTL: 30, MaxEntries: 64}
+	writes := make(map[string]scheduler.Limits, len(writeDefaults))
+	maps.Copy(writes, writeDefaults)
+
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return policy, nil
+		return cache, writes, nil
 	}
 	if err != nil {
-		return policy, err
+		return CacheSettings{}, nil, err
 	}
-	var tables map[string]any
-	if err := toml.Unmarshal(data, &tables); err != nil {
-		return policy, errors.New("invalid TOML syntax")
+
+	var raw rawConfig
+	decoder := toml.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&raw); err != nil {
+		return CacheSettings{}, nil, err
 	}
-	for name, table := range tables {
-		fields, ok := table.(map[string]any)
-		if name != "rename" || !ok {
-			return policy, fmt.Errorf("invalid table %q; expected [rename]", name)
+
+	if raw.Cache != nil && raw.Cache.DirectoryListings != nil {
+		if err := applyDirectoryListings(&cache, raw.Cache.DirectoryListings); err != nil {
+			return CacheSettings{}, nil, err
 		}
-		for key, value := range fields {
-			switch key {
-			case "max_concurrency":
-				n, ok := value.(int64)
-				if !ok || n <= 0 || n > math.MaxInt {
-					return policy, errors.New("rename.max_concurrency must be a positive integer")
-				}
-				policy.MaxConcurrency = int(n)
-			case "min_interval":
-				value, _ := value.(string)
-				interval, err := time.ParseDuration(value)
-				if err != nil || interval < 0 {
-					return policy, errors.New("rename.min_interval must be a non-negative duration string")
-				}
-				policy.MinInterval = interval
-			default:
-				return policy, fmt.Errorf("unknown rename field %q", key)
+	}
+	if err := applyProviderConfigs(writes, raw.Providers); err != nil {
+		return CacheSettings{}, nil, err
+	}
+	return cache, writes, nil
+}
+
+func applyDirectoryListings(cache *CacheSettings, raw *rawDirectoryListings) error {
+	if raw.TTL != nil {
+		if err := validatePositiveSeconds("ttl", *raw.TTL); err != nil {
+			return err
+		}
+		cache.TTL = *raw.TTL
+	}
+	if raw.EmptyTTL != nil {
+		if err := validatePositiveSeconds("empty_ttl", *raw.EmptyTTL); err != nil {
+			return err
+		}
+		cache.EmptyTTL = *raw.EmptyTTL
+	}
+	if raw.MaxEntries != nil {
+		if *raw.MaxEntries <= 0 {
+			return errors.New("cache.directory_listings.max_entries must be a positive integer")
+		}
+		cache.MaxEntries = *raw.MaxEntries
+	}
+	return nil
+}
+
+func validatePositiveSeconds(field string, value float64) error {
+	if value <= 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+		return fmt.Errorf("cache.directory_listings.%s must be a positive finite number", field)
+	}
+	return nil
+}
+
+func applyProviderConfigs(writes map[string]scheduler.Limits, providers map[string]rawProviderConfig) error {
+	for provider, cfg := range providers {
+		policy, known := writes[provider]
+		if !known {
+			return fmt.Errorf("unknown provider %q", provider)
+		}
+		if cfg.Rename == nil {
+			continue
+		}
+		if cfg.Rename.MaxConcurrency != nil {
+			if *cfg.Rename.MaxConcurrency <= 0 {
+				return fmt.Errorf("providers.%s.rename.max_concurrency must be a positive integer", provider)
 			}
+			policy.MaxConcurrency = *cfg.Rename.MaxConcurrency
 		}
+		if cfg.Rename.MinInterval != nil {
+			interval, err := time.ParseDuration(*cfg.Rename.MinInterval)
+			if err != nil || interval < 0 {
+				return fmt.Errorf("providers.%s.rename.min_interval must be a non-negative duration string", provider)
+			}
+			policy.MinInterval = interval
+		}
+		writes[provider] = policy
 	}
-	return policy, nil
+	return nil
 }
 
 // Resolve existing parents even if Documents or the configured leaf is absent.
@@ -186,51 +241,4 @@ func resolveExisting(path string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(parent, filepath.Base(path)), nil
-}
-
-func readCache(path string) (CacheSettings, error) {
-	cache := CacheSettings{TTL: 600, EmptyTTL: 30, MaxEntries: 64}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return cache, nil
-	}
-	if err != nil {
-		return CacheSettings{}, err
-	}
-	var tables map[string]any
-	if err := toml.Unmarshal(data, &tables); err != nil {
-		return CacheSettings{}, errors.New("invalid TOML syntax")
-	}
-	for key, value := range tables {
-		fields, ok := value.(map[string]any)
-		if key != "directory_listings" || !ok {
-			return CacheSettings{}, errors.New("expected [directory_listings]")
-		}
-		for key, value := range fields {
-			switch key {
-			case "ttl", "empty_ttl":
-				seconds, ok := value.(float64)
-				if n, integer := value.(int64); integer {
-					seconds, ok = float64(n), true
-				}
-				if !ok || seconds <= 0 || math.IsInf(seconds, 0) || math.IsNaN(seconds) {
-					return CacheSettings{}, fmt.Errorf("%s must be a positive finite number", key)
-				}
-				if key == "ttl" {
-					cache.TTL = seconds
-				} else {
-					cache.EmptyTTL = seconds
-				}
-			case "max_entries":
-				n, ok := value.(int64)
-				if !ok || n <= 0 || n > math.MaxInt {
-					return CacheSettings{}, errors.New("max_entries must be a positive integer")
-				}
-				cache.MaxEntries = int(n)
-			default:
-				return CacheSettings{}, errors.New("unknown directory_listings field")
-			}
-		}
-	}
-	return cache, nil
 }

@@ -63,13 +63,8 @@ func TestSettings(t *testing.T) {
 	}
 	write(filepath.Join(parent, ".env"), "APP_NAME=root\nSTORAGE_REDIRECT_URI=http://parent.test/callback\nFRONTEND_ORIGIN=http://root.test\n")
 	write(filepath.Join(backend, ".env"), "export app_name='backend name' # comment\nFRONTEND_ORIGIN=http://backend.test\n")
-	write(filepath.Join(backend, "cache.toml"), "[directory_listings]\nttl=12\nempty_ttl=0.25\nmax_entries=3\n")
-	providers := filepath.Join(backend, "providers")
-	if err := os.Mkdir(providers, 0700); err != nil {
-		t.Fatal(err)
-	}
-	oneDrive := filepath.Join(providers, "onedrive.toml")
-	write(oneDrive, "[rename]\nmax_concurrency=6\n")
+	configPath := filepath.Join(backend, "config.toml")
+	write(configPath, "[cache.directory_listings]\nttl=12\nempty_ttl=0.25\nmax_entries=3\n\n[providers.onedrive.rename]\nmax_concurrency=6\n")
 	t.Setenv("FRONTEND_ORIGIN", "http://env.test")
 	cfg, err = Load(backend, writeDefaults)
 	if err != nil {
@@ -85,10 +80,10 @@ func TestSettings(t *testing.T) {
 	if policy := cfg.RenameWrites["onedrive"]; policy.MaxConcurrency != 6 || policy.MinInterval != 200*time.Millisecond {
 		t.Fatalf("partial provider override: %+v", policy)
 	}
-	write(oneDrive, "[rename]\nmin_interval=\"-1ms\"\n")
-	if _, err := Load(backend, writeDefaults); err == nil || !strings.Contains(err.Error(), "onedrive.toml") ||
-		!strings.Contains(err.Error(), "rename.min_interval") {
-		t.Fatalf("expected provider and field in config error, got %v", err)
+	write(configPath, "[providers.onedrive.rename]\nmin_interval=\"-1ms\"\n")
+	if _, err := Load(backend, writeDefaults); err == nil || !strings.Contains(err.Error(), "config.toml") ||
+		!strings.Contains(err.Error(), "onedrive") || !strings.Contains(err.Error(), "rename.min_interval") {
+		t.Fatalf("expected file, provider, and field in config error, got %v", err)
 	}
 }
 
@@ -147,19 +142,29 @@ func TestDotenvValues(t *testing.T) {
 	}
 }
 
-func TestInvalidCache(t *testing.T) {
+func TestInvalidConfig(t *testing.T) {
+	writeDefaults := map[string]scheduler.Limits{
+		"onedrive": {MaxConcurrency: 2, MinInterval: 200 * time.Millisecond},
+	}
 	for _, contents := range []string{
-		"[", "[other]", "directory_listings = true", "[Directory_Listings]",
-		"[directory_listings]\nTTL=1", "[directory_listings]\nmax_entries=1.2",
-		"[directory_listings]\nmax_entries=true", "[directory_listings]\nttl=nan",
-		"[directory_listings]\nempty_ttl=inf", "[directory_listings]\nttl=0",
-		"[directory_listings]\nmax_entries=0", "[directory_listings]\nttl='1'",
+		"[", "[other]", "cache = true", "providers = true",
+		"[directory_listings]", "[cache.other]", "[cache]\ndirectory_listings = true",
+		"[cache.directory_listings]\nunknown=1",
+		"[cache.directory_listings]\nmax_entries=1.2", "[cache.directory_listings]\nmax_entries=true",
+		"[cache.directory_listings]\nttl=nan", "[cache.directory_listings]\nempty_ttl=inf",
+		"[cache.directory_listings]\nttl=0", "[cache.directory_listings]\nmax_entries=0",
+		"[cache.directory_listings]\nttl='1'",
+		"[providers.unknown.rename]\nmax_concurrency=1", "[providers]\nonedrive = true",
+		"[providers.onedrive.other]\nmax_concurrency=1", "[providers.onedrive]\nrename = true",
+		"[providers.onedrive.rename]\nmax_concurrency=0", "[providers.onedrive.rename]\nmax_concurrency=1.5",
+		"[providers.onedrive.rename]\nmin_interval=100", "[providers.onedrive.rename]\nmin_interval='-1ms'",
+		"[providers.onedrive.rename]\nmin_interval='invalid'", "[providers.onedrive.rename]\nunknown=1",
 	} {
-		path := filepath.Join(t.TempDir(), "cache.toml")
+		path := filepath.Join(t.TempDir(), "config.toml")
 		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := readCache(path); err == nil {
+		if _, _, err := readConfig(path, writeDefaults); err == nil {
 			t.Errorf("accepted %q", contents)
 		}
 	}

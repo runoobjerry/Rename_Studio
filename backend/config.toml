@@ -1,0 +1,23 @@
+# Rename Studio 后端可选配置（文件或字段缺省时使用内置默认值）
+
+[cache.directory_listings]
+# 目录列表内存缓存有效期（秒）与最大条目数
+ttl = 600
+empty_ttl = 30
+max_entries = 64
+
+[providers.local.rename]
+max_concurrency = 10
+min_interval = "0s"
+
+[providers.onedrive.rename]
+max_concurrency = 6
+min_interval = "50ms"
+
+[providers.google_drive.rename]
+max_concurrency = 5
+min_interval = "100ms"
+
+[providers.baidu_netdisk.rename]
+max_concurrency = 5
+min_interval = "100ms"

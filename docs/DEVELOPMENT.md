@@ -20,7 +20,7 @@ cd backend
 go run ./cmd/rename-studio
 ```
 
-后端默认监听 `http://127.0.0.1:8000`。配置优先级为进程环境变量 > `backend/.env` > 仓库根目录 `.env`。目录缓存参数在 [cache.toml](../backend/cache.toml) 配置，各 Provider 的写入并发与最小间隔（`max_concurrency`、`min_interval`）在 `backend/providers/*.toml` 的 `[rename]` 表配置（见 [local.toml](../backend/providers/local.toml)、[onedrive.toml](../backend/providers/onedrive.toml)、[google_drive.toml](../backend/providers/google_drive.toml)、[baidu_netdisk.toml](../backend/providers/baidu_netdisk.toml)）；修改 TOML 后需重启生效，非法配置会阻止启动。
+后端默认监听 `http://127.0.0.1:8000`。配置优先级为进程环境变量 > `backend/.env` > 仓库根目录 `.env`。目录缓存参数（`[cache.directory_listings]`）与各 Provider 的写入并发和最小间隔（`[providers.<provider>.rename]` 下的 `max_concurrency`、`min_interval`）统一在 [config.toml](../backend/config.toml) 配置；修改 TOML 后需重启生效，非法配置会阻止启动。
 
 开发模式将日志写入仓库根目录 `.runtime/logs/session-*/app.log` 并在终端输出路径。可通过 `--debug` / `--no-log` 或环境变量 `RENAME_STUDIO_DEV_LOG_LEVEL`（`DEBUG` / `OFF`）调整日志级别，其余参数与保留策略见[发布包启动与日志](LAUNCHER.md)。
 

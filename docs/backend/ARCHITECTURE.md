@@ -24,7 +24,7 @@
 | [`internal/rules/`](../../backend/internal/rules) | 8 条内置规则定义（[`builtin.json`](../../backend/internal/rules/builtin.json)）、强类型配置校验与按序名称变换 |
 | [`internal/rename/`](../../backend/internal/rename)、[`internal/rename/scheduler/`](../../backend/internal/rename/scheduler) | 只读预览与快照存储、写前实时复核、多文件执行、单项直接执行、不确定写入核对与按 Provider 共享的写入调度器 |
 | [`internal/fault/error.go`](../../backend/internal/fault/error.go)、[`internal/logging/`](../../backend/internal/logging) | 稳定业务错误码、结构化诊断、脱敏会话文件日志与日志保留清理 |
-| [`internal/config/`](../../backend/internal/config)、[`internal/statefile/`](../../backend/internal/statefile) | 环境变量、`.env`、`cache.toml` 与 `providers/*.toml` 读取，`schema_version: 3` 状态文件原子替换 |
+| [`internal/config/`](../../backend/internal/config)、[`internal/statefile/`](../../backend/internal/statefile) | 环境变量、`.env` 与 `config.toml` 读取，`schema_version: 3` 状态文件原子替换 |
 
 ## 依赖与对象装配
 
@@ -169,7 +169,7 @@ flowchart TB
 
 云盘驱动负责完整取回分页。`verify` 可能因目录为空、不存在或权限隐藏取得空列表；执行服务继续核对全部源 ID 与快照，源项缺失时拒绝执行。
 
-[`directory.Cache`](../../backend/internal/directory/cache.go) 按连接、revision 与规范位置隔离条目，支持根 ID 到 `RootLocation` 的别名解析。[`tlru.go`](../../backend/internal/directory/tlru.go) 同步清理过期条目并执行 LRU 淘汰，条目移除时同步更新祖先反向索引。缓存有效期与容量见 [`config.go`](../../backend/internal/config/config.go) 和 [`cache.toml`](../../backend/cache.toml)。
+[`directory.Cache`](../../backend/internal/directory/cache.go) 按连接、revision 与规范位置隔离条目，支持根 ID 到 `RootLocation` 的别名解析。[`tlru.go`](../../backend/internal/directory/tlru.go) 同步清理过期条目并执行 LRU 淘汰，条目移除时同步更新祖先反向索引。缓存有效期与容量见 [`config.go`](../../backend/internal/config/config.go) 和 [`config.toml`](../../backend/config.toml)。
 
 缓存按连接维护单调递增的代次（generation）。开始写入、强制刷新、实时导航及连接变更触发的失效都会推进代次，只有代次未变的读取结果才可发布至缓存。并发等待者取消仅结束自身等待；最后一个等待者退出后，该读取被标记为废弃并取消底层上下文，防止迟到响应回填或覆盖新缓存。改名期间 `WithWrite` 隐藏旧浏览缓存并保留旧列表作为安全修补依据；写入完成后按 [`directory/scope.go`](../../backend/internal/directory/scope.go) 仅用已确认的元数据修补受影响的父目录列表（保留原始截止时间与 `can_list_children`），发生目录重命名、未知结果、位置缺失或执行中断时按受影响子树、父级或整连接范围失效。修改此处时需同步核对前端 Query 缓存失效与未知结果核对流程。
 
@@ -183,6 +183,6 @@ flowchart TB
 | 扩展 | 代码入口 | 关联契约与调用方 |
 | --- | --- | --- |
 | Rule | [`internal/rules/builtin.json`](../../backend/internal/rules/builtin.json)、[`builtin.go`](../../backend/internal/rules/builtin.go)、[`registry.go`](../../backend/internal/rules/registry.go) 及具体规则实现文件 | [规则 API](../api/rules/index.md)、[前端 RuleFields](../../frontend/src/features/rules/RuleFields.tsx)、[i18n 检查器](../../frontend/scripts/check-i18n.mjs) 及语言词条 |
-| Provider | [`internal/storage/files.go`](../../backend/internal/storage/files.go)、[`registry.go`](../../backend/internal/storage/registry.go)、[`internal/provider/builtin.json`](../../backend/internal/provider/builtin.json)、[`builtin.go`](../../backend/internal/provider/builtin.go) 及对应 Provider 包 | [Provider API](../api/providers/index.md)、[`providers/*.toml`](../../backend/providers)、前端字段/能力适配与 i18n 词条，必要时扩展浏览器导航适配器 |
+| Provider | [`internal/storage/files.go`](../../backend/internal/storage/files.go)、[`registry.go`](../../backend/internal/storage/registry.go)、[`internal/provider/builtin.json`](../../backend/internal/provider/builtin.json)、[`builtin.go`](../../backend/internal/provider/builtin.go) 及对应 Provider 包 | [Provider API](../api/providers/index.md)、[`config.toml`](../../backend/config.toml)、前端字段/能力适配与 i18n 词条，必要时扩展浏览器导航适配器 |
 
 Rule 接收有序名称切片与目录标志，不访问存储或自行排序，序列编号按输入顺序取值。Provider 负责位置、完整分页、名称约束、认证、错误映射、资源级占用与读写策略，核心服务通过 `storage.Driver`、`storage.TokenSource` 和 `storage.AuthService` 访问这些能力。Provider 定义通过 `AcceptsClientSecret` 声明是否接收 OAuth 客户端密钥，通过 `config_fields` 描述表单字段与提交目标。修改跨端字段或接口时，需同步更新 `httpapi`、[`frontend/src/types/index.ts`](../../frontend/src/types/index.ts)、[`frontend/src/api/client.ts`](../../frontend/src/api/client.ts) 与对应 API 文档。
