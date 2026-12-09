@@ -25,6 +25,7 @@
 
 ## 测试编写约定
 
+- 仅在改动涉及交互逻辑、状态流转或业务行为时补充测试；纯样式、图标、静态资源、布局微调或局部文案修改等简单 UI 改动不编写测试，也不为此类静态呈现额外添加仅用于测试的 `data-testid` 属性。
 - 用最小有效层级验证业务行为：Hook 保留真实 QueryClient / Store，组件验证交互，工作台验证跨模块接线；模拟 API / 浏览器等外部边界，不模拟被测业务。
 - 复用 [fixtures](../../frontend/src/test/fixtures.ts)、[deferred](../../frontend/src/test/deferred.ts)与现有 [test harness](../../frontend/src/test)。数据注入只准备前置条件，被测操作走真实入口；异步断言等待目标状态，不靠固定延时或放宽超时。
 - 本地运行权限遵循[根级约定](../../AGENTS.md#验证与交付)，交付时给出受影响测试与未验证范围。

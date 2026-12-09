@@ -1,6 +1,6 @@
 import { translateMessage, type LocalizedMessage, type NotificationMessage } from "../../i18n/messages";
 import { useTranslation } from "react-i18next";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentType } from "react";
 import EditIcon from "@mui/icons-material/Edit";
 import AddIcon from "@mui/icons-material/Add";
 import FolderOpenIcon from "@mui/icons-material/FolderOpen";
@@ -15,19 +15,44 @@ import {
   TableCell, TableContainer, TableHead, TableRow, Tooltip, Skeleton,
   type ChipProps,
 } from "@mui/material";
+import type { SxProps, Theme } from "@mui/material/styles";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createStorage, deleteStorage, disconnectStorage, fetchStorageAuthStatus,
   fetchStorageProviders, fetchStorages, pickLocalFolderDraft, pickStorageFolder,
   startStorageAuth, updateStorage,
 } from "../../api/client";
+import baiduIcon from "../../assets/icons/ui/baidu.svg";
 import type { StorageConfigField, StorageInfo, StorageProviderDefinition } from "../../types";
 import { errorMessage, useNotification } from "../../components/NotificationProvider";
 import { PanelIconButton } from "../../components/PanelIconButton";
 
-const authorizationIcons = new Map([
+const baiduIconSx = {
+  display: "inline-block",
+  width: "1em",
+  height: "1em",
+  fontSize: "1.5rem",
+  bgcolor: "currentColor",
+  mask: `url("${baiduIcon}") center / contain no-repeat`,
+  WebkitMask: `url("${baiduIcon}") center / contain no-repeat`,
+} as const;
+
+function BaiduIcon({ sx }: { sx?: SxProps<Theme> }) {
+  return (
+    <Box
+      component="span"
+      aria-hidden="true"
+      sx={sx ? [baiduIconSx, ...(Array.isArray(sx) ? sx : [sx])] : baiduIconSx}
+    />
+  );
+}
+
+type AuthorizationIconComponent = ComponentType<{ sx?: SxProps<Theme> }>;
+
+const authorizationIcons = new Map<string, AuthorizationIconComponent>([
   ["google_drive", GoogleIcon],
   ["onedrive", MicrosoftIcon],
+  ["baidu_netdisk", BaiduIcon],
 ]);
 
 const storageSettingsBodySx = {
@@ -319,7 +344,7 @@ function StorageRow({ storage, executing, providerDefinition }: {
     authTitle = t("storage:unauthorized");
     authDescription = t("storage:signInHelp");
   }
-  const AuthorizationIcon = authorizationIcons.get(providerDefinition.provider_type) ?? AccountCircleIcon;
+  const AuthorizationIcon: AuthorizationIconComponent = authorizationIcons.get(providerDefinition.provider_type) ?? AccountCircleIcon;
   const authorizationIconColor = authorized ? "text.primary" : "text.disabled";
   return <>
     <TableRow hover>

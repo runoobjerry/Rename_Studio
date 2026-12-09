@@ -34,6 +34,7 @@ Currently supports the following third-party cloud drives, with multiple account
 
 - OneDrive Personal
 - Google Drive
+- Baidu Netdisk
 
 ### Custom Rule Chains
 
@@ -44,7 +45,7 @@ Currently supports Padding, Replace, Remove, Insert, Delete, Case, Serialize, an
 | Item | Minimum Requirement or Supported Scope |
 | --- | --- |
 | Browser | Chrome 117+, Edge 121+, Firefox 121+, Safari 17.0+ (macOS) |
-| Platform | Windows x64 (`windows/amd64`), macOS Apple Silicon (`darwin/arm64`); other architectures and operating systems require building and verifying from source |
+| Platform | Windows 10+ x64 (`windows/amd64`), macOS 12.0+ Apple Silicon (`darwin/arm64`); other architectures and operating systems require building and verifying from source |
 
 > Minimum browser versions are based on the [MUI 9 supported browsers](https://mui.com/material-ui/migration/upgrade-to-v9/#supported-browsers-and-versions) and modern browser APIs used by the project.
 
@@ -55,7 +56,7 @@ Release packages provide a single standalone executable with embedded frontend a
 ### Download & Install
 
 1. Download the release package for your platform from [GitHub Releases](https://github.com/runoobjerry/Rename_Studio/releases)
-2. **Windows**: Extract the full ZIP archive into a writable directory (contains `Rename Studio.exe`).
+2. **Windows** (Windows 10+): Extract the full ZIP archive into a writable directory (contains `Rename Studio.exe`).
 3. **macOS** (macOS 12.0+): Open the `.dmg` image and drag `Rename Studio.app` into `Applications`.
 
 ### Launch

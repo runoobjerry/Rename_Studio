@@ -34,6 +34,7 @@
 
 - OneDrive 个人版
 - Google Drive
+- 百度网盘
 
 ### 自定义规则链
 
@@ -44,7 +45,7 @@
 | 项目 | 最低要求或支持范围 |
 | --- | --- |
 | 浏览器 | Chrome 117+、Edge 121+、Firefox 121+、Safari 17.0+（macOS） |
-| 平台 | Windows x64（`windows/amd64`）、macOS Apple Silicon（`darwin/arm64`）；其他架构和系统需自行编译验证 |
+| 平台 | Windows 10+ x64（`windows/amd64`）、macOS 12.0+ Apple Silicon（`darwin/arm64`）；其他架构和系统需自行编译验证 |
 
 > 浏览器最低版本依据当前 MUI 9 的[官方支持版本](https://mui.com/material-ui/migration/upgrade-to-v9/#supported-browsers-and-versions)及项目使用的现代浏览器 API。
 
@@ -55,7 +56,7 @@
 ### 下载与安装
 
 1. 从 [GitHub Releases](https://github.com/runoobjerry/Rename_Studio/releases) 下载对应平台的发布包
-2. **Windows**：将 ZIP 完整解压到可写目录（内含 `Rename Studio.exe`）。
+2. **Windows**（Windows 10+）：将 ZIP 完整解压到可写目录（内含 `Rename Studio.exe`）。
 3. **macOS**（macOS 12.0+）：打开 `.dmg` 并将 `Rename Studio.app` 拖入 `Applications` 目录。
 
 ### 启动程序
