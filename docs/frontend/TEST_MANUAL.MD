@@ -1,7 +1,5 @@
 # 在浏览器模拟执行响应丢失
 
-[文档索引](../README.md) · [前端测试](TEST.md) · [执行契约](../api/executions/index.md)
-
 本场景由用户手动执行，结果记录在[对应任务文档](../generated/README.md)。
 
 

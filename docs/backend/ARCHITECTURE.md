@@ -8,20 +8,20 @@
 
 | 入口 | 职责 |
 | --- | --- |
-| [`cmd/rename-studio/`](../../backend/cmd/rename-studio) | 进程入口、命令行参数解析、数据与日志目录判定、信号监听、Windows 发布版系统托盘与启动错误弹窗挂载及安全退出 |
-| [`cmd/package-release/`](../../backend/cmd/package-release) | 跨平台单二进制编译、Windows PE 资源嵌入（图标/版本元数据/Manifest）与 ZIP 打包、macOS `.app`/`.dmg` 打包（含校验和）及隔离冒烟检查 |
+| [`cmd/rename-studio/`](../../backend/cmd/rename-studio) | 进程入口、命令行参数、数据与日志目录判定、信号监听、Windows 系统托盘挂载与安全退出 |
+| [`cmd/package-release/`](../../backend/cmd/package-release) | 跨平台单二进制编译、Windows 与 macOS 发布包打包及隔离冒烟检查 |
 | [`internal/app/app.go`](../../backend/internal/app/app.go) | 单进程服务显式装配、配置加载、单实例探活复用、打开浏览器与优雅关闭收尾 |
-| [`internal/tray/`](../../backend/internal/tray) | Windows 原生系统托盘（DPI 图标、左键防抖打开 WebUI、右键菜单与系统关机响应）及启动失败错误对话框 |
-| [`internal/webui/`](../../backend/internal/webui) | 发布版内嵌 WebUI，并在启动前校验入口与静态资源 |
+| [`internal/tray/`](../../backend/internal/tray) | Windows 原生系统托盘与启动失败错误对话框 |
+| [`internal/webui/`](../../backend/internal/webui) | 发布版内嵌 WebUI 及启动前入口与静态资源校验 |
 | [`internal/httpapi/`](../../backend/internal/httpapi) | 根路径与 `/api` 双路由分发、请求 ID、实例标识头、CORS、JSON 严格编解码、错误映射、OAuth 回调页与静态资源托管 |
 | [`internal/storage/manager.go`](../../backend/internal/storage/manager.go)、[`connections.go`](../../backend/internal/storage/connections.go)、[`auth.go`](../../backend/internal/storage/auth.go) | 连接配置、应用偏好、revision、驱动引用租约与认证实例生命周期、OAuth 会话与工厂重置协调 |
 | [`internal/storage/execution.go`](../../backend/internal/storage/execution.go)、[`rename_scope.go`](../../backend/internal/storage/rename_scope.go)、[`files.go`](../../backend/internal/storage/files.go)、[`name.go`](../../backend/internal/storage/name.go) | 统一 `Driver`、`TokenSource` 与 `AuthService` 端口、文件与位置模型、Unicode 大小写折叠、连接与资源级重命名占用 |
 | [`internal/storage/registry.go`](../../backend/internal/storage/registry.go)、[`internal/provider/builtin.go`](../../backend/internal/provider/builtin.go)、[`builtin.json`](../../backend/internal/provider/builtin.json) | Provider 定义与能力一致性校验、内置 Provider 显式注册与默认写入限流汇总 |
 | [`internal/provider/cloud/`](../../backend/internal/provider/cloud) | 云盘共用 OAuth 2.0 PKCE 协议客户端与内存令牌缓存、HTTP/2 客户端、请求重试预算、连接级限流冷却、祖先解析与脱敏日志 |
 | [`internal/provider/local/`](../../backend/internal/provider/local)、[`onedrive/`](../../backend/internal/provider/onedrive)、[`googledrive/`](../../backend/internal/provider/googledrive)、[`baidunetdisk/`](../../backend/internal/provider/baidunetdisk) | 本地文件系统、OneDrive 个人账号、Google Drive（My Drive）与百度网盘的驱动、名称校验与认证实现 |
-| [`internal/folderpicker/`](../../backend/internal/folderpicker) | 本地原生目录选择服务（Windows DPI 与对话框置顶协调、macOS 与 Linux 系统对话框映射） |
+| [`internal/folderpicker/`](../../backend/internal/folderpicker) | 本地原生目录选择服务（Windows、macOS 与 Linux 平台适配） |
 | [`internal/directory/`](../../backend/internal/directory) | 目录四模式读取、TLRU 缓存、祖先反向索引、并发请求合并、代次围栏与写后缓存修补/失效 |
-| [`internal/rules/`](../../backend/internal/rules) | 8 条内置规则定义（[`builtin.json`](../../backend/internal/rules/builtin.json)）、强类型配置校验与按序名称变换 |
+| [`internal/rules/`](../../backend/internal/rules) | 内置规则定义（[`builtin.json`](../../backend/internal/rules/builtin.json)）、强类型配置校验与按序名称变换 |
 | [`internal/rename/`](../../backend/internal/rename)、[`internal/rename/scheduler/`](../../backend/internal/rename/scheduler) | 只读预览与快照存储、写前实时复核、多文件执行、单项直接执行、不确定写入核对与按 Provider 共享的写入调度器 |
 | [`internal/fault/error.go`](../../backend/internal/fault/error.go)、[`internal/logging/`](../../backend/internal/logging) | 稳定业务错误码、结构化诊断、脱敏会话文件日志与日志保留清理 |
 | [`internal/config/`](../../backend/internal/config)、[`internal/statefile/`](../../backend/internal/statefile) | 环境变量、`.env` 与 `config.toml` 读取，`schema_version: 3` 状态文件原子替换 |
@@ -43,11 +43,20 @@ flowchart LR
   Single -->|写入调度| Scheduler
 ```
 
-批量执行先通过 `directory.Service` 读取实时目录，再复用 `PreviewService` 评估。批量执行与单项改名共用 `storage.Manager` 的连接版本校验和资源级占用（`storage.RenameScope`）、`rename/scheduler` 的写入调度器，以及 `directory.Service` 的写入前后缓存协调。各核心组件的同步与所有权边界如下：
+批量执行先通过 `directory.Service` 读取实时目录，再复用 `PreviewService` 评估。批量执行与单项改名共用 `storage.Manager` 的连接版本校验和资源级占用（`storage.RenameScope`）、`rename/scheduler` 的写入调度器，以及 `directory.Service` 的写入前后缓存协调。
+
+### 禁止依赖
+
+- `internal/rules` 不依赖 `internal/storage`、`internal/provider`、`internal/directory` 或任何外部 I/O。
+- `internal/provider/*` 不依赖 `internal/directory`、`internal/rename` 或 `internal/httpapi`；跨包共享模型与端口仅来自 `internal/storage`。
+- `storage.AuthService`（含 `provider/cloud` 的 `OAuthService`）不反调 `storage.Manager`，不持有 `pendingAuth`、`commitMu` 或上层持久化回调。
+- `internal/httpapi` 不承载核心业务状态机、规则计算或存储写入逻辑，仅做路由、编解码、校验、错误映射与服务委托。
+
+各核心组件的同步与所有权边界如下：
 
 | 所有者 | 同步边界与状态约束 |
 | --- | --- |
-| `storage.Manager` | 单向编排 OAuth 会话（`state` 与 PKCE `codeVerifier`）、Revision 与凭据代次围栏、跨连接账号去重、原子落盘与外层 `ManagedTokenSource` 单飞刷新；加锁顺序固定为 `ManagedTokenSource.refreshMu` → `commitMu` → `mu` → `AuthService.mu`。磁盘写入、目录路径检查、OAuth 网络请求和驱动 `Close()` 在 `mu` 外执行，持久化成功后才发布内存状态与缓存失效。`AcquireDriver` 使用引用计数租约延迟关闭已被替换的驱动。 |
+| `storage.Manager` | 单向编排 OAuth 会话（`state` 与 PKCE `codeVerifier`）、Revision 与凭据代次围栏、跨连接账号去重、原子写入文件与外层 `ManagedTokenSource` 单飞刷新；加锁顺序固定为 `ManagedTokenSource.refreshMu` → `commitMu` → `mu` → `AuthService.mu`。磁盘写入、目录路径检查、OAuth 网络请求和驱动 `Close()` 在 `mu` 外执行，持久化成功后才发布内存状态与缓存失效。`AcquireDriver` 使用引用计数租约延迟关闭已被替换的驱动。 |
 | `directory.Service` / `Cache` | 在途读取占位、等待者计数、写入标记、连接代次与缓存发布共享 `Cache.mu` 同一同步边界，所有驱动 I/O 在锁外执行。 |
 | `rename` 与 `scheduler` | 快照与进度对外返回独立副本。`PreviewStore` 维护重置代次 `epoch`，阻断工厂重置前的并发预览发布。`scheduler.Scheduler` 管理在途执行计数、Provider 写入并发与间隔，以及停机期间的新任务准入与收尾等待。 |
 
@@ -76,7 +85,7 @@ flowchart TB
 
 云盘共用能力位于 [`cloud`](../../backend/internal/provider/cloud)：
 
-- **OAuth 协议与令牌缓存**：`OAuthService` 基于 `golang.org/x/oauth2`（强制 `AuthStyleInParams`）封装 PKCE（S256，可按 Provider 关闭）授权 URL 拼装、授权码换取、账号身份拉取、刷新请求与纯内存锁 `mu` 保护的令牌缓存，按配置支持 `client_secret` 隔离、自定义 Token 交换/刷新钩子与必选 `scope` 校验，不持有 `pendingAuth`、`commitMu` 或上层回调。会话过期、版本与凭据代次校验、跨连接去重、原子落盘及 `ManagedTokenSource` 并发单飞刷新统一由 `storage.Manager` 编排。
+- **OAuth 协议与令牌缓存**：`OAuthService` 封装 PKCE 授权 URL 拼装、授权码换取、账号身份拉取、令牌刷新与内存锁 `mu` 保护的令牌缓存，不持有 `pendingAuth`、`commitMu` 或上层回调；会话、去重、单飞刷新与原子持久化统一由 `storage.Manager` 编排，详见[依赖与对象装配](#依赖与对象装配)。
 - **HTTP 传输边界**：业务与 OAuth 请求共用传输配置。TLS 握手优先协商 HTTP/2，否则使用 HTTP/1.1。客户端禁用自动重定向以防止凭据跨源转发，并限制响应体读取量。支持按 Provider 自定义鉴权注入与 HTTP 2xx 业务错误识别（如百度网盘 Query Token 与 JSON `errno`）。
 - **重试、冷却与不确定写入**：[`Client`](../../backend/internal/provider/cloud/client.go) 按请求计重试预算，并根据 `Retry-After` 等信息维护连接级限流冷却。OAuth Token 交换、刷新与账号信息读取不自动重试。写入遇到传输错误、HTTP 408 或 5xx 时，原写入可能仍在进行，由执行服务按文件 ID 限次核对。见[操作结果](../api/executions/index.md#execution-outcomes)。
 
@@ -154,7 +163,7 @@ flowchart TB
   Confirm --> Result
 ```
 
-名称与存储边界由请求校验与驱动按[单项契约](../api/executions/single.md)检查。单项执行不依赖批量预览，与批量执行共用连接占用、资源级占用与 Provider 写入调度器。Google Drive 收到与当前名称相同的目标名时仍按 ID 发送 `PATCH`，重名冲突以服务商返回为准。核对后仍无法确认时保留 `unknown`。
+名称与存储边界由请求校验与驱动按[单项契约](../api/executions/single.md)检查。单项执行不依赖批量预览，与批量执行共用连接占用、资源级占用与 Provider 写入调度器；核对后仍无法确认时保留 `unknown`。
 
 ## 目录读取与缓存
 
@@ -171,12 +180,13 @@ flowchart TB
 
 [`directory.Cache`](../../backend/internal/directory/cache.go) 按连接、revision 与规范位置隔离条目，支持根 ID 到 `RootLocation` 的别名解析。[`tlru.go`](../../backend/internal/directory/tlru.go) 同步清理过期条目并执行 LRU 淘汰，条目移除时同步更新祖先反向索引。缓存有效期与容量见 [`config.go`](../../backend/internal/config/config.go) 和 [`config.toml`](../../backend/config.toml)。
 
-缓存按连接维护单调递增的代次（generation）。开始写入、强制刷新、实时导航及连接变更触发的失效都会推进代次，只有代次未变的读取结果才可发布至缓存。并发等待者取消仅结束自身等待；最后一个等待者退出后，该读取被标记为废弃并取消底层上下文，防止迟到响应回填或覆盖新缓存。改名期间 `WithWrite` 隐藏旧浏览缓存并保留旧列表作为安全修补依据；写入完成后按 [`directory/scope.go`](../../backend/internal/directory/scope.go) 仅用已确认的元数据修补受影响的父目录列表（保留原始截止时间与 `can_list_children`），发生目录重命名、未知结果、位置缺失或执行中断时按受影响子树、父级或整连接范围失效。修改此处时需同步核对前端 Query 缓存失效与未知结果核对流程。
+- **代次围栏与在途取消**：缓存按连接维护单调递增的代次（generation）。开始写入、强制刷新、实时导航及连接变更触发的失效都会推进代次，只有代次未变的读取结果才可发布至缓存。并发等待者取消仅结束自身等待；最后一个等待者退出后，该读取标记为废弃并取消底层上下文，防止迟到响应回填或覆盖新缓存。
+- **写后修补与失效**：改名期间 `WithWrite` 隐藏旧浏览缓存并保留旧列表作为修补依据；写入完成后按 [`directory/scope.go`](../../backend/internal/directory/scope.go) 仅用已确认的元数据修补受影响的父目录列表（保留原始截止时间与 `can_list_children`），发生目录重命名、未知结果、位置缺失或执行中断时按受影响子树、父级或整连接范围失效。修改此处时需同步核对前端 Query 缓存失效与未知结果核对流程。
 
 ## 持久化与部署
 
-- **持久化与凭据边界**：[`statefile.Repository`](../../backend/internal/statefile/repository.go) 校验并原子保存 `schema_version: 3` 的 `settings.json`，保留连接顺序。`storage.Manager` 在持久化成功后才发布内存状态。连接配置或账号身份变化推进 `revision` 并使目录缓存和旧驱动失效，同账号令牌轮换保留 `revision`。状态文件包含未加密凭据，Unix 下以 `0600` 权限保存。对外响应与日志不得泄露令牌或密钥。
-- **进程模型与运行模式**：预览快照、执行进度、连接占用、调度队列与目录缓存属于单个进程，重启后清空。部署边界为单实例。开发模式由 Vite 代理 `/api`，发布模式由单一二进制提供内嵌 WebUI、根路径 API 与 `/api`。构建方式见[开发与发布](../DEVELOPMENT.md)，发布模式的本地监听、OAuth 回调锁定及单实例复用见[运行边界与单实例](../LAUNCHER.md#运行边界与单实例)。
+- **状态文件与 revision 语义**：[`statefile.Repository`](../../backend/internal/statefile/repository.go) 校验并原子保存 `schema_version: 3` 的 `settings.json`，保留连接顺序；文件包含未加密凭据，Unix 下以 `0600` 权限保存。连接配置或账号身份变化推进 `revision` 并使目录缓存和旧驱动失效，同账号令牌轮换保留 `revision`。
+- **进程模型与运行模式**：预览快照、执行进度、连接占用、调度队列与目录缓存属于单个进程，重启后清空；部署边界为单实例。开发模式由 Vite 代理 `/api`，发布模式由单一二进制提供内嵌 WebUI、根路径 API 与 `/api`。构建方式见[开发与发布](../DEVELOPMENT.md)，发布模式的本地监听、OAuth 回调锁定及单实例复用见[运行边界与单实例](../LAUNCHER.md#运行边界与单实例)。
 
 ## 扩展入口
 

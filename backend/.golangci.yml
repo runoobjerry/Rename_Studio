@@ -1,0 +1,103 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+  # 默认不传 build-tags，沿用 !release 标签（不依赖 frontend/dist），并按当前 GOOS/GOARCH 匹配平台文件。
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 50
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/runoobjerry/Rename_Studio/backend
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+
+linters:
+  default: none
+  enable:
+    # 正确性与资源 / 错误安全
+    - govet
+    - staticcheck
+    - errcheck
+    - errorlint
+    - unused
+    - ineffassign
+    - bodyclose
+    - noctx
+    - nilerr
+    - durationcheck
+    # 简洁与一致性
+    - revive
+    - gocritic
+    - unconvert
+    - unparam
+    - misspell
+    # 基础安全
+    - gosec
+
+  settings:
+    govet:
+      enable:
+        - nilness
+        - unusedwrite
+    errcheck:
+      check-type-assertions: true
+      check-blank: false
+    revive:
+      rules:
+        - name: var-naming
+        - name: receiver-naming
+        - name: error-naming
+        - name: error-strings
+        - name: errorf
+        - name: unexported-return
+        - name: empty-block
+        - name: indent-error-flow
+        - name: unreachable-code
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: redundant-import-alias
+    gocritic:
+      enabled-tags:
+        - diagnostic
+    misspell:
+      locale: US
+    gosec:
+      excludes:
+        - G104 # 未检查错误由 errcheck 覆盖
+        - G304 # 本地文件读取路径由 provider/local 与配置加载器约束
+
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - std-error-handling
+    paths:
+      - vendor$
+      - third_party$
+      - builtin$
+      - examples$
+    rules:
+      - path: _test\.go$
+        linters:
+          - bodyclose
+          - errcheck
+          - gosec
+          - noctx
+          - unparam
+      - path: cmd/package-release/
+        linters:
+          - gosec

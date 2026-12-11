@@ -47,6 +47,7 @@ cd backend
 go vet ./...
 go test ./...
 go test -race ./...
+golangci-lint run      # 可选：需本地安装 golangci-lint v2，配置见 backend/.golangci.yml
 ```
 
 局部验证可替换为目标包路径并配合 `-run <正则>`；Windows 运行 `-race` 需要 `windows/amd64` 工具链、cgo 与兼容 C 编译器。涉及单二进制打包或启动器变更时按[本地组包与检查](#本地组包与检查)运行 `--smoke-check`，测试文件定位与真机验收见[后端测试与验收](backend/TEST.md)。
@@ -62,7 +63,7 @@ npm test -- <测试文件>  # 单个测试文件
 npm run i18n:check     # 仅校验翻译与元数据
 ```
 
-脚本定义见 [package.json](../frontend/package.json)。[Frontend CI](../.github/workflows/frontend-ci.yml) 由 [ci-scope.mjs](../frontend/scripts/ci-scope.mjs) 按 PR 变更范围在跳过、仅 `i18n:check` 与完整检查间分流（涉及 `backend/` 变更时运行完整检查）。测试定位与编写约定见[前端测试](frontend/TEST.md)。
+脚本定义见 [package.json](../frontend/package.json)。[Frontend CI](../.github/workflows/frontend-ci.yml) 由 [ci-scope.mjs](../frontend/scripts/ci-scope.mjs) 按 PR 变更范围在跳过、仅 `i18n:check` 与完整检查间分流（涉及 `backend/` 变更时运行完整检查）。测试用例定位见[前端测试](frontend/TEST.md)。
 
 ## 版本管理
 

@@ -1,11 +1,5 @@
 # 后端测试与验收
 
-[文档索引](../README.md) · [后端架构](ARCHITECTURE.md) · [后端 Agent 指令](../../backend/AGENTS.md) · [另一端测试](../frontend/TEST.md)
-
-本文件面向人类开发者与 AI Agents，维护 Go 后端的测试文件定位、编写约定与真实环境验收方法，不记录具体版本的通过状态。检查与测试命令统一见[开发与发布](../DEVELOPMENT.md#测试与检查)；**本地依赖安装、编译、测试、构建与端到端/浏览器验收由用户执行**，Agent 权限见[根级指令](../../AGENTS.md#验证与交付)。
-
-章节：[测试定位与验证](#测试定位与验证) · [测试编写约定](#测试编写约定) · [真实环境验收](#真实环境验收) · [验收记录](#验收记录)
-
 ## 测试定位与验证
 
 | 修改范围 | 测试入口 |
@@ -20,16 +14,6 @@
 | 本地 Provider、跨平台文件原语与原生目录选择 | [`provider/local/driver_test.go`](../../backend/internal/provider/local/driver_test.go)、[`driver_windows_test.go`](../../backend/internal/provider/local/driver_windows_test.go)、[`driver_unix_test.go`](../../backend/internal/provider/local/driver_unix_test.go)、[`folderpicker/service_test.go`](../../backend/internal/folderpicker/service_test.go)、[`dpi_windows_test.go`](../../backend/internal/folderpicker/dpi_windows_test.go) |
 | 云盘共享请求策略、OneDrive 与 Google Drive 驱动及认证 | [`provider/cloud/cloud_test.go`](../../backend/internal/provider/cloud/cloud_test.go)、[`onedrive/driver_test.go`](../../backend/internal/provider/onedrive/driver_test.go)、[`onedrive/auth_test.go`](../../backend/internal/provider/onedrive/auth_test.go)、[`googledrive/driver_test.go`](../../backend/internal/provider/googledrive/driver_test.go)、[`googledrive/auth_test.go`](../../backend/internal/provider/googledrive/auth_test.go) |
 | 应用装配、单实例复用、系统托盘交互与发布打包工具 | [`app/app_test.go`](../../backend/internal/app/app_test.go)、[`tray/controller_test.go`](../../backend/internal/tray/controller_test.go)、[`cmd/package-release/main_test.go`](../../backend/cmd/package-release/main_test.go) |
-
-测试在 HTTP、文件系统与进程边界构造输入，使用 `t.TempDir()`、本地 `httptest.Server` 与可控时钟/同步点隔离外部依赖，不访问真实账号或用户文件。单元测试、竞态检测与隔离冒烟检查命令见[开发与发布](../DEVELOPMENT.md#后端测试)。真实 OAuth、云端权限、文件系统卷行为与实机发布包验证按[真实环境验收](#真实环境验收)操作，复杂验收记录按需放入[阶段性临时文档](../generated/README.md)。
-
-## 测试编写约定
-
-- 优先验证公共接口、HTTP 契约、可观察结果与关键故障分支，不把内部实现副本当作断言目标，也不通过模拟整个被测服务来证明其结果。
-- 使用 `testing`、`net/http/httptest`、`t.TempDir()`、可控时钟与同步点构造确定性测试；并发场景使用同步点触发竞争并配合 `-race` 验证，不依赖脆弱的固定延时。
-- 本地文件操作测试覆盖路径边界、符号链接与 Windows Junction 拒绝、无覆盖改名、独立硬链接、仅大小写（及 macOS NFD/NFC）改名与写后核对失败；云盘测试使用虚构凭据与本地替身服务覆盖分页、限流冷却、请求预算、明确拒绝与未知核对。
-- 涉及写入与状态变更的测试重点关注实时复核、连接与资源级互斥、多连接并发调度、明确失败/未知、部分结果、断连后收尾及目录缓存修补/失效。
-- 本地运行权限遵循[根级约定](../../AGENTS.md#验证与交付)，交付时明确列出受影响测试、静态检查范围与剩余真实环境验收项。
 
 ## 真实环境验收
 

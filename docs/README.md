@@ -13,8 +13,8 @@
 | [后端架构](backend/ARCHITECTURE.md) | Go 后端代码地图、依赖装配、Provider 组织、执行调度与目录缓存 |
 | [API 文档索引](api/README.md) | 前后端 HTTP 契约的资源与接口导航；子页定义对象、字段约束、错误码与结果语义 |
 | [UI 设计规范](frontend/UI_DESIGN.md) | 视觉、布局、交互、可访问性与 UX 文案规范 |
-| [前端测试与验收](frontend/TEST.md) | 前端测试文件定位与编写约定 |
-| [后端测试与验收](backend/TEST.md) | Go 后端测试文件定位、编写约定与真实环境验收方法 |
+| [前端测试与验收](frontend/TEST.md) | 前端测试用例定位与响应丢失手动模拟 |
+| [后端测试与验收](backend/TEST.md) | Go 后端测试用例定位与真实环境验收场景 |
 | [浏览器扩展使用说明](browser-extensions/README.md) | 扩展特性、兼容性、安装与日常使用 |
 | [浏览器扩展架构](browser-extensions/ARCHITECTURE.md) | 扩展模块边界、网站适配、消息协议与安全约束 |
 | [浏览器扩展开发](browser-extensions/DEVELOPMENT.md) | 扩展构建、本地调试、验证、版本管理与独立发布 |
