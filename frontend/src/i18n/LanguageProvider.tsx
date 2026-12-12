@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Skeleton } from "@mui/material";
 import { I18nextProvider } from "react-i18next";
 import { useAppSettings } from "../features/settings/useAppSettings";
@@ -15,10 +15,10 @@ interface LanguageContextValue {
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
-  const settings = useAppSettings();
+  const { data, isPending, save } = useAppSettings();
   const [draft, setDraft] = useState<string | null>(null);
   const editId = useRef(0);
-  const preference = draft ?? settings.data?.preferences.language ?? "auto";
+  const preference = draft ?? data?.preferences.language ?? "auto";
   const [environment, setEnvironment] = useState(0);
   const requestedLocale = resolveLanguage(preference);
   const [locale, setLocale] = useState(fallbackLanguage);
@@ -33,7 +33,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   }, [preference]);
 
   useLayoutEffect(() => {
-    if (settings.isPending) return;
+    if (isPending) return;
     let active = true;
     setFailedLanguage(null);
     const apply = () => {
@@ -51,21 +51,26 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
       setStarted(true);
     });
     return () => { active = false; };
-  }, [settings.isPending, requestedLocale, environment]);
+  }, [isPending, requestedLocale, environment]);
 
-  const setPreference = async (next: string) => {
+  const setPreference = useCallback(async (next: string) => {
     const id = ++editId.current;
     setDraft(next);
     try {
-      await settings.save({ language: next });
+      await save({ language: next });
     } finally {
       if (editId.current === id) setDraft(null);
     }
-  };
+  }, [save]);
+
+  const contextValue = useMemo<LanguageContextValue>(
+    () => ({ preference, locale, failedLanguage, setPreference }),
+    [preference, locale, failedLanguage, setPreference],
+  );
 
   return (
     <I18nextProvider i18n={i18n}>
-      <LanguageContext.Provider value={{ preference, locale, failedLanguage, setPreference }}>
+      <LanguageContext.Provider value={contextValue}>
         {started ? children : <Skeleton variant="rounded" height={180} sx={{ m: 3 }} aria-busy="true" />}
       </LanguageContext.Provider>
     </I18nextProvider>

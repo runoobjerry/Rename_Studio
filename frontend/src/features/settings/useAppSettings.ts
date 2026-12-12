@@ -1,3 +1,4 @@
+import { useCallback } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { factoryResetAppSettings, fetchAppSettings, patchAppSettings } from "../../api/client";
@@ -11,7 +12,7 @@ const resetting = new WeakSet<QueryClient>();
 export function useAppSettings() {
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey, queryFn: fetchAppSettings, retry: false, retryOnMount: false });
-  const save = (changes: AppSettingsPatch): Promise<AppSettings> => {
+  const save = useCallback((changes: AppSettingsPatch): Promise<AppSettings> => {
     if (resetting.has(queryClient)) return Promise.reject(new Error(i18n.t("errors:resetInProgress")));
     const previous = pending.get(queryClient) ?? Promise.resolve();
     const operation = previous.then(async () => {
@@ -28,8 +29,8 @@ export function useAppSettings() {
       if (pending.get(queryClient) === settled) pending.delete(queryClient);
     });
     return operation;
-  };
-  const factoryReset = async (): Promise<AppSettings> => {
+  }, [queryClient]);
+  const factoryReset = useCallback(async (): Promise<AppSettings> => {
     if (resetting.has(queryClient)) throw new Error(i18n.t("errors:resetInProgress"));
     resetting.add(queryClient);
     try {
@@ -42,6 +43,6 @@ export function useAppSettings() {
     } finally {
       resetting.delete(queryClient);
     }
-  };
+  }, [queryClient]);
   return { ...query, save, factoryReset };
 }

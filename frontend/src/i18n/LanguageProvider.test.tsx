@@ -1,5 +1,5 @@
 import { deferred } from "../test/deferred";
-import { useEffect, type ReactNode } from "react";
+import { memo, useEffect, type ReactNode } from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -110,5 +110,41 @@ describe("persisted language preference", () => {
     await act(async () => { await language.setPreference("fr-FR"); });
     expect(screen.getByText("Settings")).toBeInTheDocument();
     expect(server.preferences.language).toBe("fr-FR");
+  });
+
+  it("does not re-render consumers when unrelated app settings change", async () => {
+    const renders = vi.fn();
+    let observed!: ReturnType<typeof useLanguagePreference>;
+    const MemoConsumer = memo(function MemoConsumer() {
+      observed = useLanguagePreference();
+      renders();
+      return <span>{observed.locale}</span>;
+    });
+    render(<MemoConsumer />, { wrapper: Wrapper });
+    await screen.findByText("zh-CN");
+    const initialRenders = renders.mock.calls.length;
+    const initialContext = observed;
+    const initialSetPreference = observed.setPreference;
+
+    act(() => {
+      server = {
+        preferences: { ...server.preferences, theme: "light", compact_rule_editor: true },
+      };
+      client.setQueryData(["app-settings"], server);
+    });
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["app-settings"] });
+    });
+
+    expect(renders).toHaveBeenCalledTimes(initialRenders);
+    expect(observed).toBe(initialContext);
+    expect(observed.setPreference).toBe(initialSetPreference);
+
+    act(() => {
+      server = { preferences: { ...server.preferences, language: "en-US" } };
+      client.setQueryData(["app-settings"], server);
+    });
+    expect(await screen.findByText("en-US")).toBeInTheDocument();
+    expect(observed.setPreference).toBe(initialSetPreference);
   });
 });

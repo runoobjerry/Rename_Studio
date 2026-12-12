@@ -118,12 +118,18 @@ export const FileBrowser = memo(function FileBrowser({
   const [keyword, setKeyword] = useState("");
   const [extensions, setExtensions] = useState<string[]>([]);
   const searchKeyword = keyword.trim().toLowerCase();
-  const visibleItems = useMemo(() => panelItems.filter((item) => {
-    if (filterType === "file" && item.is_directory) return false;
-    if (filterType === "folder" && !item.is_directory) return false;
-    if (filterType === "extension" && (item.is_directory || !extensions.includes(getExtension(item.name).toLowerCase()))) return false;
-    return item.name.toLowerCase().includes(searchKeyword);
-  }), [panelItems, filterType, extensions, searchKeyword]);
+  const visibleItems = useMemo(() => {
+    if (filterType === "all" && searchKeyword === "") return panelItems;
+    const extensionSet = filterType === "extension" ? new Set(extensions) : null;
+    if (extensionSet && extensionSet.size === 0) return [];
+    const hasKeyword = searchKeyword !== "";
+    return panelItems.filter((item) => {
+      if (filterType === "file" && item.is_directory) return false;
+      if (filterType === "folder" && !item.is_directory) return false;
+      if (extensionSet && (item.is_directory || !extensionSet.has(getExtension(item.name).toLowerCase()))) return false;
+      return !hasKeyword || item.name.toLowerCase().includes(searchKeyword);
+    });
+  }, [panelItems, filterType, extensions, searchKeyword]);
   const totalCount = panelItems.length;
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedCount = useMemo(() => panelItems.filter((item) => selectedSet.has(item.id)).length, [panelItems, selectedSet]);
