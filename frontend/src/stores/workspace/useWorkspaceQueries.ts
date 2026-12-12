@@ -14,7 +14,7 @@ import { useAppSettings } from "../../features/settings/useAppSettings";
 import { NavigationError } from "../../integrations/browser/navigation";
 import type { DirectoryListing } from "../../types";
 import { hasDirectoryStructureChanged } from "./directoryStructure";
-import { deriveStorageContext, getExternalFilesKey, type DerivedStorageContext } from "./selectors";
+import { matchesVerification, deriveStorageContext, getExternalFilesKey, type DerivedStorageContext } from "./selectors";
 import type { WorkspaceStoreApi } from "./types";
 
 export interface WorkspaceQuerySnapshot {
@@ -41,9 +41,7 @@ export function useWorkspaceQueryContext(): WorkspaceQuerySnapshot {
 
 export function useWorkspaceQueries(
   store: WorkspaceStoreApi,
-  options: { autoRestoreCloud?: boolean } = {},
 ): WorkspaceQuerySnapshot {
-  const { autoRestoreCloud = true } = options;
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const appSettings = useAppSettings();
@@ -56,7 +54,6 @@ export function useWorkspaceQueries(
     restoredDirectSession,
     restoredCloudSession,
     externalFlow,
-    pauseFileQueries,
     isExecuting,
   } = useStore(
     store,
@@ -67,8 +64,7 @@ export function useWorkspaceQueries(
       restoredDirectSession: s.restoredDirectSession,
       restoredCloudSession: s.restoredCloudSession,
       externalFlow: s.externalFlow,
-      pauseFileQueries: Boolean(s.pendingRenameRecord),
-      isExecuting: Boolean(s.pendingRenameRecord) || s.executionStatus === "pending" || s.singleStatus === "pending",
+      isExecuting: Boolean(s.pendingRenameRecord),
     })),
   );
 
@@ -127,10 +123,7 @@ export function useWorkspaceQueries(
     queryFn: async (context) => {
       const state = store.getState();
       const unknown = state.unknownExecution;
-      const verify =
-        Boolean(unknown) &&
-        unknown!.storageId === storageId &&
-        JSON.stringify(unknown!.location) === JSON.stringify(location);
+      const verify = unknown && matchesVerification(unknown, storageId, ctx.activeStorage?.revision, location);
       const refresh = verify || state.commands.getManualRefreshKey() === JSON.stringify(context.queryKey);
       const signal = refresh ? context.signal : undefined;
       const target = state.externalFlow.kind !== "idle" ? state.externalFlow.target : null;
@@ -184,7 +177,7 @@ export function useWorkspaceQueries(
     },
     ...(externalFilesKey ? { retry: false } : {}),
     ...(externalPending ? { staleTime: Infinity } : {}),
-    enabled: !pauseFileQueries && Boolean(ctx.activeStorage) && ctx.locationReady,
+    enabled: !isExecuting && Boolean(ctx.activeStorage) && ctx.locationReady,
   });
 
   // 1. Sync storages & provider definitions -> prune session / fallback active storage / validate external nav
@@ -204,10 +197,9 @@ export function useWorkspaceQueries(
   // 3. Auto-restore cloud session when provider metadata + auth + appSettings are ready
   const appSettingsReady = appSettings.isSuccess || appSettings.isError;
   useEffect(() => {
-    if (!autoRestoreCloud) return;
     store.getState().commands.onCloudSessionReady();
   }, [
-    store, autoRestoreCloud, externalFlow.kind, isExecuting, ctx.metadataReady,
+    store, externalFlow.kind, isExecuting, ctx.metadataReady,
     ctx.requiresAuth, ctx.cloudSession, restoredCloudSession, appSettingsReady,
   ]);
 

@@ -108,7 +108,7 @@ describe("external OneDrive navigation", () => {
       account_id: cid, location: { kind: "id", value: "remembered-default" },
     };
     await mount();
-    act(() => getWorkspaceStore().getState().setRules([{ ...cloneRule(DEFAULT_RULES.insert),
+    act(() => getWorkspaceStore().getState().commands.onRulesChange([{ ...cloneRule(DEFAULT_RULES.insert),
       config: { ...DEFAULT_RULES.insert.config, text: "kept-" } }]));
     const rules = getWorkspaceStore().getState().rules;
     // Navigation reuses the authorization status and storage list for an already authorized file source.
@@ -186,8 +186,8 @@ describe("external OneDrive navigation", () => {
   it("preserves unresolved write records and rejects navigation", async () => {
     await mount();
     // Existing unresolved write is the precondition; the operation under test uses the public business entry.
-    const unknown = { storageId: "default-local", location: { kind: "root" } as const, previewId: "unknown-write", items: [] };
-    act(() => getWorkspaceStore().getState().setUnknownExecution(unknown));
+    const unknown = { storageId: "default-local", revision: 1, location: { kind: "root" } as const, previewId: "unknown-write", items: [] };
+    act(() => getWorkspaceStore().setState({ unknownExecution: unknown }));
     expect(await start().reply()).toMatchObject({ status: "rejected", code: "outcome_unresolved" });
     expect(getWorkspaceStore().getState().unknownExecution).toBe(unknown);
     expect(screen.getByText("file-0.txt")).toBeInTheDocument();

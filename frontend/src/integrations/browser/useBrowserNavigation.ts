@@ -14,10 +14,8 @@ interface BrowserNavigationOptions {
 
 function isWorkspaceBusy(state: WorkspaceStoreState): boolean {
   return (
-    state.previewStatus === "pending" ||
+    Boolean(state.pendingPreview) ||
     Boolean(state.pendingRenameRecord) ||
-    state.executionStatus === "pending" ||
-    state.singleStatus === "pending" ||
     state.pickingLocalRoot ||
     state.resetPending
   );

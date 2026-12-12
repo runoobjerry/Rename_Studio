@@ -12,13 +12,11 @@ const WorkspaceStoreContext = createContext<WorkspaceStoreApi | null>(null);
 interface WorkspaceStoreProviderProps {
   children: ReactNode;
   storeRef?: { current: WorkspaceStoreApi | null };
-  autoRestoreCloud?: boolean;
 }
 
 export function WorkspaceStoreProvider({
   children,
   storeRef,
-  autoRestoreCloud = true,
 }: WorkspaceStoreProviderProps) {
   const queryClient = useQueryClient();
   const notify = useNotification();
@@ -42,7 +40,7 @@ export function WorkspaceStoreProvider({
     }),
   );
 
-  const querySnapshot = useWorkspaceQueries(store, { autoRestoreCloud });
+  const querySnapshot = useWorkspaceQueries(store);
 
   useLayoutEffect(() => {
     translateRef.current = t;

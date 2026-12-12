@@ -20,6 +20,7 @@ import {
   type WorkspaceStoreApi,
 } from "./stores/workspace";
 import { createAppTheme } from "./theme";
+import { useWorkspacePreviewDerivation } from "./workspace/hooks/useWorkspacePreviewDerivation";
 import { WorkspacePrimaryPanel } from "./workspace/components/WorkspacePrimaryPanel";
 import { WorkspaceRulesPanel } from "./workspace/components/WorkspaceRulesPanel";
 import { WorkspaceSettingsContainer } from "./workspace/components/WorkspaceSettingsContainer";
@@ -159,20 +160,27 @@ function Workspace({
             )}
 
             {view === "workspace" && (
-              <>
-                <div className="workspace-grid">
-                  <WorkspacePrimaryPanel
-                    compactNavigation={compactNavigation}
-                    onOpenNavigation={() => setMobileNavOpen(true)}
-                  />
-                  <WorkspaceRulesPanel />
-                </div>
-                <WorkspaceSingleRenameContainer />
-              </>
+              <WorkspaceContent
+                compactNavigation={compactNavigation}
+                onOpenNavigation={() => setMobileNavOpen(true)}
+              />
             )}
           </Box>
         </Box>
       </Box>
+    </>
+  );
+}
+
+function WorkspaceContent(props: { compactNavigation: boolean; onOpenNavigation: () => void }) {
+  const model = useWorkspacePreviewDerivation();
+  return (
+    <>
+      <div className="workspace-grid">
+        <WorkspacePrimaryPanel {...props} model={model} />
+        <WorkspaceRulesPanel model={model} />
+      </div>
+      <WorkspaceSingleRenameContainer model={model} />
     </>
   );
 }

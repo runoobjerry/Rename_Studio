@@ -38,7 +38,7 @@ flowchart LR
 | 连接配置、凭据、应用偏好 | 后端 [`storage.Manager`](../backend/internal/storage/manager.go) + [`statefile.Repository`](../backend/internal/statefile/repository.go) | 原子保存至本地 `settings.json`，路径由[配置](../backend/internal/config/config.go)与启动参数决定 |
 | 预览快照、执行进度、连接与资源占用、写入调度队列、目录缓存 | 后端进程内服务 | 单进程内共享，重启后清空；批量执行前实时复核源状态 |
 | 服务端数据与查询缓存 | 前端 TanStack Query | 页面内存；隔离连接、revision 与目录上下文 |
-| 选择、规则、最近修改记录、待核对信息 | 前端 [Zustand Store](../frontend/src/stores/useRenameStore.ts) 与工作流 Hook | 页面内存；不同状态有独立清理时机 |
+| 选择、规则、最近修改记录、待核对信息 | 前端 [工作区 Store](../frontend/src/stores/workspace/createWorkspaceStore.ts) | 页面内存；不同状态有独立清理时机 |
 | 当前连接与各连接最后成功位置 | 前端 [workspaceSession](../frontend/src/workspace/workspaceSession.ts) | 标签页 `sessionStorage`，绑定 revision 与账号；不保存凭据或执行结果 |
 
 ## 业务与安全不变量

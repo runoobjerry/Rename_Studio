@@ -232,19 +232,20 @@ export function createQuerySyncCommands(
         rt.saveSession();
       }
       const renamableIds = new Set(data.items.filter((item) => item.can_rename !== false).map((item) => item.id));
-      get().reconcileSelection(renamableIds);
+      const { selectedIds, pendingRenameRecord } = get();
+      if (pendingRenameRecord?.kind !== "single") {
+        const next = selectedIds.filter((id) => renamableIds.has(id));
+        if (next.length !== selectedIds.length) set({ selectedIds: next });
+      }
 
       // If an accepted or in-flight preview exists for this session and any selected item's name changed under the same file ID,
       // bump previewEpoch so even reverting the name or late arrival cannot resurrect the old preview.
       const currentState = get();
-      const trackedContextKey =
-        currentState.previewStatus === "pending"
-          ? handles.pendingPreviewContextKey
-          : currentState.acceptedPreview &&
-              currentState.acceptedPreview.session === ctx.workspaceSession &&
-              currentState.acceptedPreview.epoch === currentState.previewEpoch
-            ? currentState.acceptedPreview.contextKey
-            : null;
+      const { acceptedPreview, pendingPreview, previewEpoch } = currentState;
+      const trackedContextKey = pendingPreview?.contextKey ??
+        (acceptedPreview?.session === ctx.workspaceSession && acceptedPreview.epoch === previewEpoch
+          ? acceptedPreview.contextKey
+          : null);
       if (trackedContextKey !== null) {
         const selectedFiles = selectRenamableSelectedFiles(data.items, currentState.sort, currentState.selectedIds);
         const nextContextKey = buildPreviewContextKey(

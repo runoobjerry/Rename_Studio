@@ -20,13 +20,14 @@ interface SettingsPageProps {
   onPreferenceChange: (preference: ThemePreference) => void;
   onBack: () => void;
   executingStorageId?: string;
+  verificationStorageId?: string;
   onFactoryReset: () => Promise<boolean>;
   resetDisabledReason?: string;
   resetPending: boolean;
   resetEpoch: number;
 }
 
-export function SettingsPage({ preference, onPreferenceChange, onBack, executingStorageId,
+export function SettingsPage({ preference, onPreferenceChange, onBack, executingStorageId, verificationStorageId,
   onFactoryReset, resetDisabledReason, resetPending, resetEpoch }: SettingsPageProps) {
   const { t } = useTranslation("settings");
   const language = useLanguagePreference();
@@ -124,7 +125,7 @@ export function SettingsPage({ preference, onPreferenceChange, onBack, executing
         </Box>
         <Box component="section" aria-labelledby="storage-settings-title">
           <Typography id="storage-settings-title" component="h2" variant="subtitle1" sx={{ mb: 1.25, fontWeight: 600 }}>{t("storage:title")}</Typography>
-          <StorageSettingsPanel key={resetEpoch} executingStorageId={executingStorageId} />
+          <StorageSettingsPanel key={resetEpoch} verificationStorageId={verificationStorageId} executingStorageId={executingStorageId} />
         </Box>
         <Box component="section" aria-labelledby="reset-settings-title">
           <Typography id="reset-settings-title" component="h2" variant="subtitle1" sx={{ mb: 1.25, fontWeight: 600 }}>{t("reset")}</Typography>

@@ -30,7 +30,7 @@ vi.mock("../../components/NotificationProvider", async (importOriginal) => ({
 }));
 installWorkspaceTestHooks();
 
-// 单独挂载存储上下文，以新查询缓存模拟刷新；云目录仍由调用方显式触发恢复。
+// 单独挂载存储上下文，以新查询缓存模拟刷新。
 function mountStorage() {
   return renderWorkspaceHarness();
 }
@@ -60,7 +60,6 @@ describe("workspace provider capabilities", () => {
     else await act(async () => { await client.invalidateQueries({ queryKey: ["storage-providers"] }); });
     await waitFor(() => expect(hook.result.current.queries.ctx.cloudAuthorized).toBe(true));
     await waitFor(() => expect(hook.result.current.queries.appSettingsReady).toBe(true));
-    act(() => store.getState().commands.restoreDefaultCloudPath());
     await waitFor(() => expect(hook.result.current.queries.files.isSuccess).toBe(true));
     expect(api.fetchStorageFiles).toHaveBeenCalledTimes(1);
     expect(api.fetchStorageFiles).toHaveBeenCalledWith("user-onedrive", { kind: "id", value: "remembered-directory" });
@@ -87,11 +86,11 @@ describe("workspace provider capabilities", () => {
     expect(hook.result.current.queries.ctx.supportsLocalPicker).toBe(false);
     expect(api.fetchStorageAuthStatus).not.toHaveBeenCalled();
     expect(api.fetchStorageFiles).toHaveBeenCalledWith("direct", { kind: "id", value: "remembered-id" });
-    act(() => store.getState().commands.setPath("unsupported-path"));
-    expect(hook.result.current.queries.ctx.locationReady).toBe(false);
-    act(() => store.getState().commands.refreshFiles());
+    act(() => store.getState().commands.navigatePath("unsupported-path"));
+    expect(store.getState().location).toEqual({ kind: "id", value: "remembered-id" });
+    expect(hook.result.current.queries.ctx.locationReady).toBe(true);
     expect(api.fetchStorageFiles).toHaveBeenCalledTimes(1);
-    act(() => store.getState().commands.setLocation({ kind: "id", value: "next-id" }));
+    act(() => store.getState().commands.navigateLocation({ kind: "id", value: "next-id" }));
     await waitFor(() => expect(readWorkspaceSession().session.locations.direct.location)
       .toEqual({ kind: "id", value: "next-id" }));
     hook.unmount();
@@ -125,7 +124,6 @@ describe("workspace provider capabilities", () => {
     act(() => client.setQueryData(["storage-auth", "oauth", 1], status("account-a")));
     await waitFor(() => expect(hook.result.current.queries.ctx.cloudAuthorized).toBe(true));
     await waitFor(() => expect(hook.result.current.queries.appSettingsReady).toBe(true));
-    act(() => store.getState().commands.restoreDefaultCloudPath());
     await waitFor(() => expect(hook.result.current.queries.files.isSuccess).toBe(true));
     expect(api.fetchStorageFiles).toHaveBeenCalledTimes(1);
     expect(api.fetchStorageFiles).toHaveBeenCalledWith("oauth", { kind: "root" });
@@ -158,7 +156,7 @@ describe("workspace storage", () => {
     const { store } = hook.result.current;
     const resolveDirectory = deferred<DirectoryListing>();
     vi.mocked(api.fetchStorageFiles).mockImplementationOnce(() => resolveDirectory.promise);
-    act(() => store.getState().commands.setPath("任务目录"));
+    act(() => store.getState().commands.navigatePath("任务目录"));
     await waitFor(() => expect(hook.result.current.queries.files.isFetching).toBe(true));
     act(() => store.getState().commands.selectStorage("default-local"));
     expect(store.getState().location).toEqual({ kind: "path", value: "任务目录" });
@@ -195,7 +193,7 @@ describe("workspace storage", () => {
     };
     await openCloud(hook);
     vi.mocked(api.fetchStorageFiles).mockRejectedValueOnce(new Error("Directory not found"));
-    act(() => store.getState().commands.setLocation({ kind: "root" }));
+    act(() => store.getState().commands.navigateLocation({ kind: "root" }));
     await waitFor(() => expect(hook.result.current.queries.files.error?.message).toBe("Directory not found"));
     act(() => store.getState().commands.setDefaultCloudPath());
     expect(api.patchAppSettings).not.toHaveBeenCalled();
@@ -213,7 +211,7 @@ it("sends manual refreshes in live mode and later navigation in cache mode", asy
   act(() => store.getState().commands.refreshFiles());
   await waitFor(() => expect(hook.result.current.queries.files.data).toEqual(refreshed));
   expect(api.fetchStorageFiles).toHaveBeenLastCalledWith("default-local", { kind: "root" }, true);
-  act(() => store.getState().commands.setPath("another"));
+  act(() => store.getState().commands.navigatePath("another"));
   await waitFor(() => expect(api.fetchStorageFiles).toHaveBeenLastCalledWith("default-local", { kind: "path", value: "another" }));
 });
 
@@ -226,7 +224,7 @@ describe("workspace session locations", () => {
     await waitFor(() => expect(hook.result.current.queries.files.isSuccess).toBe(true));
     act(() => store.getState().commands.selectStorage("second-local"));
     await waitFor(() => expect(readWorkspaceSession().session.locations["second-local"]).toBeDefined());
-    act(() => store.getState().commands.setPath("即将删除的文件来源的位置"));
+    act(() => store.getState().commands.navigatePath("即将删除的文件来源的位置"));
     await waitFor(() => expect(readWorkspaceSession().session.locations["second-local"].location)
       .toEqual({ kind: "path", value: "即将删除的文件来源的位置" }));
     vi.mocked(api.fetchStorages).mockResolvedValue(list);
@@ -266,18 +264,15 @@ describe("workspace session locations", () => {
     await waitFor(() => expect(hook.result.current.queries.files.isSuccess).toBe(true));
     act(() => store.getState().commands.selectStorage("user-onedrive"));
     await waitFor(() => expect(hook.result.current.queries.ctx.cloudAuthorized).toBe(true));
-    act(() => store.getState().commands.restoreDefaultCloudPath());
     await waitFor(() => expect(hook.result.current.queries.files.isSuccess).toBe(true));
-    act(() => store.getState().commands.setLocation({ kind: "id", value: "directory-before-disconnect" }));
+    act(() => store.getState().commands.navigateLocation({ kind: "id", value: "directory-before-disconnect" }));
     await waitFor(() => expect(readWorkspaceSession().session.locations["user-onedrive"].location)
       .toEqual({ kind: "id", value: "directory-before-disconnect" }));
     act(() => client.setQueryData(["storage-auth", "user-onedrive", 1], { ...status(null), connected: false }));
     await waitFor(() => expect(readWorkspaceSession().session.locations["user-onedrive"]).toBeUndefined());
     expect(hook.result.current.queries.ctx.locationReady).toBe(false);
-    act(() => store.getState().commands.restoreDefaultCloudPath());
     act(() => client.setQueryData(["storage-auth", "user-onedrive", 1], status("account-a")));
     await waitFor(() => expect(hook.result.current.queries.ctx.cloudAuthorized).toBe(true));
-    act(() => store.getState().commands.restoreDefaultCloudPath());
     await waitFor(() => expect(hook.result.current.queries.ctx.locationReady).toBe(true));
     expect(store.getState().location).toEqual({ kind: "root" });
   });
@@ -288,12 +283,11 @@ describe("workspace session locations", () => {
     await waitFor(() => expect(hook.result.current.queries.files.isSuccess).toBe(true));
     const resolveDirectory = deferred<DirectoryListing>();
     vi.mocked(api.fetchStorageFiles).mockImplementationOnce(() => resolveDirectory.promise);
-    act(() => store.getState().commands.setPath("迟到目录"));
+    act(() => store.getState().commands.navigatePath("迟到目录"));
     await waitFor(() => expect(hook.result.current.queries.files.isFetching).toBe(true));
     if (change === "storage") {
       act(() => store.getState().commands.selectStorage("user-onedrive"));
       await waitFor(() => expect(hook.result.current.queries.ctx.cloudAuthorized).toBe(true));
-      act(() => store.getState().commands.restoreDefaultCloudPath());
       await waitFor(() => expect(readWorkspaceSession().session.locations["user-onedrive"]).toBeDefined());
     } else {
       const changed = client.getQueryData<StorageInfo[]>(["storages"])!.map((storage) =>
@@ -329,22 +323,23 @@ describe("workspace session locations", () => {
     act(() => store.getState().commands.selectStorage("user-onedrive"));
     await waitFor(() => expect(hook.result.current.queries.ctx.cloudAuthorized).toBe(true));
     await waitFor(() => expect(hook.result.current.queries.appSettingsReady).toBe(true));
-    act(() => store.getState().commands.restoreDefaultCloudPath());
     await waitFor(() => expect(hook.result.current.queries.files.isSuccess).toBe(true));
-    act(() => store.getState().commands.setLocation({ kind: "id", value: "opaque-directory-id" }));
+    act(() => store.getState().commands.navigateLocation({ kind: "id", value: "opaque-directory-id" }));
     await waitFor(() => expect(readWorkspaceSession().session.locations["user-onedrive"].location)
       .toEqual({ kind: "id", value: "opaque-directory-id" }));
     hook.unmount();
     client.clear();
     vi.mocked(api.fetchStorageFiles).mockClear();
 
+    const settings = deferred<typeof serverSettings>();
+    vi.mocked(api.fetchAppSettings).mockReturnValueOnce(settings.promise);
     const refreshed = mountStorage();
     const { store: refreshedStore } = refreshed.result.current;
     await waitFor(() => expect(refreshed.result.current.queries.ctx.cloudAuthorized).toBe(true));
-    await waitFor(() => expect(refreshed.result.current.queries.appSettingsReady).toBe(true));
+    expect(refreshed.result.current.queries.appSettingsReady).toBe(false);
     act(() => refreshedStore.getState().commands.refreshFiles());
     expect(api.fetchStorageFiles).not.toHaveBeenCalled();
-    act(() => refreshedStore.getState().commands.restoreDefaultCloudPath());
+    await act(async () => { settings.resolve(serverSettings); });
     await waitFor(() => expect(refreshed.result.current.queries.files.isSuccess).toBe(true));
     expect(refreshedStore.getState().storageId).toBe("user-onedrive");
     expect(api.fetchStorageFiles).toHaveBeenCalledTimes(1);
@@ -356,7 +351,7 @@ describe("workspace session locations", () => {
     const hook = mountStorage();
     const { store } = hook.result.current;
     await waitFor(() => expect(hook.result.current.queries.files.isSuccess).toBe(true));
-    act(() => store.getState().commands.setPath("工作目录"));
+    act(() => store.getState().commands.navigatePath("工作目录"));
     await waitFor(() => expect(readWorkspaceSession().session.locations["default-local"].location)
       .toEqual({ kind: "path", value: "工作目录" }));
     hook.unmount();
@@ -412,7 +407,6 @@ describe("workspace session locations", () => {
     const { store } = hook.result.current;
     await waitFor(() => expect(hook.result.current.queries.ctx.cloudAuthorized).toBe(true));
     await waitFor(() => expect(hook.result.current.queries.appSettingsReady).toBe(true));
-    act(() => store.getState().commands.restoreDefaultCloudPath());
     await waitFor(() => expect(hook.result.current.queries.files.isSuccess).toBe(true));
     expect(api.fetchStorageFiles).toHaveBeenCalledTimes(1);
     expect(api.fetchStorageFiles).toHaveBeenCalledWith("user-onedrive", { kind: "id", value: "current-account-directory" });
@@ -422,11 +416,11 @@ describe("workspace session locations", () => {
     const hook = mountStorage();
     const { store } = hook.result.current;
     await waitFor(() => expect(hook.result.current.queries.files.isSuccess).toBe(true));
-    act(() => store.getState().commands.setPath("工作目录"));
+    act(() => store.getState().commands.navigatePath("工作目录"));
     await waitFor(() => expect(readWorkspaceSession().session.locations["default-local"].location)
       .toEqual({ kind: "path", value: "工作目录" }));
     vi.mocked(api.fetchStorageFiles).mockRejectedValueOnce(new Error("Directory not found"));
-    act(() => store.getState().commands.setPath("不存在的目录"));
+    act(() => store.getState().commands.navigatePath("不存在的目录"));
     await waitFor(() => expect(hook.result.current.queries.files.isError).toBe(true));
     expect(readWorkspaceSession().session.locations["default-local"].location)
       .toEqual({ kind: "path", value: "工作目录" });

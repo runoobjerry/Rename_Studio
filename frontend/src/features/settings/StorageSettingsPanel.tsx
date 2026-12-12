@@ -138,9 +138,10 @@ function ConfigFields({ providerDefinition, draft, clientSecret, disabled, creat
   })}</>;
 }
 
-function StorageRow({ storage, executing, providerDefinition }: {
+function StorageRow({ storage, executing, verifying, providerDefinition }: {
   storage: StorageInfo;
   executing: boolean;
+  verifying: boolean;
   providerDefinition: StorageProviderDefinition;
 }) {
   const { t } = useTranslation();
@@ -242,7 +243,7 @@ function StorageRow({ storage, executing, providerDefinition }: {
     refresh();
   }, [awaitingAuth, authorized, notify, refresh]);
   const renaming = executing || storage.busy;
-  const busy = renaming || operation.isPending || pick.isPending || connect.isPending || awaitingAuth;
+  const busy = verifying || renaming || operation.isPending || pick.isPending || connect.isPending || awaitingAuth;
   const isDefault = storage.storage_id === "default-local";
   const requestError = operation.error ?? pick.error ?? connect.error ?? status.error;
   const nameTooLong = Array.from(storageName.trim()).length > 20;
@@ -352,14 +353,14 @@ function StorageRow({ storage, executing, providerDefinition }: {
       <TableCell>{t(`providers:${providerDefinition.provider_type}.name`, { defaultValue: providerDefinition.provider_type })}</TableCell>
       <TableCell>
         <Chip size="small" variant="outlined" color={statusColor} icon={statusIcon} label={statusLabel} />
-        {renaming && (
+        {(renaming || verifying) && (
           <Typography variant="caption" component="div" color="text.secondary" sx={{ mt: 0.5 }}>
-            {t("storage:executing")}
+            {verifying ? t("files:verification.required") : t("storage:executing")}
           </Typography>
         )}
       </TableCell>
       <TableCell align="right">
-        <Tooltip title={busy ? t("storage:busyEdit") : t("storage:edit")}
+        <Tooltip title={verifying ? t("files:verification.required") : busy ? t("storage:busyEdit") : t("storage:edit")}
           slotProps={{ tooltip: { sx: { fontSize: "caption.fontSize" } } }}>
           <span>
             <PanelIconButton aria-label={t("storage:editLabel", { storageName: storage.name })} disabled={busy} onClick={openEditor}>
@@ -435,7 +436,7 @@ function StorageRow({ storage, executing, providerDefinition }: {
   </>;
 }
 
-export function StorageSettingsPanel({ executingStorageId }: { executingStorageId?: string }) {
+export function StorageSettingsPanel({ executingStorageId, verificationStorageId }: { executingStorageId?: string; verificationStorageId?: string }) {
   const { t } = useTranslation();
   const notify = useNotification();
   const queryClient = useQueryClient();
@@ -554,6 +555,7 @@ export function StorageSettingsPanel({ executingStorageId }: { executingStorageI
                 );
                 return (
                   <StorageRow key={storage.storage_id} storage={storage}
+                    verifying={storage.storage_id === verificationStorageId}
                     executing={storage.storage_id === executingStorageId} providerDefinition={providerDefinition} />
                 );
               })}

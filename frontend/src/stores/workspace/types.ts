@@ -12,7 +12,6 @@ import type {
   PreviewItem,
   PreviewResponse,
   RuleSpec,
-  SingleExecuteItem,
   StorageLocation,
 } from "../../types";
 import type { WorkspaceCommands } from "./createWorkspaceStore";
@@ -32,9 +31,7 @@ export interface WorkspaceStoreDeps {
   }) => Promise<AppSettings>;
 }
 
-export interface UnknownExecution {
-  storageId: string;
-  location: StorageLocation;
+export interface UnknownExecution extends Pick<RenameSubmission, "storageId" | "revision" | "location"> {
   previewId: string;
   items: PreviewItem[];
 }
@@ -75,24 +72,15 @@ export interface TaskSlice {
   unknownExecution: UnknownExecution | null;
   pendingRenameRecord: PendingRenameRecord | null;
   latestRenameRecord: RenameRecord | null;
-  toggleSelected: (fileId: string) => void;
-  setSelectedIds: (fileIds: string[]) => void;
-  clearSelection: () => void;
-  reconcileSelection: (renamableIds: Set<string>) => void;
-  setRules: (rules: RuleSpec[]) => void;
-  setUnknownExecution: (execution: UnknownExecution | null) => void;
-  startRenameRecord: (submission: RenameSubmission) => PendingRenameRecord | null;
-  settleRenameRecord: (record: PendingRenameRecord, outcomes: readonly SingleExecuteItem[] | null) => void;
 }
 
 export interface PreviewSlice {
   previewEpoch: number;
   previewSyncedSession: string | null;
-  previewStatus: "idle" | "pending" | "ready" | "error";
+  pendingPreview: { epoch: number; contextKey: string } | null;
   acceptedPreview: AcceptedPreview | null;
   previewError: PreviewErrorState | null;
   retainedUnknownOutcome: UnknownExecution | null;
-  executionStatus: "idle" | "pending" | "success" | "error";
   executionData: ExecuteResponse | undefined;
   executionError: Error | null;
   executionPreviewId: string | undefined;
@@ -100,7 +88,6 @@ export interface PreviewSlice {
 
 export interface SingleRenameSlice {
   singleTarget: SingleRenameTarget | null;
-  singleStatus: "idle" | "pending";
   singleError: SingleRenameError | null;
 }
 

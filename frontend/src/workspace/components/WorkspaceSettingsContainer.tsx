@@ -37,8 +37,8 @@ export function WorkspaceSettingsContainer({
       useShallow((s) => ({
         storageId: s.storageId,
         unknownExecution: s.unknownExecution,
-        isExecuting: Boolean(s.pendingRenameRecord) || s.executionStatus === "pending" || s.singleStatus === "pending",
-        isPreviewing: s.previewStatus === "pending",
+        isExecuting: Boolean(s.pendingRenameRecord),
+        isPreviewing: Boolean(s.pendingPreview),
         pickingLocalRoot: s.pickingLocalRoot,
         resetPending: s.resetPending,
         resetEpoch: s.resetEpoch,
@@ -59,6 +59,7 @@ export function WorkspaceSettingsContainer({
   return (
     <Suspense fallback={<SecondaryPageFallback />}>
       <SettingsPage
+        verificationStorageId={unknownExecution?.storageId}
         executingStorageId={isExecuting ? storageId : undefined}
         preference={preference}
         onPreferenceChange={onPreferenceChange}

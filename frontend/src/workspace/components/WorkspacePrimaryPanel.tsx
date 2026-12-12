@@ -6,21 +6,21 @@ import { errorMessage } from "../../components/NotificationProvider";
 import { FileBrowser, FileBrowserHeading } from "../../features/files/FileBrowser";
 import { PreviewPanel } from "../../features/rename/PreviewPanel";
 import {
-  deriveCanSingleRename,
   derivePreviewError,
   useWorkspaceQueryContext,
   useWorkspaceStore,
 } from "../../stores/workspace";
-import { useWorkspacePreviewDerivation } from "../hooks/useWorkspacePreviewDerivation";
+import type { WorkspaceModel } from "../hooks/useWorkspacePreviewDerivation";
 import { useWorkspaceTableSplit } from "../hooks/useWorkspaceTableSplit";
 import { StorageLocationPanel } from "./StorageLocationPanel";
 
 interface WorkspacePrimaryPanelProps {
+  model: WorkspaceModel;
   compactNavigation: boolean;
   onOpenNavigation: () => void;
 }
 
-export function WorkspacePrimaryPanel({ compactNavigation, onOpenNavigation }: WorkspacePrimaryPanelProps) {
+export function WorkspacePrimaryPanel({ model, compactNavigation, onOpenNavigation }: WorkspacePrimaryPanelProps) {
   const { t } = useTranslation();
   const tableSplit = useWorkspaceTableSplit(true);
   const { ctx, cloudStatus, files, settingsLoading } = useWorkspaceQueryContext();
@@ -31,12 +31,9 @@ export function WorkspacePrimaryPanel({ compactNavigation, onOpenNavigation }: W
     externalPending,
     pickingLocalRoot,
     unknownExecution,
-    pendingRenameRecord,
+    canSingleRename,
     previewEpoch,
-    previewStatus,
-    executionStatus,
     executionData,
-    singleStatus,
     commands,
     isExecuting,
     isCurrentWorkspace,
@@ -46,14 +43,13 @@ export function WorkspacePrimaryPanel({ compactNavigation, onOpenNavigation }: W
     canRename,
     revalidationError,
     executeError,
-  } = useWorkspacePreviewDerivation();
+  } = model;
 
-  const { pickLocalRootError, retainedUnknownOutcome, previewErrorState, singleError } = useWorkspaceStore(
+  const { pickLocalRootError, retainedUnknownOutcome, previewErrorState } = useWorkspaceStore(
     useShallow((s) => ({
       pickLocalRootError: s.pickLocalRootError,
       retainedUnknownOutcome: s.retainedUnknownOutcome,
       previewErrorState: s.previewError,
-      singleError: s.singleError,
     })),
   );
 
@@ -61,21 +57,6 @@ export function WorkspacePrimaryPanel({ compactNavigation, onOpenNavigation }: W
     () => derivePreviewError({ previewError: previewErrorState, previewEpoch }, t),
     [previewErrorState, previewEpoch, t],
   );
-
-  const canSingleRename = deriveCanSingleRename({
-    ctx,
-    canRename,
-    filesIsSuccess: files.isSuccess,
-    filesIsFetching: files.isFetching,
-    filesError: files.error,
-    previewStatus,
-    executionStatus,
-    hasUnknownExecution: Boolean(unknownExecution),
-    hasPendingRenameRecord: Boolean(pendingRenameRecord),
-    selectedCount: selectedFiles.length,
-    singleStatus,
-    singleError,
-  });
 
   return (
     <div className="workspace-primary" ref={tableSplit.columnRef}>
@@ -102,7 +83,7 @@ export function WorkspacePrimaryPanel({ compactNavigation, onOpenNavigation }: W
           Boolean(files.error) ||
           cloudStatus.isError
         }
-        browseDisabled={!ctx.activeStorage || pickingLocalRoot || isExecuting || ctx.activeStorage.busy}
+        browseDisabled={!ctx.activeStorage || unknownExecution?.storageId === ctx.activeStorage.storage_id || pickingLocalRoot || isExecuting || ctx.activeStorage.busy}
         isPickingFolder={pickingLocalRoot}
         pickerError={pickLocalRootError}
         onOpenNavigation={onOpenNavigation}

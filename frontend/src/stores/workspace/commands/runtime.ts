@@ -10,6 +10,7 @@ import type {
   StorageLocation,
   StorageProviderDefinition,
 } from "../../../types";
+import { createTaskActions } from "../taskSlice";
 import { deriveStorageContext } from "../selectors";
 import type {
   NavigationSlice,
@@ -34,19 +35,18 @@ export interface PendingExternalOp {
 
 export const idleExecutionState = {
   retainedUnknownOutcome: null,
-  executionStatus: "idle" as const,
   executionData: undefined,
   executionError: null,
   executionPreviewId: undefined,
 };
 
 export const clearedSingleTarget = { singleTarget: null, singleError: null };
-export const idleSingleState: SingleRenameSlice = { ...clearedSingleTarget, singleStatus: "idle" };
+export const idleSingleState: SingleRenameSlice = clearedSingleTarget;
 
 export const initialPreviewState: PreviewSlice = {
   previewEpoch: 0,
   previewSyncedSession: null,
-  previewStatus: "idle",
+  pendingPreview: null,
   acceptedPreview: null,
   previewError: null,
   ...idleExecutionState,
@@ -82,8 +82,6 @@ export interface WorkspaceRuntimeHandles {
   pendingExternalOp: PendingExternalOp | null;
   manualRefreshOp: { key: string } | null;
   retainedSnapshot: { storageId: string; previewId: string } | null;
-  pendingPreviewContextKey: string | null;
-  previewRequestSeq: number;
   disposed: boolean;
 }
 
@@ -100,8 +98,6 @@ export function createWorkspaceRuntime(
     pendingExternalOp: null,
     manualRefreshOp: null,
     retainedSnapshot: null,
-    pendingPreviewContextKey: null,
-    previewRequestSeq: 0,
     disposed: false,
   };
 
@@ -142,10 +138,7 @@ export function createWorkspaceRuntime(
   const isCurrentSession = (session: string): boolean =>
     !handles.disposed && readServerContext().ctx.workspaceSession === session;
 
-  const isExecutingNow = (): boolean => {
-    const { pendingRenameRecord, executionStatus, singleStatus } = get();
-    return Boolean(pendingRenameRecord) || executionStatus === "pending" || singleStatus === "pending";
-  };
+  const isExecutingNow = () => Boolean(get().pendingRenameRecord);
 
   const releaseRetainedSnapshot = () => {
     const retained = handles.retainedSnapshot;
@@ -154,10 +147,9 @@ export function createWorkspaceRuntime(
   };
 
   const invalidatePreviewForChanges = () => {
-    handles.pendingPreviewContextKey = null;
     set((state) => ({
       previewEpoch: state.previewEpoch + 1,
-      ...(state.previewStatus === "pending" ? { previewStatus: "idle" as const } : {}),
+      pendingPreview: null,
     }));
   };
 
@@ -165,10 +157,9 @@ export function createWorkspaceRuntime(
 
   const invalidateBatchPreview = () => {
     releaseRetainedSnapshot();
-    handles.pendingPreviewContextKey = null;
     set((state) => ({
       previewEpoch: state.previewEpoch + 1,
-      previewStatus: "idle",
+      pendingPreview: null,
       acceptedPreview: null,
       previewError: null,
       ...idleExecutionState,
@@ -176,7 +167,7 @@ export function createWorkspaceRuntime(
   };
 
   const resetForStorageChange = () => {
-    get().clearSelection();
+    set({ selectedIds: [] });
     invalidateBatchPreview();
     resetSingleRename();
   };
@@ -199,6 +190,7 @@ export function createWorkspaceRuntime(
     readServerContext,
     isCurrentSession,
     isExecutingNow,
+    ...createTaskActions(set, get),
     releaseRetainedSnapshot,
     invalidatePreviewForChanges,
     resetSingleRename,

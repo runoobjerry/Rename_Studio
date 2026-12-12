@@ -55,7 +55,7 @@ describe("single rename workflow", () => {
       const reads = vi.mocked(api.fetchStorageFiles).mock.calls.length;
       act(() => store.getState().commands.openSingleRename(source.id));
       act(() => store.getState().commands.applySingleRename("new", ".txt"));
-      await waitFor(() => expect(store.getState().singleStatus).not.toBe("pending"));
+      await waitFor(() => expect(store.getState().pendingRenameRecord).toBeNull());
       expect(hook.result.current.queries.files.data!.items).toEqual([current]);
       expect(store.getState().selectedIds).toEqual([current.id]);
       expect(api.fetchStorageFiles).toHaveBeenCalledTimes(reads);
@@ -84,7 +84,7 @@ describe("single rename workflow", () => {
       });
       act(() => store.getState().commands.openSingleRename("file-0.txt"));
       act(() => store.getState().commands.applySingleRename("new", ".txt"));
-      await waitFor(() => expect(store.getState().singleStatus).not.toBe("pending"));
+      await waitFor(() => expect(store.getState().pendingRenameRecord).toBeNull());
       expect(readSingleRenameState(hook).target).toBeNull();
       expect(store.getState().latestRenameRecord?.items[0].after).toEqual(current);
       expect(hook.result.current.queries.files.data!.items.map((file) => file.id)).toEqual(["file-1.txt"]);
@@ -162,7 +162,7 @@ describe("single rename workflow", () => {
 
     await waitFor(() => {
       expect(readSingleRenameState(hook).target).toBeNull();
-      expect(store.getState().singleStatus).not.toBe("pending");
+      expect(store.getState().pendingRenameRecord).toBeNull();
     });
     expect(api.executeStorageSingleRename).toHaveBeenCalledWith("default-local", {
       operation_id: expect.any(String), location: { kind: "root" }, file_id: source.id,
@@ -227,7 +227,7 @@ describe("single rename workflow", () => {
 
     await waitFor(() => {
       expect(readSingleRenameState(hook).target).toBeNull();
-      expect(store.getState().singleStatus).not.toBe("pending");
+      expect(store.getState().pendingRenameRecord).toBeNull();
     });
     expect(store.getState().selectedIds).toEqual(["z-last.txt"]);
     expect(store.getState().latestRenameRecord).toMatchObject({
@@ -279,12 +279,11 @@ describe("single rename workflow", () => {
       commands.changeSort({ field: "name", direction: "desc" });
     });
     await waitFor(() => expect(api.executeStorageSingleRename).toHaveBeenCalledTimes(1));
-    const { pendingRenameRecord, latestRenameRecord, singleStatus, selectedIds, rules, executionPreviewId } = store.getState();
+    const { pendingRenameRecord, latestRenameRecord, selectedIds, rules, executionPreviewId } = store.getState();
     expect(pendingRenameRecord).toMatchObject({
       kind: "single", items: [{ before: { id: "file-0.txt" }, targetName: "new.txt" }],
     });
     expect(latestRenameRecord).toBeNull();
-    expect(singleStatus).toBe("pending");
     expect(isWorkspaceExecuting(hook)).toBe(true);
     expect(selectedIds).toEqual(["file-0.txt"]);
     expect(rules).toEqual([]);
@@ -295,7 +294,7 @@ describe("single rename workflow", () => {
     await act(async () => { await client.invalidateQueries({ queryKey: ["files"] }); });
     expect(api.fetchStorageFiles).toHaveBeenCalledTimes(1);
     await act(async () => execution.resolve(renamed(listing(1).items[0], fileItem("new.txt"))));
-    await waitFor(() => expect(store.getState().singleStatus).not.toBe("pending"));
+    await waitFor(() => expect(store.getState().pendingRenameRecord).toBeNull());
     expect(api.executeStorageSingleRename).toHaveBeenCalledTimes(1);
   });
 
@@ -317,13 +316,14 @@ describe("single rename workflow", () => {
     act(() => store.getState().commands.openSingleRename(source.id));
     act(() => store.getState().commands.applySingleRename("new", ".txt"));
 
-    await waitFor(() => expect(store.getState().singleStatus).not.toBe("pending"));
+    await waitFor(() => expect(store.getState().pendingRenameRecord).toBeNull());
     const record = store.getState().latestRenameRecord;
     expect(record?.items).toMatchObject([{
       status: kind === "unconfirmed" ? "renamed" : "unknown", after: null, actualName: null,
     }]);
     expect(store.getState().unknownExecution).toMatchObject({
       storageId: "default-local",
+      revision: 1,
       previewId: kind === "lost" ? vi.mocked(api.executeStorageSingleRename).mock.calls[0][1].operation_id : "single-operation",
       items: [{ file_id: source.id }],
     });
@@ -366,7 +366,7 @@ describe("single rename workflow", () => {
 
     await waitFor(() => {
       expect(readSingleRenameState(hook).error).toBe(text);
-      expect(store.getState().singleStatus).not.toBe("pending");
+      expect(store.getState().pendingRenameRecord).toBeNull();
     });
     const singleState = readSingleRenameState(hook);
     expect(singleState.canSingleRename).toBe(true);

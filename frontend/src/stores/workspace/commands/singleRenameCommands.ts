@@ -2,18 +2,19 @@ import { ApiError, executeStorageSingleRename } from "../../../api/client";
 import { isInDirectory } from "../../../features/files/directoryIdentity";
 import type { PendingRenameRecord } from "../../../features/rename/renameRecord";
 import type { DirectoryListing, FileItem } from "../../../types";
-import { deriveCanRename, deriveCanSingleRename, selectRenamableSelectedFiles } from "../selectors";
+import { deriveCanRename, deriveCanSingleRename, filterRenamableSelectedFiles } from "../selectors";
 import type { SingleRenameTarget } from "../types";
 import { idleSingleState, type WorkspaceRuntime } from "./runtime";
 
 export function createSingleRenameCommands(rt: WorkspaceRuntime) {
-  const { deps, set, get, handles } = rt;
+  const { deps, set, get } = rt;
   const { queryClient, notify } = deps;
 
-  const recordSingleUnknown = (record: PendingRenameRecord, operationId: string) => {
+  const singleUnknown = (record: PendingRenameRecord, operationId: string) => {
     const [item] = record.items;
-    get().setUnknownExecution({
+    return {
       storageId: record.storageId,
+      revision: record.revision,
       location: record.location,
       previewId: operationId,
       items: [
@@ -27,29 +28,16 @@ export function createSingleRenameCommands(rt: WorkspaceRuntime) {
           error: null,
         },
       ],
-    });
+    };
   };
 
   const computeSingleRenameAvailability = () => {
     const state = get();
     const { ctx, filesState } = rt.readServerContext();
-    const selectedFiles = selectRenamableSelectedFiles(filesState?.data?.items ?? [], state.sort, state.selectedIds);
+    const selectedFiles = filterRenamableSelectedFiles(filesState?.data?.items ?? [], state.selectedIds);
     const selectedFile = ctx.locationReady && selectedFiles.length === 1 ? selectedFiles[0] : undefined;
     const canRename = deriveCanRename(ctx, state.externalFlow.kind === "opening", state.pickingLocalRoot);
-    const canSingleRename = deriveCanSingleRename({
-      ctx,
-      canRename,
-      filesIsSuccess: filesState?.status === "success",
-      filesIsFetching: filesState?.fetchStatus === "fetching",
-      filesError: filesState?.error ?? null,
-      previewStatus: state.previewStatus,
-      executionStatus: state.executionStatus,
-      hasUnknownExecution: Boolean(state.unknownExecution),
-      hasPendingRenameRecord: Boolean(state.pendingRenameRecord),
-      selectedCount: selectedFiles.length,
-      singleStatus: state.singleStatus,
-      singleError: state.singleError,
-    });
+    const canSingleRename = deriveCanSingleRename(state, ctx, canRename, filesState, selectedFiles.length);
     return { ctx, selectedFile, canSingleRename };
   };
 
@@ -71,7 +59,7 @@ export function createSingleRenameCommands(rt: WorkspaceRuntime) {
   };
 
   const closeSingleRename = () => {
-    if (get().pendingRenameRecord || get().singleStatus === "pending") return;
+    if (get().pendingRenameRecord) return;
     rt.resetSingleRename();
   };
 
@@ -92,7 +80,7 @@ export function createSingleRenameCommands(rt: WorkspaceRuntime) {
     const targetName = name + (target.file.is_directory ? "" : extension);
     if (targetName === target.file.name) return;
     const { file, revision } = target;
-    const record = get().startRenameRecord({
+    const record = rt.startRenameRecord({
       operationId: crypto.randomUUID(),
       kind: "single",
       storageId: state.storageId,
@@ -103,7 +91,7 @@ export function createSingleRenameCommands(rt: WorkspaceRuntime) {
     if (!record) return;
 
     const directoryKey = ["files", state.storageId, ctx.activeStorage?.revision, state.location] as const;
-    set({ singleError: null, singleStatus: "pending" });
+    set({ singleError: null });
     rt.invalidateBatchPreview();
 
     void (async () => {
@@ -121,15 +109,14 @@ export function createSingleRenameCommands(rt: WorkspaceRuntime) {
         const outcome = result.items.find((entry) => entry.file_id === target.file.id);
         const unknown =
           !outcome || outcome.status === "unknown" || (outcome.status === "renamed" && !outcome.current_file);
-        if (unknown) recordSingleUnknown(record, result.operation_id);
-        get().settleRenameRecord(record, result.items);
+        const unknownExecution = unknown ? singleUnknown(record, result.operation_id) : null;
         if (!rt.isCurrentSession(target.workspaceSession)) {
           void queryClient.invalidateQueries({ queryKey: directoryKey, exact: true, refetchType: "none" });
-          if (!handles.disposed) set({ singleStatus: "idle" });
+          rt.settleRenameRecord(record, result.items, { unknownExecution });
           return;
         }
         if (!outcome) {
-          set({ singleStatus: "idle", singleError: { key: "files:verification.required" } });
+          rt.settleRenameRecord(record, result.items, { unknownExecution, singleError: { key: "files:verification.required" } });
           return;
         }
         const metadata = outcome.current_file;
@@ -159,20 +146,20 @@ export function createSingleRenameCommands(rt: WorkspaceRuntime) {
             void queryClient.invalidateQueries({ queryKey: directoryKey, exact: true, refetchType: "none" });
           }
         }
-        if (metadata || missingFile) {
-          get().setSelectedIds(
-            get().selectedIds.flatMap((id) => {
+        const selectedIds = metadata || missingFile
+          ? get().selectedIds.flatMap((id) => {
               if (id !== target.file.id) return [id];
               return current && !missingFile ? [current.id] : [];
-            }),
-          );
-        }
+            })
+          : get().selectedIds;
         if (unknown) {
-          set({ singleStatus: "idle", singleError: { key: "files:verification.required" } });
+          rt.settleRenameRecord(record, result.items, {
+            selectedIds, unknownExecution, singleError: { key: "files:verification.required" },
+          });
           return;
         }
         if (outcome.status === "renamed") {
-          set(idleSingleState);
+          rt.settleRenameRecord(record, result.items, { ...idleSingleState, selectedIds });
           notify(
             membership === false
               ? { key: "files:notifications.renamedElsewhere" }
@@ -190,25 +177,18 @@ export function createSingleRenameCommands(rt: WorkspaceRuntime) {
                 }
               : { key: "files:quickRename.failed" as const };
           const nextTarget: SingleRenameTarget = current ? { ...target, file: current } : target;
-          set({ singleStatus: "idle", singleError: nextError, singleTarget: nextTarget });
+          rt.settleRenameRecord(record, result.items, { selectedIds, singleError: nextError, singleTarget: nextTarget });
         }
       } catch (error) {
         const rejected =
           error instanceof ApiError &&
           (error.details.execution_started === false ||
             (error.code !== null && error.status >= 400 && error.status < 500));
-        if (!rejected) recordSingleUnknown(record, record.operationId);
-        get().settleRenameRecord(record, rejected ? null : []);
-        if (!handles.disposed) {
-          if (rt.isCurrentSession(target.workspaceSession)) {
-            set({
-              singleStatus: "idle",
-              singleError: rejected ? (error as Error) : { key: "files:verification.required", error: error as Error },
-            });
-          } else {
-            set({ singleStatus: "idle" });
-          }
-        }
+        rt.settleRenameRecord(record, rejected ? null : [], {
+          unknownExecution: rejected ? null : singleUnknown(record, record.operationId),
+          singleError: !rt.isCurrentSession(target.workspaceSession) ? null
+            : rejected ? error as Error : { key: "files:verification.required", error: error as Error },
+        });
       }
     })();
   };

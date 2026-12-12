@@ -52,7 +52,7 @@ describe("PreviewPanel", () => {
       changed: id !== "unchanged",
     }));
     const unknownExecution = {
-      storageId: "default-local", location: { kind: "root" } as const, previewId: validPreview.preview_id,
+      storageId: "default-local", revision: 1, location: { kind: "root" } as const, previewId: validPreview.preview_id,
       items: items.filter((item) => ["unknown", "missing"].includes(item.file_id)),
     };
     const { rerender } = render(<PreviewPanel preview={{ ...validPreview, items }} unknownExecution={unknownExecution} executeError="Execution response lost" execution={{

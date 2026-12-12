@@ -2,6 +2,7 @@ import { ApiError, createStoragePreview, executePreview } from "../../../api/cli
 import { isRenameNotAttempted } from "../../../features/rename/renameRecord";
 import type { DirectoryListing, RuleSpec } from "../../../types";
 import {
+  matchesVerification,
   buildPreviewContextKey,
   deriveCanRename,
   derivePreviewData,
@@ -27,7 +28,7 @@ export function createPreviewBatchCommands(rt: WorkspaceRuntime) {
     );
     const isCurrentWorkspace = state.previewSyncedSession === ctx.workspaceSession;
     const previewListing =
-      readyStorage && isCurrentWorkspace && !rt.isExecutingNow() && state.previewStatus !== "pending"
+      readyStorage && isCurrentWorkspace && !rt.isExecutingNow() && !state.pendingPreview
         ? filesState?.data
         : undefined;
     if (!previewListing) return;
@@ -42,15 +43,13 @@ export function createPreviewBatchCommands(rt: WorkspaceRuntime) {
     const { storageId, rules, sort } = state;
     const { workspaceSession } = ctx;
     const requestEpoch = state.previewEpoch + 1;
-    const requestSeq = ++handles.previewRequestSeq;
     const contextKey = buildPreviewContextKey(workspaceSession, targets, rules, sort);
     const fileIds = targets.map((item) => item.id);
     const fileNames = new Map(targets.map((item) => [item.id, item.name]));
     const previousId = handles.retainedSnapshot?.storageId === storageId ? handles.retainedSnapshot.previewId : undefined;
     const targetLocation = previewListing.location ?? state.location;
-    handles.pendingPreviewContextKey = contextKey;
-
-    set({ previewEpoch: requestEpoch, previewStatus: "pending", previewError: null, ...idleExecutionState });
+    const pendingPreview = { epoch: requestEpoch, contextKey };
+    set({ previewEpoch: requestEpoch, pendingPreview, previewError: null, ...idleExecutionState });
 
     void (previousId
       ? createStoragePreview(storageId, targetLocation, fileIds, rules, previousId)
@@ -58,31 +57,23 @@ export function createPreviewBatchCommands(rt: WorkspaceRuntime) {
     ).then(
       (result) => {
         fileNames.clear();
-        if (handles.disposed || get().previewEpoch !== requestEpoch || requestSeq !== handles.previewRequestSeq) {
+        if (handles.disposed || get().pendingPreview !== pendingPreview) {
           if (handles.retainedSnapshot?.previewId === previousId) handles.retainedSnapshot = null;
           releasePreviewSilently(storageId, result.preview_id);
-          if (!handles.disposed && requestSeq === handles.previewRequestSeq && get().previewStatus === "pending") {
-            set({ previewStatus: "idle" });
-          }
           return;
         }
-        handles.pendingPreviewContextKey = null;
         handles.retainedSnapshot = { storageId, previewId: result.preview_id };
         set({
-          previewStatus: "ready",
-          acceptedPreview: { session: workspaceSession, contextKey, epoch: requestEpoch, response: result },
+          pendingPreview: null,
+          acceptedPreview: { session: workspaceSession, ...pendingPreview, response: result },
           previewError: null,
         });
       },
       (error: Error) => {
-        if (handles.disposed || get().previewEpoch !== requestEpoch || requestSeq !== handles.previewRequestSeq) {
-          if (!handles.disposed && requestSeq === handles.previewRequestSeq && get().previewStatus === "pending") {
-            set({ previewStatus: "idle" });
-          }
+        if (handles.disposed || get().pendingPreview !== pendingPreview) {
           return;
         }
-        handles.pendingPreviewContextKey = null;
-        set({ previewStatus: "error", previewError: { epoch: requestEpoch, error, fileNames } });
+        set({ pendingPreview: null, previewError: { epoch: requestEpoch, error, fileNames } });
       },
     );
   };
@@ -99,7 +90,7 @@ export function createPreviewBatchCommands(rt: WorkspaceRuntime) {
     );
     if (
       !readyStorage ||
-      state.previewStatus === "pending" ||
+      state.pendingPreview ||
       rt.isExecutingNow() ||
       state.executionPreviewId === previewId
     ) {
@@ -110,7 +101,7 @@ export function createPreviewBatchCommands(rt: WorkspaceRuntime) {
     const previewData = derivePreviewData(state, ctx.workspaceSession, previewContextKey);
     if (!previewData || previewData.preview_id !== previewId || !previewData.valid) return;
 
-    const record = get().startRenameRecord({
+    const record = rt.startRenameRecord({
       operationId: previewId,
       kind: "batch",
       storageId: state.storageId,
@@ -128,7 +119,6 @@ export function createPreviewBatchCommands(rt: WorkspaceRuntime) {
     const directoryKey = ["files", state.storageId, readyStorage.revision, state.location] as const;
 
     set({
-      executionStatus: "pending",
       executionData: undefined,
       executionError: null,
       executionPreviewId: previewId,
@@ -143,18 +133,16 @@ export function createPreviewBatchCommands(rt: WorkspaceRuntime) {
           const outcome = outcomes.get(item.file_id);
           return !outcome || outcome.status === "unknown";
         });
-        if (unknown.length) {
-          get().setUnknownExecution({
-            storageId: record.storageId,
-            location: record.location,
-            previewId: result.preview_id,
-            items: unknown,
-          });
-        }
-        get().settleRenameRecord(record, result.items);
+        const unknownExecution = unknown.length ? {
+          storageId: record.storageId,
+          revision: record.revision,
+          location: record.location,
+          previewId: result.preview_id,
+          items: unknown,
+        } : null;
         if (!rt.isCurrentSession(workspaceSession)) {
           void queryClient.invalidateQueries({ queryKey: directoryKey, exact: true, refetchType: "none" });
-          if (!handles.disposed) set({ executionStatus: "success", executionData: result });
+          rt.settleRenameRecord(record, result.items, { unknownExecution });
           return;
         }
         const confirmed = new Map(
@@ -185,12 +173,9 @@ export function createPreviewBatchCommands(rt: WorkspaceRuntime) {
             .filter((item) => item.status === "failed" || isRenameNotAttempted(item))
             .map((item) => item.file_id),
         );
-        get().setSelectedIds(
-          get()
-            .selectedIds.filter((id) => retainedIds.has(id))
-            .map((id) => confirmed.get(id)?.id ?? id),
-        );
-        set({ executionStatus: "success", executionData: result, executionError: null });
+        const selectedIds = get().selectedIds.filter((id) => retainedIds.has(id))
+          .map((id) => confirmed.get(id)?.id ?? id);
+        rt.settleRenameRecord(record, result.items, { unknownExecution, selectedIds, executionData: result });
       } catch (error) {
         const rejected =
           error instanceof ApiError &&
@@ -198,53 +183,53 @@ export function createPreviewBatchCommands(rt: WorkspaceRuntime) {
             ["PREVIEW_EXPIRED", "PREVIEW_NOT_FOUND", "STORAGE_CONNECTION_CHANGED", "STORAGE_BUSY"].includes(
               error.code ?? "",
             ));
-        if (rejected) {
-          get().settleRenameRecord(record, null);
-        } else {
-          get().setUnknownExecution({
+        rt.settleRenameRecord(record, rejected ? null : [], {
+          executionError: error as Error,
+          unknownExecution: rejected ? null : {
             storageId: record.storageId,
+            revision: record.revision,
             location: record.location,
             previewId: record.operationId,
             items: previewItems,
-          });
-          get().settleRenameRecord(record, []);
-          if (rt.isCurrentSession(workspaceSession)) {
-            const t = getTranslate();
-            notify(
-              {
-                key: "files:notifications.ended",
-                values: { results: t("files:notifications.unknownCount", { count: previewItems.length }) },
-              },
-              "warning",
-            );
-          }
+          },
+        });
+        if (!rejected && rt.isCurrentSession(workspaceSession)) {
+          const t = getTranslate();
+          notify(
+            {
+              key: "files:notifications.ended",
+              values: { results: t("files:notifications.unknownCount", { count: previewItems.length }) },
+            },
+            "warning",
+          );
         }
-        if (!handles.disposed) set({ executionStatus: "error", executionError: error as Error });
       } finally {
         void queryClient.invalidateQueries({ queryKey: ["storages"], exact: true });
       }
     })();
   };
 
-  const changeSelection = (update: () => void) => {
+  const changeSelection = (selectedIds: string[]) => {
     if (rt.isExecutingNow()) return;
-    update();
+    set({ selectedIds });
     rt.invalidatePreviewForChanges();
   };
 
-  const toggleFile = (fileId: string) => changeSelection(() => get().toggleSelected(fileId));
-  const selectAllFiles = (ids: string[]) => changeSelection(() => get().setSelectedIds(ids));
-  const clearFiles = () => changeSelection(() => get().clearSelection());
-  const invertFiles = (ids: string[]) =>
-    changeSelection(() => {
-      const selected = new Set(get().selectedIds);
-      get().setSelectedIds(ids.filter((id) => !selected.has(id)));
-    });
+  const toggleFile = (fileId: string) => {
+    const { selectedIds } = get();
+    changeSelection(selectedIds.includes(fileId)
+      ? selectedIds.filter((id) => id !== fileId)
+      : [...selectedIds, fileId]);
+  };
+  const invertFiles = (ids: string[]) => {
+    const selected = new Set(get().selectedIds);
+    changeSelection(ids.filter((id) => !selected.has(id)));
+  };
 
   const onRulesChange = (nextRules: RuleSpec[], refreshPreview = false) => {
     if (rt.isExecutingNow()) return;
     if (nextRules !== get().rules) {
-      get().setRules(nextRules);
+      set({ rules: nextRules });
       rt.invalidatePreviewForChanges();
     }
     if (refreshPreview) startPreview(false);
@@ -256,13 +241,13 @@ export function createPreviewBatchCommands(rt: WorkspaceRuntime) {
       handles.disposed ||
       state.pendingRenameRecord ||
       state.unknownExecution !== unknown ||
-      unknown.storageId !== state.storageId ||
-      JSON.stringify(unknown.location) !== JSON.stringify(state.location)
+      !matchesVerification(unknown, state.storageId, rt.readServerContext().ctx.activeStorage?.revision, state.location)
     ) {
       return;
     }
     set((s) => ({
       previewEpoch: s.previewEpoch + 1,
+      pendingPreview: null,
       retainedUnknownOutcome: unknown,
       ...clearedSingleTarget,
       unknownExecution: null,
@@ -271,8 +256,8 @@ export function createPreviewBatchCommands(rt: WorkspaceRuntime) {
 
   return {
     toggleFile,
-    selectAllFiles,
-    clearFiles,
+    selectAllFiles: changeSelection,
+    clearFiles: () => changeSelection([]),
     invertFiles,
     onRulesChange,
     requestPreview: startPreview,

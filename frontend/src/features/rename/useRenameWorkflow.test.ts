@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import * as api from "../../api/client";
 import type { ExecuteResponse, SingleRenameExecuteResponse } from "../../types";
 import { deferred } from "../../test/deferred";
-import { fileItem, previewResponse } from "../../test/fixtures";
+import { fileItem, previewResponse, storages } from "../../test/fixtures";
 import {
   client,
   installWorkspaceTestHooks,
@@ -38,7 +38,7 @@ describe("rename workflow", () => {
     await openCloud(hook);
     const canonical = { kind: "root" } as const;
     vi.mocked(api.fetchStorageFiles).mockResolvedValueOnce({ ...listing(), location: canonical });
-    act(() => store.getState().commands.setLocation({ kind: "id", value: "opaque-root-id" }));
+    act(() => store.getState().commands.navigateLocation({ kind: "id", value: "opaque-root-id" }));
     await waitFor(() => expect(hook.result.current.queries.files.data?.location).toEqual(canonical));
     act(() => store.getState().commands.selectAllFiles(["file-0.txt"]));
     await preview(hook);
@@ -242,6 +242,31 @@ describe("rename workflow", () => {
     act(() => store.getState().commands.requestPreview(true));
     expect(api.createStoragePreview).toHaveBeenCalledTimes(2);
     expect(api.executePreview).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps an unresolved write locked when a new revision reads the same root", async () => {
+    const hook = await setupWorkspace(1);
+    const { store } = hook.result.current;
+    await preview(hook);
+    vi.mocked(api.executePreview).mockRejectedValueOnce(new Error("Response lost"));
+    act(() => store.getState().commands.executeBatchRename("task-preview"));
+    await waitFor(() => expect(store.getState().unknownExecution?.revision).toBe(1));
+    const original = store.getState().unknownExecution;
+    await act(async () => store.getState().commands.pickLocalRoot());
+    expect(api.pickStorageFolder).not.toHaveBeenCalled();
+
+    const next = { ...storages()[0], revision: 2 };
+    vi.mocked(api.fetchStorages).mockResolvedValue([next]);
+    vi.mocked(api.fetchStorageFiles).mockResolvedValue({ ...listing(1), storage_id: next.storage_id, revision: 2 });
+    await act(async () => { await client.invalidateQueries({ queryKey: ["storages"] }); });
+    await waitFor(() => expect(hook.result.current.queries.files.data?.revision).toBe(2));
+    await act(async () => { await hook.result.current.queries.files.refetch(); });
+    expect(store.getState().unknownExecution).toBe(original);
+    act(() => {
+      store.getState().commands.selectAllFiles(["file-0.txt"]);
+      store.getState().commands.requestPreview();
+    });
+    expect(api.createStoragePreview).toHaveBeenCalledTimes(1);
   });
 
   it("prunes removed selection IDs after refresh and replaces the old preview", async () => {

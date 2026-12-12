@@ -1,16 +1,16 @@
 import { RenameActionsWithProgress } from "../../features/rename/RenameActionsWithProgress";
 import { RuleEditor } from "../../features/rules/RuleEditor";
 import { deriveReadyStorage, useWorkspaceQueryContext } from "../../stores/workspace";
-import { useWorkspacePreviewDerivation } from "../hooks/useWorkspacePreviewDerivation";
+import type { WorkspaceModel } from "../hooks/useWorkspacePreviewDerivation";
 
-export function WorkspaceRulesPanel() {
+export function WorkspaceRulesPanel({ model }: { model: WorkspaceModel }) {
   const { ctx, files, definitions, appSettings } = useWorkspaceQueryContext();
   const compactRuleEditor = appSettings.data?.preferences.compact_rule_editor ?? false;
 
   const {
     rules,
     unknownExecution,
-    previewStatus,
+    pendingPreview,
     executionData,
     executionPreviewId,
     commands,
@@ -21,9 +21,9 @@ export function WorkspaceRulesPanel() {
     canRename,
     revalidationError,
     executeError,
-  } = useWorkspacePreviewDerivation();
+  } = model;
 
-  const isPreviewing = previewStatus === "pending";
+  const isPreviewing = Boolean(pendingPreview);
   const readyStorage = deriveReadyStorage(ctx, canRename, files.isFetching, files.error);
   const previewListing = readyStorage && isCurrentWorkspace && !isExecuting && !isPreviewing ? files.data : undefined;
 

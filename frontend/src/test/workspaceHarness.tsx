@@ -13,6 +13,7 @@ import {
   derivePreviewData,
   deriveSingleRenameTarget,
   formatSingleRenameError,
+  filterRenamableSelectedFiles,
   selectRenamableSelectedFiles,
   useWorkspaceQueryContext,
   useWorkspaceStoreApi,
@@ -95,7 +96,7 @@ export function installWorkspaceTestHooks() {
 export function renderWorkspaceHarness() {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>
-      <WorkspaceStoreProvider storeRef={activeStoreRef} autoRestoreCloud={false}>
+      <WorkspaceStoreProvider storeRef={activeStoreRef}>
         {children}
       </WorkspaceStoreProvider>
     </QueryClientProvider>
@@ -132,34 +133,20 @@ export function readBatchErrors(hook: WorkspaceHarness) {
 }
 
 export function isWorkspaceExecuting(hook: WorkspaceHarness) {
-  const { pendingRenameRecord, executionStatus, singleStatus } = hook.result.current.store.getState();
-  return Boolean(pendingRenameRecord) || executionStatus === "pending" || singleStatus === "pending";
+  return Boolean(hook.result.current.store.getState().pendingRenameRecord);
 }
 
 export function readSingleRenameState(hook: WorkspaceHarness) {
   const { store, queries } = hook.result.current;
   const state = store.getState();
   const { ctx, files } = queries;
-  const selectedFiles = selectRenamableSelectedFiles(files.data?.items ?? [], state.sort, state.selectedIds);
+  const selectedFiles = filterRenamableSelectedFiles(files.data?.items ?? [], state.selectedIds);
   const selectedFile = ctx.locationReady && selectedFiles.length === 1 ? selectedFiles[0] : undefined;
   const canRename = deriveCanRename(ctx, state.externalFlow.kind === "opening", state.pickingLocalRoot);
   return {
     target: deriveSingleRenameTarget(state, ctx.workspaceSession, selectedFile),
     error: formatSingleRenameError(state.singleError, i18n.t),
-    canSingleRename: deriveCanSingleRename({
-      ctx,
-      canRename,
-      filesIsSuccess: files.isSuccess,
-      filesIsFetching: files.isFetching,
-      filesError: files.error,
-      previewStatus: state.previewStatus,
-      executionStatus: state.executionStatus,
-      hasUnknownExecution: Boolean(state.unknownExecution),
-      hasPendingRenameRecord: Boolean(state.pendingRenameRecord),
-      selectedCount: selectedFiles.length,
-      singleStatus: state.singleStatus,
-      singleError: state.singleError,
-    }),
+    canSingleRename: deriveCanSingleRename(state, ctx, canRename, files, selectedFiles.length),
   };
 }
 
@@ -177,7 +164,6 @@ export async function openCloud(hook: WorkspaceHarness) {
   const { commands } = hook.result.current.store.getState();
   act(() => commands.selectStorage("user-onedrive"));
   await waitFor(() => expect(hook.result.current.queries.ctx.cloudAuthorized).toBe(true));
-  act(() => commands.restoreDefaultCloudPath());
   await waitFor(() => expect(hook.result.current.queries.ctx.cloudReady).toBe(true));
   await waitFor(() => expect(hook.result.current.queries.files.isSuccess).toBe(true));
 }

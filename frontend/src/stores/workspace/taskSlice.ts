@@ -1,53 +1,39 @@
-import type { StateCreator } from "zustand/vanilla";
-import { finishRenameRecord } from "../../features/rename/renameRecord";
-import type { TaskSlice, WorkspaceStoreState } from "./types";
+import { finishRenameRecord, type PendingRenameRecord, type RenameSubmission } from "../../features/rename/renameRecord";
+import type { SingleExecuteItem } from "../../types";
+import type { TaskSlice, WorkspaceDataState } from "./types";
+import type { SetDataState } from "./commands/runtime";
 
-export const createTaskSlice: StateCreator<WorkspaceStoreState, [], [], TaskSlice> = (set, get) => ({
-  selectedIds: [],
-  rules: [],
-  unknownExecution: null,
-  pendingRenameRecord: null,
-  latestRenameRecord: null,
+export function createTaskSlice(): TaskSlice {
+  return {
+    selectedIds: [],
+    rules: [],
+    unknownExecution: null,
+    pendingRenameRecord: null,
+    latestRenameRecord: null,
+  };
+}
 
-  toggleSelected: (fileId) => {
-    const state = get();
-    state.setSelectedIds(
-      state.selectedIds.includes(fileId)
-        ? state.selectedIds.filter((id) => id !== fileId)
-        : [...state.selectedIds, fileId],
-    );
-  },
-
-  setSelectedIds: (selectedIds) => set({ selectedIds }),
-
-  clearSelection: () => set({ selectedIds: [] }),
-
-  reconcileSelection: (renamableIds) => {
-    const { selectedIds, pendingRenameRecord, singleStatus } = get();
-    if (singleStatus === "pending" || pendingRenameRecord?.kind === "single") return;
-    const next = selectedIds.filter((id) => renamableIds.has(id));
-    if (next.length !== selectedIds.length) {
-      set({ selectedIds: next });
-    }
-  },
-
-  setRules: (rules) => set({ rules }),
-
-  setUnknownExecution: (unknownExecution) => set({ unknownExecution }),
-
-  startRenameRecord: (submission) => {
+export function createTaskActions(set: SetDataState, get: () => WorkspaceDataState) {
+  function startRenameRecord(submission: RenameSubmission) {
     if (get().pendingRenameRecord || get().unknownExecution) return null;
     const record = { ...structuredClone(submission), submittedAt: Date.now() };
     set({ pendingRenameRecord: record });
     return record;
-  },
+  }
 
-  settleRenameRecord: (record, outcomes) =>
-    set((state) => {
-      if (state.pendingRenameRecord !== record) return {};
-      // null 表示请求在写入前被拒绝；空结果仍可能已写入，按未知保存。
-      return outcomes === null
-        ? { pendingRenameRecord: null }
-        : { pendingRenameRecord: null, latestRenameRecord: finishRenameRecord(record, outcomes) };
-    }),
-});
+  function settleRenameRecord(
+    record: PendingRenameRecord,
+    outcomes: readonly SingleExecuteItem[] | null,
+    changes: Partial<WorkspaceDataState>,
+  ) {
+    if (get().pendingRenameRecord !== record) return;
+    // 写入前拒绝时保留上一条记录。缺失结果按未知归档。
+    set({
+      ...changes,
+      pendingRenameRecord: null,
+      ...(outcomes === null ? {} : { latestRenameRecord: finishRenameRecord(record, outcomes) }),
+    });
+  }
+
+  return { startRenameRecord, settleRenameRecord };
+}

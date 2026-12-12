@@ -25,10 +25,10 @@ function createWorkspaceCommands(
 ) {
   const rt = createWorkspaceRuntime(deps, initialSessionRead, set, get);
   const { queryClient, notify, factoryResetSettings } = deps;
-  const navigation = createNavigationCommands(rt);
+  const { restoreDefaultCloudPath, resetWorkspaceSession, ...navigation } = createNavigationCommands(rt);
   const previewBatch = createPreviewBatchCommands(rt);
   const singleRename = createSingleRenameCommands(rt);
-  const querySync = createQuerySyncCommands(rt, { restoreDefaultCloudPath: navigation.restoreDefaultCloudPath });
+  const querySync = createQuerySyncCommands(rt, { restoreDefaultCloudPath });
 
   const factoryReset = async (activeMutations: number, storageBusy: boolean): Promise<boolean> => {
     const state = get();
@@ -36,7 +36,7 @@ function createWorkspaceCommands(
       state.resetPending ||
       state.unknownExecution ||
       rt.isExecutingNow() ||
-      state.previewStatus === "pending" ||
+      Boolean(state.pendingPreview) ||
       state.pickingLocalRoot ||
       storageBusy ||
       activeMutations > 0
@@ -53,8 +53,8 @@ function createWorkspaceCommands(
       }
       await queryClient.cancelQueries({ predicate: (query) => query.queryKey[0] !== "app-settings" });
       rt.resetForStorageChange();
-      get().setRules([]);
-      navigation.resetWorkspaceSession();
+      set({ rules: [] });
+      resetWorkspaceSession();
       set((s) => ({ resetEpoch: s.resetEpoch + 1 }));
       queryClient.removeQueries({
         predicate: (query) => query.queryKey[0] !== "app-settings" && query.queryKey[0] !== "rules",
@@ -95,8 +95,8 @@ export type WorkspaceCommands = ReturnType<typeof createWorkspaceCommands>;
 export function createWorkspaceStore(deps: WorkspaceStoreDeps): WorkspaceStoreApi {
   const initialSessionRead = readWorkspaceSession();
   return createStore<WorkspaceStoreState>()(
-    subscribeWithSelector((set, get, api) => ({
-      ...createTaskSlice(set, get, api),
+    subscribeWithSelector((set, get) => ({
+      ...createTaskSlice(),
       ...initialPreviewState,
       ...idleSingleState,
       ...createInitialNavigationState(initialSessionRead.session.activeStorageId),

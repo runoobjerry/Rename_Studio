@@ -15,8 +15,6 @@ export function createNavigationCommands(rt: WorkspaceRuntime) {
     set({ location: next, parentLocation: next.kind === "id" ? parent : undefined });
   };
 
-  const setPath = (value: string) => setLocation(value ? { kind: "path", value } : { kind: "root" });
-
   const selectStorage = (nextStorageId: string) => {
     rt.cancelExternalNavigation();
     if (nextStorageId === get().storageId) return;
@@ -109,13 +107,13 @@ export function createNavigationCommands(rt: WorkspaceRuntime) {
 
   const pickLocalRoot = async () => {
     const { storageId, pickingLocalRoot } = get();
-    if (pickingLocalRoot) return;
+    if (pickingLocalRoot || get().unknownExecution?.storageId === storageId || rt.isExecutingNow()) return;
     set({ pickingLocalRoot: true, pickLocalRootError: null });
     try {
       const settings = await pickStorageFolder(storageId);
       if (!settings.selected) return;
       await queryClient.invalidateQueries({ queryKey: ["storages"] });
-      setPath("");
+      setLocation({ kind: "root" });
       rt.resetForStorageChange();
       notify({ key: "files:notifications.rootSelected" });
       await queryClient.invalidateQueries({ queryKey: ["files", storageId] });
@@ -194,8 +192,6 @@ export function createNavigationCommands(rt: WorkspaceRuntime) {
 
   return {
     selectStorage,
-    setLocation,
-    setPath,
     navigateLocation,
     navigatePath,
     changeSort,

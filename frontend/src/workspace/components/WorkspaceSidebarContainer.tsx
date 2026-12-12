@@ -17,7 +17,7 @@ export function WorkspaceSidebarContainer({
   const { storageId, isExecuting, pickingLocalRoot, commands } = useWorkspaceStore(
     useShallow((s) => ({
       storageId: s.storageId,
-      isExecuting: Boolean(s.pendingRenameRecord) || s.executionStatus === "pending" || s.singleStatus === "pending",
+      isExecuting: Boolean(s.pendingRenameRecord),
       pickingLocalRoot: s.pickingLocalRoot,
       commands: s.commands,
     })),

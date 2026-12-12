@@ -75,11 +75,11 @@ describe("createWorkspaceStore (pure store unit tests)", () => {
 
     store.getState().commands.selectAllFiles(["file-0.txt", "file-1.txt"]);
     store.getState().commands.requestPreview(true);
-    expect(store.getState().previewStatus).toBe("pending");
+    expect(store.getState().pendingPreview).not.toBeNull();
 
     // Change selection and then revert to original selection while preview is in-flight
     store.getState().commands.toggleFile("file-0.txt");
-    expect(store.getState().previewStatus).toBe("idle");
+    expect(store.getState().pendingPreview).toBeNull();
     store.getState().commands.toggleFile("file-0.txt");
 
     pending.resolve(previewResponse(["file-0.txt", "file-1.txt"], "late-preview"));
@@ -87,22 +87,52 @@ describe("createWorkspaceStore (pure store unit tests)", () => {
     await Promise.resolve();
 
     expect(api.releaseStoragePreview).toHaveBeenCalledWith("default-local", "late-preview");
-    expect(store.getState().previewStatus).toBe("idle");
+    expect(store.getState().pendingPreview).toBeNull();
     const contextKey = buildPreviewContextKey(ctx.workspaceSession, listing(2).items, [], store.getState().sort);
     expect(derivePreviewData(store.getState(), ctx.workspaceSession, contextKey)).toBeUndefined();
 
     // Follow-up preview must not be blocked
     store.getState().commands.requestPreview(true);
-    await vi.waitFor(() => expect(store.getState().previewStatus).toBe("ready"));
+    await vi.waitFor(() => expect(store.getState().acceptedPreview).not.toBeNull());
     expect(store.getState().acceptedPreview?.response.preview_id).toBe("task-preview");
     store.getState().commands.dispose();
+  });
+
+  it.each(["success", "failure"])("ignores a late %s while the replacement preview is pending", async (outcome) => {
+    const { store } = makeStore();
+    const first = deferred<PreviewResponse>();
+    const second = deferred<PreviewResponse>();
+    vi.mocked(api.createStoragePreview).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const { commands } = store.getState();
+    commands.selectAllFiles(["file-0.txt"]);
+    commands.requestPreview();
+    commands.toggleFile("file-1.txt");
+    commands.requestPreview();
+    const replacement = store.getState().pendingPreview;
+    expect(replacement).not.toBeNull();
+
+    if (outcome === "success") {
+      first.resolve(previewResponse(["file-0.txt"], "old"));
+      await first.promise;
+      expect(api.releaseStoragePreview).toHaveBeenCalledWith("default-local", "old");
+    } else {
+      first.reject(new Error("Old request failed"));
+      await expect(first.promise).rejects.toThrow("Old request failed");
+    }
+    expect(store.getState().pendingPreview).toBe(replacement);
+    expect(store.getState().previewError).toBeNull();
+    second.resolve(previewResponse(["file-0.txt", "file-1.txt"], "new"));
+    await second.promise;
+    expect(store.getState().acceptedPreview?.response.preview_id).toBe("new");
+    expect(store.getState().pendingPreview).toBeNull();
+    commands.dispose();
   });
 
   it("releases retained preview snapshot on dispose()", async () => {
     const { store } = makeStore();
     store.getState().commands.selectAllFiles(["file-0.txt"]);
     store.getState().commands.requestPreview(true);
-    await vi.waitFor(() => expect(store.getState().previewStatus).toBe("ready"));
+    await vi.waitFor(() => expect(store.getState().acceptedPreview).not.toBeNull());
 
     store.getState().commands.dispose();
     expect(api.releaseStoragePreview).toHaveBeenCalledWith("default-local", "task-preview");

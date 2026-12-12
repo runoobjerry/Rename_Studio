@@ -12,11 +12,23 @@ import type {
   StorageProviderDefinition,
 } from "../../types";
 import type {
+  TaskSlice,
+  UnknownExecution,
   NavigationSlice,
   PreviewSlice,
   SingleRenameSlice,
   SingleRenameTarget,
 } from "./types";
+
+export function matchesVerification(
+  unknown: UnknownExecution,
+  storageId: string,
+  revision: number | undefined,
+  location: StorageLocation,
+) {
+  return unknown.storageId === storageId && unknown.revision === revision &&
+    JSON.stringify(unknown.location) === JSON.stringify(location);
+}
 
 function buildDirectoryKey(
   storageId: string,
@@ -188,13 +200,13 @@ function isSingleRenameMissingFile(singleError: SingleRenameSlice["singleError"]
 }
 
 export function deriveSingleRenameTarget(
-  single: Pick<SingleRenameSlice, "singleTarget" | "singleStatus" | "singleError">,
+  single: SingleRenameSlice & Pick<TaskSlice, "pendingRenameRecord">,
   workspaceSession: string,
   selectedFile: FileItem | undefined,
 ): SingleRenameTarget | null {
-  const { singleTarget, singleStatus, singleError } = single;
+  const { singleTarget, pendingRenameRecord, singleError } = single;
   if (!singleTarget || singleTarget.workspaceSession !== workspaceSession) return null;
-  if (singleStatus === "pending" || isSingleRenameMissingFile(singleError)) return singleTarget;
+  if (pendingRenameRecord?.kind === "single" || isSingleRenameMissingFile(singleError)) return singleTarget;
   if (!selectedFile || selectedFile.id !== singleTarget.file.id || selectedFile.name !== singleTarget.file.name) {
     return null;
   }
@@ -230,36 +242,18 @@ export function deriveReadyStorage(
     : undefined;
 }
 
-export function deriveCanSingleRename(params: {
-  ctx: Pick<DerivedStorageContext, "activeStorage" | "locationReady">;
-  canRename: boolean;
-  filesIsSuccess: boolean;
-  filesIsFetching: boolean;
-  filesError: Error | null;
-  previewStatus: PreviewSlice["previewStatus"];
-  executionStatus: PreviewSlice["executionStatus"];
-  hasUnknownExecution: boolean;
-  hasPendingRenameRecord: boolean;
-  selectedCount: number;
-  singleStatus: SingleRenameSlice["singleStatus"];
-  singleError: SingleRenameSlice["singleError"];
-}): boolean {
-  return (
-    params.canRename &&
-    params.ctx.locationReady &&
-    Boolean(params.ctx.activeStorage) &&
-    !params.ctx.activeStorage?.busy &&
-    params.filesIsSuccess &&
-    !params.filesIsFetching &&
-    !params.filesError &&
-    params.previewStatus !== "pending" &&
-    params.executionStatus !== "pending" &&
-    !params.hasUnknownExecution &&
-    !params.hasPendingRenameRecord &&
-    params.selectedCount === 1 &&
-    params.singleStatus !== "pending" &&
-    !isSingleRenameMissingFile(params.singleError)
-  );
+export function deriveCanSingleRename(
+  state: Pick<TaskSlice, "unknownExecution" | "pendingRenameRecord"> &
+    Pick<PreviewSlice, "pendingPreview"> & Pick<SingleRenameSlice, "singleError">,
+  ctx: DerivedStorageContext,
+  canRename: boolean,
+  files: { status: string; fetchStatus: string; error: Error | null } | undefined,
+  selectedCount: number,
+): boolean {
+  return selectedCount === 1 && files?.status === "success" &&
+    Boolean(deriveReadyStorage(ctx, canRename, files.fetchStatus === "fetching", files.error)) &&
+    !state.pendingPreview && !state.unknownExecution && !state.pendingRenameRecord &&
+    !isSingleRenameMissingFile(state.singleError);
 }
 
 export function deriveBatchExecutionErrors(

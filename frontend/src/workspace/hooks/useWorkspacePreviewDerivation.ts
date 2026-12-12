@@ -6,6 +6,7 @@ import {
   buildPreviewContextKey,
   deriveBatchExecutionErrors,
   deriveCanRename,
+  deriveCanSingleRename,
   derivePreviewData,
   filterRenamableSelectedFiles,
   useWorkspaceQueryContext,
@@ -28,18 +29,16 @@ export function useWorkspacePreviewDerivation() {
       previewEpoch: s.previewEpoch,
       previewSyncedSession: s.previewSyncedSession,
       acceptedPreview: s.acceptedPreview,
-      previewStatus: s.previewStatus,
-      executionStatus: s.executionStatus,
+      pendingPreview: s.pendingPreview,
       executionData: s.executionData,
       executionError: s.executionError,
       executionPreviewId: s.executionPreviewId,
-      singleStatus: s.singleStatus,
+      singleError: s.singleError,
       commands: s.commands,
     })),
   );
 
-  const isExecuting =
-    Boolean(state.pendingRenameRecord) || state.executionStatus === "pending" || state.singleStatus === "pending";
+  const isExecuting = Boolean(state.pendingRenameRecord);
   const isCurrentWorkspace = state.previewSyncedSession === ctx.workspaceSession;
 
   const browserItems = useMemo(() => sortFileItems(files.data?.items ?? [], state.sort), [files.data, state.sort]);
@@ -76,6 +75,7 @@ export function useWorkspacePreviewDerivation() {
 
   return {
     ...state,
+    canSingleRename: deriveCanSingleRename(state, ctx, canRename, files, selectedFiles.length),
     isExecuting,
     isCurrentWorkspace,
     browserItems,
@@ -86,3 +86,5 @@ export function useWorkspacePreviewDerivation() {
     executeError,
   };
 }
+
+export type WorkspaceModel = ReturnType<typeof useWorkspacePreviewDerivation>;
