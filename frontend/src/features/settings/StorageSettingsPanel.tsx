@@ -163,11 +163,6 @@ function StorageRow({ storage, executing, verifying, providerDefinition }: {
     refetchInterval: awaitingAuth ? 2_000 : false,
     refetchIntervalInBackground: true,
   });
-  useEffect(() => {
-    setStorageName(storage.name);
-    setDraft(readConfigDraft(providerDefinition.config_fields, storage.config));
-    setClientSecret("");
-  }, [storage.name, storage.config, storage.revision, providerDefinition]);
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ["app-settings"] });
     void queryClient.invalidateQueries({ queryKey: ["storages"] });

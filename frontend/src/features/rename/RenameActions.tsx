@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import PreviewRoundedIcon from "@mui/icons-material/PreviewRounded";
 import {
@@ -57,28 +57,23 @@ export function RenameActions({
   onExecute,
 }: RenameActionsProps) {
   const { t } = useTranslation();
-  const [confirming, setConfirming] = useState(false);
-  const [applied, setApplied] = useState(false);
+  const previewId = preview?.preview_id;
+  const [confirmingPreviewId, setConfirmingPreviewId] = useState<string>();
+  const [appliedPreviewId, setAppliedPreviewId] = useState<string>();
   const changedCount = preview?.items.filter((item) => item.changed).length ?? 0;
-  const currentProgress = progress?.preview_id === preview?.preview_id ? progress : undefined;
+  const currentProgress = progress?.preview_id === previewId ? progress : undefined;
   const total = currentProgress?.total ?? changedCount;
   const processed = currentProgress?.processed ?? 0;
   const percent = total > 0 ? Math.min(100, Math.floor(processed / total * 100)) : 0;
-  const started = applied || isExecuting || hasExecuted || Boolean(executeError || revalidationError);
   const executionError = revalidationError ?? executeError ?? (currentProgress?.error ? errorMessage({ message: currentProgress.error }, t) : undefined);
   const executionEnded = hasExecuted || Boolean(executeError && !revalidationError && !isExecuting);
+  const confirming = Boolean(previewId) && confirmingPreviewId === previewId && !executionEnded;
+  const applied = Boolean(previewId) && appliedPreviewId === previewId;
+  const started = applied || isExecuting || hasExecuted || Boolean(executeError || revalidationError);
   // 进度轮询结束不代表最终响应已返回，继续等待执行请求。
   const phase = executionError ? "failed" : currentProgress?.phase === "finished" ? "renaming"
     : currentProgress?.phase ?? (applied || isExecuting ? "submitting" : "waiting");
   const isFailed = phase === "failed";
-
-  useEffect(() => {
-    setConfirming(false);
-    setApplied(false);
-  }, [preview?.preview_id]);
-  useEffect(() => {
-    if (executionEnded) setConfirming(false);
-  }, [executionEnded]);
 
   return (
     <>
@@ -97,14 +92,14 @@ export function RenameActions({
           variant="contained"
           startIcon={<PlayArrowRoundedIcon />}
           disabled={!preview?.valid || changedCount === 0 || isExecuting || hasExecuted || isBlocked}
-          onClick={() => { setApplied(false); setConfirming(true); }}
+          onClick={() => { setAppliedPreviewId(undefined); setConfirmingPreviewId(previewId); }}
         >
           {t("files:rename.start")}
         </Button>
       </Stack>
 
-      <Dialog open={confirming && !executionEnded} onClose={() => {
-        if (!isExecuting && !revalidationError) setConfirming(false);
+      <Dialog open={confirming} onClose={() => {
+        if (!isExecuting && !revalidationError) setConfirmingPreviewId(undefined);
       }}>
         <DialogTitle>{t(phaseLabels[phase])}</DialogTitle>
         <DialogContent>
@@ -126,12 +121,12 @@ export function RenameActions({
         <DialogActions>
           {revalidationError ? (
             <Button disabled={!canPreview}
-              onClick={() => { setConfirming(false); onPreview(); }}>
+              onClick={() => { setConfirmingPreviewId(undefined); onPreview(); }}>
               {t("files:rename.preview")}
             </Button>
           ) : (
             <>
-              <Button disabled={isExecuting} onClick={() => setConfirming(false)}>
+              <Button disabled={isExecuting} onClick={() => setConfirmingPreviewId(undefined)}>
                 {isFailed ? t("common:close") : t("common:cancel")}
               </Button>
               {!isFailed && (
@@ -139,7 +134,7 @@ export function RenameActions({
                   disabled={isExecuting || hasExecuted || !preview || isBlocked}
                   onClick={() => {
                     if (!preview) return;
-                    setApplied(true);
+                    setAppliedPreviewId(preview.preview_id);
                     onExecute(preview.preview_id);
                   }}
                 >
