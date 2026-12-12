@@ -1,10 +1,9 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import * as api from "./api/client";
-import { useRenameStore } from "./stores/useRenameStore";
 import { readWorkspaceSession, workspaceSessionKey } from "./workspace/workspaceSession";
 import { client, serverSettings } from "./test/workspaceHarness";
-import { installWorkspaceAppTestHooks, renderWorkspace } from "./test/workspaceAppHarness";
+import { getWorkspaceStore, installWorkspaceAppTestHooks, renderWorkspace } from "./test/workspaceAppHarness";
 import type { AppSettings } from "./types";
 
 vi.mock("./api/client", async (importOriginal) => {
@@ -30,7 +29,7 @@ describe("language settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "文件名" }));
     fireEvent.click(screen.getByRole("button", { name: "刷新预览" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "开始修改" })).toBeEnabled());
-    const before = useRenameStore.getState();
+    const before = getWorkspaceStore().getState();
     const filesRequests = vi.mocked(api.fetchStorageFiles).mock.calls.length;
     const fileOrder = () => within(screen.getByRole("table", { name: /(?:文件列表|file list)$/ }))
       .getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell")[1].textContent);
@@ -47,8 +46,8 @@ describe("language settings", () => {
     expect(screen.getByRole("checkbox", { name: "Select file 文件2.txt" })).toBeChecked();
     expect(screen.getByRole("columnheader", { name: "File name" })).toHaveAttribute("aria-sort", "descending");
     expect(fileOrder()).toEqual(originalOrder);
-    expect(useRenameStore.getState().selectedIds).toEqual(before.selectedIds);
-    expect(useRenameStore.getState().rules).toBe(before.rules);
+    expect(getWorkspaceStore().getState().selectedIds).toEqual(before.selectedIds);
+    expect(getWorkspaceStore().getState().rules).toBe(before.rules);
     expect(api.createStoragePreview).toHaveBeenCalledOnce();
     expect(api.executePreview).not.toHaveBeenCalled();
     expect(api.releaseStoragePreview).not.toHaveBeenCalled();
@@ -79,7 +78,7 @@ describe("language settings", () => {
     expect(document.documentElement.lang).toBe("en-US");
     expect(api.fetchStorageFiles).toHaveBeenCalledTimes(filesRequests);
     expect(api.fetchStorageProviders).toHaveBeenCalledTimes(metadataRequests);
-    expect(useRenameStore.getState().selectedIds).toEqual(["keep.txt"]);
+    expect(getWorkspaceStore().getState().selectedIds).toEqual(["keep.txt"]);
 
     vi.mocked(api.patchAppSettings).mockRejectedValueOnce(new Error("Offline"));
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Language" }));
@@ -116,13 +115,14 @@ describe("factory reset", () => {
       },
     }));
     serverSettings.preferences.theme = "dark";
-    useRenameStore.setState({ rules: [{ type: "insert", enabled: true, config: { text: "keep" } }] });
     vi.mocked(api.factoryResetAppSettings).mockRejectedValueOnce(new Error("Disk unavailable"));
-    fireEvent.click(await openSettings());
+    const resetButton = await openSettings();
+    act(() => getWorkspaceStore().setState({ rules: [{ type: "insert", enabled: true, config: { text: "keep" } }] }));
+    fireEvent.click(resetButton);
     fireEvent.click(within(screen.getByRole("dialog", { name: "确认重置应用" }))
       .getByRole("button", { name: "重置应用" }));
     expect(await screen.findByText("未收到重置结果。请刷新页面，检查文件来源和设置是否已重置。")).toBeInTheDocument();
-    expect(useRenameStore.getState().rules).toHaveLength(1);
+    expect(getWorkspaceStore().getState().rules).toHaveLength(1);
     expect(serverSettings.preferences.theme).toBe("dark");
     expect(screen.getByRole("dialog", { name: "确认重置应用" })).toBeInTheDocument();
     expect(readWorkspaceSession().session.locations["default-local"].location).toEqual({ kind: "path", value: "保留目录" });

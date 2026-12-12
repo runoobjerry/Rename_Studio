@@ -5,9 +5,8 @@ import { openBrowserFolder, type NavigationReply, type BrowserNavigationRequest 
 import { deferred } from "./test/deferred";
 import { status, storages, listing, providerDefinitions } from "./test/fixtures";
 import { client, serverSettings } from "./test/workspaceHarness";
-import { installWorkspaceAppTestHooks, renderWorkspace } from "./test/workspaceAppHarness";
+import { getWorkspaceStore, installWorkspaceAppTestHooks, renderWorkspace } from "./test/workspaceAppHarness";
 import { readWorkspaceSession } from "./workspace/workspaceSession";
-import { useRenameStore } from "./stores/useRenameStore";
 import { cloneRule, DEFAULT_RULES } from "./features/rules/RuleEditor";
 import { browserChannel } from "./test/browserChannel";
 import { installBrowserBridge } from "./integrations/browser/browserBridge";
@@ -108,10 +107,10 @@ describe("external OneDrive navigation", () => {
     serverSettings.preferences.cloud_default_locations["user-onedrive"] = {
       account_id: cid, location: { kind: "id", value: "remembered-default" },
     };
-    useRenameStore.getState().setRules([{ ...cloneRule(DEFAULT_RULES.insert),
-      config: { ...DEFAULT_RULES.insert.config, text: "kept-" } }]);
     await mount();
-    const rules = useRenameStore.getState().rules;
+    act(() => getWorkspaceStore().getState().setRules([{ ...cloneRule(DEFAULT_RULES.insert),
+      config: { ...DEFAULT_RULES.insert.config, text: "kept-" } }]));
+    const rules = getWorkspaceStore().getState().rules;
     // Navigation reuses the authorization status and storage list for an already authorized file source.
     client.setQueryData(["storage-auth", "user-onedrive", 1], status(cid));
     const storageReads = vi.mocked(api.fetchStorages).mock.calls.length;
@@ -129,8 +128,8 @@ describe("external OneDrive navigation", () => {
     expect(api.patchAppSettings).not.toHaveBeenCalled();
     expect(api.fetchStorages).toHaveBeenCalledTimes(storageReads);
     expect(api.fetchStorageAuthStatus).toHaveBeenCalledTimes(authReads);
-    expect(useRenameStore.getState().rules).toEqual(rules);
-    expect(useRenameStore.getState().selectedIds).toEqual([]);
+    expect(getWorkspaceStore().getState().rules).toEqual(rules);
+    expect(getWorkspaceStore().getState().selectedIds).toEqual([]);
   });
 
   it.each(["missing", "ambiguous", "unauthorized"])("does not change workspace when the account is %s", async (kind) => {
@@ -188,9 +187,9 @@ describe("external OneDrive navigation", () => {
     await mount();
     // Existing unresolved write is the precondition; the operation under test uses the public business entry.
     const unknown = { storageId: "default-local", location: { kind: "root" } as const, previewId: "unknown-write", items: [] };
-    act(() => useRenameStore.getState().setUnknownExecution(unknown));
+    act(() => getWorkspaceStore().getState().setUnknownExecution(unknown));
     expect(await start().reply()).toMatchObject({ status: "rejected", code: "outcome_unresolved" });
-    expect(useRenameStore.getState().unknownExecution).toBe(unknown);
+    expect(getWorkspaceStore().getState().unknownExecution).toBe(unknown);
     expect(screen.getByText("file-0.txt")).toBeInTheDocument();
   });
 

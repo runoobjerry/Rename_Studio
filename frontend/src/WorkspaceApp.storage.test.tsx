@@ -2,10 +2,9 @@ import { deferred } from "./test/deferred";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import * as api from "./api/client";
-import { useRenameStore } from "./stores/useRenameStore";
 import { readWorkspaceSession, workspaceSessionKey } from "./workspace/workspaceSession";
 import { client, serverSettings } from "./test/workspaceHarness";
-import { installWorkspaceAppTestHooks, renderWorkspace, savedCloud, seedCloud } from "./test/workspaceAppHarness";
+import { getWorkspaceStore, installWorkspaceAppTestHooks, renderWorkspace, savedCloud, seedCloud } from "./test/workspaceAppHarness";
 import { listing as localListing, status, storages } from "./test/fixtures";
 import type { DirectoryBreadcrumb, StorageInfo } from "./types";
 
@@ -56,7 +55,7 @@ describe("directory refresh selection", () => {
     act(() => client.setQueryData<StorageInfo[]>(["storages"], (storages) => storages!.map((storage) =>
       storage.storage_id === "default-local" ? { ...storage, revision: 2 } : storage)));
     await screen.findByRole("checkbox", { name: "选择文件 B.txt" });
-    expect(useRenameStore.getState().selectedIds).toEqual([]);
+    expect(getWorkspaceStore().getState().selectedIds).toEqual([]);
     expect(screen.getByRole("button", { name: "开始修改" })).toBeDisabled();
     expect(screen.queryByText("new-A.txt")).not.toBeInTheDocument();
     expect(client.getQueryData(["files", "default-local", 1, { kind: "root" }])).toEqual(listing(["A"]));
@@ -96,7 +95,7 @@ describe("cloud default path integration", () => {
       "user-onedrive", { kind: "id", value: "document-id" }, false, photos,
     ));
     expect(api.releaseStoragePreview).toHaveBeenCalledWith("user-onedrive", "task-preview");
-    expect(useRenameStore.getState().selectedIds).toEqual([]);
+    expect(getWorkspaceStore().getState().selectedIds).toEqual([]);
     await waitFor(() => expect(screen.getByRole("button", { name: "设为默认" })).toBeEnabled());
     await waitFor(() => expect(readWorkspaceSession().session.locations["user-onedrive"].location)
       .toEqual({ kind: "id", value: "document-id" }));
@@ -121,14 +120,14 @@ describe("cloud default path integration", () => {
   it("switches accounts without reusing the previous directory or selection", async () => {
     seedCloud("user-onedrive", "account-a", { kind: "id", value: "a-folder" });
     await openCloud();
-    useRenameStore.setState({ selectedIds: ["old-file"] });
+    getWorkspaceStore().setState({ selectedIds: ["old-file"] });
     vi.mocked(api.fetchStorageFiles).mockClear();
     serverSettings.preferences.cloud_default_locations = {};
     client.setQueryData(["app-settings"], serverSettings);
     client.setQueryData(["storage-auth", "user-onedrive", 1], status("account-b"));
     await waitFor(() => expect(api.fetchStorageFiles).toHaveBeenCalledWith("user-onedrive", { kind: "root" }));
     expect(api.fetchStorageFiles).not.toHaveBeenCalledWith("user-onedrive", { kind: "id", value: "a-folder" });
-    expect(useRenameStore.getState().selectedIds).toEqual([]);
+    expect(getWorkspaceStore().getState().selectedIds).toEqual([]);
     await waitFor(() => expect(screen.getByRole("button", { name: "设为默认" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "设为默认" }));
     await waitFor(() => expect(serverSettings.preferences.cloud_default_locations["user-onedrive"]).toEqual({

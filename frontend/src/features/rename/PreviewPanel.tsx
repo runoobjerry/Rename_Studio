@@ -18,7 +18,7 @@ import TableRow from "@mui/material/TableRow";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
-import type { UnknownExecution } from "../../stores/useRenameStore";
+import type { UnknownExecution } from "../../stores/workspace";
 import type { ExecuteResponse, PreviewResponse } from "../../types";
 import { useVirtualTable } from "../../hooks/useVirtualTable";
 import { FileNameTooltip, isFileNameTruncated } from "../../components/FileNameTooltip";

@@ -2,8 +2,7 @@ import { deferred } from "./test/deferred";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import * as api from "./api/client";
-import { useRenameStore } from "./stores/useRenameStore";
-import { installWorkspaceAppTestHooks, renderWorkspace } from "./test/workspaceAppHarness";
+import { getWorkspaceStore, installWorkspaceAppTestHooks, renderWorkspace } from "./test/workspaceAppHarness";
 import { client } from "./test/workspaceHarness";
 import { fileItem, listing } from "./test/fixtures";
 
@@ -83,7 +82,7 @@ describe("workspace workflow wiring", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByRole("checkbox", { name: "选择文件 资料.txt" })).toBeChecked();
-    expect(useRenameStore.getState().selectedIds).toEqual(["provider-new-id"]);
+    expect(getWorkspaceStore().getState().selectedIds).toEqual(["provider-new-id"]);
     expect(api.createStoragePreview).not.toHaveBeenCalled();
     expect(api.executeStorageSingleRename).toHaveBeenCalledTimes(1);
   });
@@ -98,14 +97,14 @@ describe("workspace workflow wiring", () => {
     fireEvent.click(previewButton);
     await waitFor(() => expect(executeButton).toBeEnabled());
     fireEvent.click(screen.getByRole("checkbox", { name: "选择文件 file-0.txt" }));
-    expect(useRenameStore.getState().selectedIds).toEqual(["file-1.txt"]);
+    expect(getWorkspaceStore().getState().selectedIds).toEqual(["file-1.txt"]);
     expect(executeButton).toBeDisabled();
     expect(screen.getByText("renamed-file-0.txt")).toBeInTheDocument();
     fireEvent.click(previewButton);
     await waitFor(() => expect(executeButton).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "添加" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "插入" }));
-    expect(useRenameStore.getState().rules).toEqual([expect.objectContaining({ type: "insert", enabled: true })]);
+    expect(getWorkspaceStore().getState().rules).toEqual([expect.objectContaining({ type: "insert", enabled: true })]);
     expect(executeButton).toBeDisabled();
     expect(screen.getByText("renamed-file-1.txt")).toBeInTheDocument();
     expect(api.executePreview).not.toHaveBeenCalled();
@@ -132,7 +131,7 @@ describe("workspace workflow wiring", () => {
     fireEvent.click(fileSelection);
     fireEvent.click(allSelection);
     fireEvent.click(invertSelection);
-    expect(useRenameStore.getState().selectedIds).toEqual(items.map((item) => item.id));
+    expect(getWorkspaceStore().getState().selectedIds).toEqual(items.map((item) => item.id));
     await act(async () => resolveExecution.resolve({ preview_id: "task-preview", status: "completed",
       counts: { renamed: items.length, skipped: 0, failed: 0, unknown: 0 },
       items: items.map((file) => ({
@@ -150,7 +149,7 @@ describe("workspace workflow wiring", () => {
     fireEvent.click(screen.getByRole("button", { name: "开始修改" }));
     fireEvent.click(screen.getByRole("button", { name: "应用" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(useRenameStore.getState().unknownExecution?.items).toHaveLength(2);
+    expect(getWorkspaceStore().getState().unknownExecution?.items).toHaveLength(2);
     expect(screen.getByRole("button", { name: "刷新预览" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "开始修改" })).toBeDisabled();
     const panel = within(screen.getByRole("region", { name: "修改预览" }));
@@ -161,16 +160,16 @@ describe("workspace workflow wiring", () => {
     fireEvent.click(screen.getByRole("button", { name: "刷新" }));
     await screen.findByText(/目录刷新失败，当前显示上次读取的内容/);
     expect(api.fetchStorageFiles).toHaveBeenLastCalledWith("default-local", { kind: "root" }, true);
-    expect(useRenameStore.getState().unknownExecution?.items).toHaveLength(2);
+    expect(getWorkspaceStore().getState().unknownExecution?.items).toHaveLength(2);
     expect(screen.getByRole("button", { name: "刷新预览" })).toBeDisabled();
     expect(panel.getAllByText("待核对")).toHaveLength(2);
     expect(panel.getAllByText("修改结果无法确认")).toHaveLength(2);
-    const record = useRenameStore.getState().latestRenameRecord;
+    const record = getWorkspaceStore().getState().latestRenameRecord;
     if (refreshMode === "manual") fireEvent.click(screen.getByRole("button", { name: "刷新" }));
     else await act(async () => { await client.invalidateQueries({ queryKey: ["files"] }); });
-    await waitFor(() => expect(useRenameStore.getState().unknownExecution).toBeNull());
+    await waitFor(() => expect(getWorkspaceStore().getState().unknownExecution).toBeNull());
     expect(api.fetchStorageFiles).toHaveBeenLastCalledWith("default-local", { kind: "root" }, true);
-    expect(useRenameStore.getState().latestRenameRecord).toBe(record);
+    expect(getWorkspaceStore().getState().latestRenameRecord).toBe(record);
     expect(screen.getByRole("button", { name: "开始修改" })).toBeDisabled();
     expect(api.executePreview).toHaveBeenCalledTimes(1);
     expect(api.createStoragePreview).toHaveBeenCalledTimes(1);
@@ -189,7 +188,7 @@ describe("workspace workflow wiring", () => {
     await waitFor(() => expect(api.fetchStorageFiles).toHaveBeenCalledWith("user-onedrive", { kind: "root" }));
     await act(async () => resolvePreview.resolve({ preview_id: "late-storage-preview", expires_at: "2099-01-01T00:00:00Z", valid: true, items: [] }));
     await waitFor(() => expect(api.releaseStoragePreview).toHaveBeenCalledWith("default-local", "late-storage-preview"));
-    expect(useRenameStore.getState().selectedIds).toEqual([]);
+    expect(getWorkspaceStore().getState().selectedIds).toEqual([]);
     expect(screen.getByRole("button", { name: "开始修改" })).toBeDisabled();
     expect(api.executePreview).not.toHaveBeenCalled();
   });

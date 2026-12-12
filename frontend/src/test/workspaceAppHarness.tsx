@@ -6,7 +6,9 @@ import WorkspaceApp from "../WorkspaceApp";
 import { readDefaultCloudLocation } from "../features/files/defaultCloudLocation";
 import type { AppSettings, StorageLocation } from "../types";
 import { storages } from "./fixtures";
-import { client, installWorkspaceTestHooks, serverSettings } from "./workspaceHarness";
+import { activeStoreRef, client, getWorkspaceStore, installWorkspaceTestHooks, serverSettings } from "./workspaceHarness";
+
+export { getWorkspaceStore };
 
 export function installWorkspaceAppTestHooks() {
   installWorkspaceTestHooks();
@@ -15,23 +17,47 @@ export function installWorkspaceAppTestHooks() {
     vi.mocked(api.fetchStorageFiles).mockImplementation(async (storageId, location) => ({
       storage_id: storageId,
       provider: storages().find((storage) => storage.storage_id === storageId)?.provider_type ?? "local",
-      location, path: location.kind === "root" ? "" : location.value,
-      parent_path: location.kind === "root" ? null : "", items: [],
+      location,
+      path: location.kind === "root" ? "" : location.value,
+      parent_path: location.kind === "root" ? null : "",
+      items: [],
     }));
-    vi.stubGlobal("matchMedia", vi.fn((query: string) => ({
-      matches: false, media: query, onchange: null,
-      addListener: vi.fn(), removeListener: vi.fn(),
-      addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn(),
-    })));
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    );
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      return { x: 0, y: 0, top: 0, left: 0, bottom: 30, right: 1000,
-        width: this.tagName === "BUTTON" ? 80 : 1000, height: 30, toJSON: () => ({}) };
+      return {
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        bottom: 30,
+        right: 1000,
+        width: this.tagName === "BUTTON" ? 80 : 1000,
+        height: 30,
+        toJSON: () => ({}),
+      };
     });
   });
 }
 
-export const renderWorkspace = () => render(<QueryClientProvider client={client}><WorkspaceApp /></QueryClientProvider>);
+export const renderWorkspace = () =>
+  render(
+    <QueryClientProvider client={client}>
+      <WorkspaceApp storeRef={activeStoreRef} />
+    </QueryClientProvider>,
+  );
 
 export function seedCloud(storageId: string, accountId: string, location: StorageLocation) {
   serverSettings.preferences.cloud_default_locations[storageId] = { account_id: accountId, location };

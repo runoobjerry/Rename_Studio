@@ -15,7 +15,7 @@
 | 入口 | 职责 |
 | --- | --- |
 | [main.tsx](../../frontend/src/main.tsx)、[App.tsx](../../frontend/src/App.tsx) | 应用入口与 QueryClient 初始化 |
-| [WorkspaceApp](../../frontend/src/WorkspaceApp.tsx) | 语言、主题和通知 Provider 装配，工作区与设置页切换、面板布局、侧栏 Drawer 与导航保护 |
+| [WorkspaceApp](../../frontend/src/WorkspaceApp.tsx) | 语言、主题、通知与 [WorkspaceStoreProvider](../../frontend/src/stores/workspace/WorkspaceStoreProvider.tsx) 装配，工作区与设置页切换、面板布局与侧栏 Drawer |
 | [styles.css](../../frontend/src/styles.css) | 面板与列布局、滚动和响应式断点 |
 
 ### 主题与共享组件
@@ -29,8 +29,8 @@
 
 | 入口 | 职责 |
 | --- | --- |
-| [useWorkspaceStorage](../../frontend/src/workspace/hooks/useWorkspaceStorage.ts)、[workspaceSession](../../frontend/src/workspace/workspaceSession.ts) | 连接与目录查询、位置恢复、目录选择、刷新和标签会话记忆 |
-| [StorageSidebar](../../frontend/src/workspace/components/StorageSidebar.tsx)、[StorageLocationPanel](../../frontend/src/workspace/components/StorageLocationPanel.tsx) | 连接侧栏与目录工具栏 |
+| [createWorkspaceStore](../../frontend/src/stores/workspace/createWorkspaceStore.ts)、[useWorkspaceQueries](../../frontend/src/stores/workspace/useWorkspaceQueries.ts)、[workspaceSession](../../frontend/src/workspace/workspaceSession.ts) | 客户端状态机工厂（navigation/task/preview/singleRename 4 Slice + 跨模块 `commands`）、Query ↔ Store 单向桥接与标签会话记忆 |
+| [StorageSidebar](../../frontend/src/workspace/components/StorageSidebar.tsx)、[StorageLocationPanel](../../frontend/src/workspace/components/StorageLocationPanel.tsx)、[工作区容器组件](../../frontend/src/workspace/components) | 连接侧栏、目录工具栏与按 Slice 精细订阅的面板容器 |
 | [FileBrowser](../../frontend/src/features/files/FileBrowser.tsx)、[LocationBreadcrumbs](../../frontend/src/features/files/LocationBreadcrumbs.tsx)、[fileSort](../../frontend/src/features/files/fileSort.ts) | 文件表格、目录导航及完整文件集合的排序、筛选和选择 |
 
 ### 规则与重命名
@@ -38,9 +38,8 @@
 | 入口 | 职责 |
 | --- | --- |
 | [RuleEditor](../../frontend/src/features/rules/RuleEditor.tsx)、[RuleFields](../../frontend/src/features/rules/RuleFields.tsx)、[RuleParameterCard](../../frontend/src/features/rules/RuleParameterCard.tsx) | 规则链排序、规则字段编辑和简洁模式参数草稿 |
-| [useRenameWorkflow](../../frontend/src/features/rename/useRenameWorkflow.ts) | 有序有效选择、批量预览生命周期、单项与批量协调、未知结果门控 |
-| [useRenameExecution](../../frontend/src/features/rename/useRenameExecution.ts)、[useSingleRename](../../frontend/src/features/rename/useSingleRename.ts) | 独立的批量/单项请求、结果合并、错误和未知结果保护 |
-| [renameRecord](../../frontend/src/features/rename/renameRecord.ts)、[useRenameStore](../../frontend/src/stores/useRenameStore.ts) | 提交与最近逐项记录、确认元数据、选择、规则和独立待核对信息 |
+| [createWorkspaceStore](../../frontend/src/stores/workspace/createWorkspaceStore.ts)、[selectors](../../frontend/src/stores/workspace/selectors.ts) | 有序有效选择、批量预览生命周期（`previewEpoch` 与快照释放）、批量与单项执行命令及未知结果门控 |
+| [renameRecord](../../frontend/src/features/rename/renameRecord.ts)、[taskSlice](../../frontend/src/stores/workspace/taskSlice.ts) | 提交与最近逐项记录、确认元数据、选择、规则和独立待核对信息 |
 | [PreviewPanel](../../frontend/src/features/rename/PreviewPanel.tsx)、[SingleRenameDialog](../../frontend/src/features/rename/SingleRenameDialog.tsx) | 预览与结果表格、单项改名输入 |
 | [RenameActions](../../frontend/src/features/rename/RenameActions.tsx)、[RenameActionsWithProgress](../../frontend/src/features/rename/RenameActionsWithProgress.tsx) | 批量执行操作、确认与局部进度订阅 |
 
@@ -49,7 +48,7 @@
 | 入口 | 职责 |
 | --- | --- |
 | [SettingsPage](../../frontend/src/features/settings/SettingsPage.tsx)、[StorageSettingsPanel](../../frontend/src/features/settings/StorageSettingsPanel.tsx) | 外观、语言、规则编辑偏好、多连接配置与授权交互 |
-| [useAppSettings](../../frontend/src/features/settings/useAppSettings.ts)、[useThemePreference](../../frontend/src/features/settings/useThemePreference.ts)、[useFactoryReset](../../frontend/src/workspace/hooks/useFactoryReset.ts) | 串行保存偏好、主题订阅及恢复出厂后的协调清理 |
+| [useAppSettings](../../frontend/src/features/settings/useAppSettings.ts)、[useThemePreference](../../frontend/src/features/settings/useThemePreference.ts)、[WorkspaceSettingsContainer](../../frontend/src/workspace/components/WorkspaceSettingsContainer.tsx) | 串行保存偏好、主题订阅及恢复出厂后的协调清理（由 Store `commands.factoryReset` 执行） |
 
 ### 接口、国际化与浏览器集成
 
@@ -63,32 +62,30 @@
 
 ```mermaid
 flowchart TD
-  App[WorkspaceApp] --> Storage[useWorkspaceStorage]
-  App --> Workflow[useRenameWorkflow]
-  App --> Views[受控展示组件]
-  Storage --> Query[TanStack Query / API]
-  Workflow --> Single[useSingleRename]
-  Workflow --> Batch[useRenameExecution]
-  Workflow --> Store[Zustand / renameRecord]
-  Single --> Query
-  Batch --> Query
+  App[WorkspaceApp] --> Provider[WorkspaceStoreProvider]
+  Provider --> QueryBridge[useWorkspaceQueries]
+  Provider --> Containers[工作区容器组件]
+  Containers --> Views[受控展示组件]
+  Containers --> Store[Zustand Store Factory / Slices & Commands]
+  QueryBridge --> Query[TanStack Query / API]
+  QueryBridge --> Store
+  Store --> Query
 ```
 
-`WorkspaceApp` 显式传递两个主 Hook 所需的数据和重置动作。展示组件通过 props 和回调交互，不承载跨模块状态机。
+`WorkspaceStoreProvider` 创建隔离的 Store 实例（4 个领域 Slice + 顶层 `commands`），并通过 `useWorkspaceQueries` 将服务端事实单向同步至 Store；容器组件按精细 selector 订阅状态，受控展示组件仅通过 props 和回调交互，不承载跨模块状态机。
 
 ### 禁止依赖
 
-- `useWorkspaceStorage` 与 `useRenameWorkflow` 不互相直接调用；跨 Hook 数据传递与重置协调统一由 `WorkspaceApp` 显式编排。
+- Slice 之间不网状互调；跨领域联动统一收口到顶层 `commands`，`useWorkspaceQueries` 仅单向派发服务端事实，不将目录项或连接列表副本写入 Zustand。
 - 受控展示组件不直接调用 [`api/client.ts`](../../frontend/src/api/client.ts) 或持有跨模块业务状态机。
 - 业务状态、选择映射与执行结果判定不依赖显示名、显示路径、提示文案或 DOM，必须依据稳定文件 ID、连接 revision 与结构化字段。
 - 展示筛选与局部弹窗草稿不反向修改 TanStack Query 目录缓存，也不改变批量预览或执行范围。
 
 | 数据 | 所属位置 | 约束 |
 | --- | --- | --- |
-| 连接、Provider 能力、授权、目录、偏好 | TanStack Query | Query key 隔离连接、revision 与位置；读取错误与授权状态分别处理 |
-| 选择、规则、执行中的提交、最近记录、待核对信息 | Zustand | 不与目录缓存或展示筛选混为一份状态 |
-| 批量预览版本、请求上下文、单项编辑会话 | 工作流 Hook | 迟到响应必须核对上下文；失效预览不能因输入改回而复活 |
-| 文件排序、工作区/设置视图 | 工作台页面内存 | 排序显式传给表格与工作流，不修改 Query 缓存 |
+| 连接、Provider 能力、授权、目录、偏好 | TanStack Query | 独占服务端数据缓存；Query key 隔离连接、revision 与位置，绝不在 Store 中复制列表副本 |
+| 导航位置、排序、外部导航状态、选择、规则、预览版本、执行记录、待核对信息、单项编辑会话 | Zustand Store（Factory + Context） | 按 `navigation`/`task`/`preview`/`singleRename` 4 个 Slice 分治；迟到响应核对请求序号与 `previewEpoch`，卸载时 `dispose()` 回收副作用 |
+| 工作区/设置视图与抽屉开关 | `WorkspaceApp` 页面内存 | 仅承载纯布局与视图切换状态 |
 | 文件与预览筛选、局部弹窗草稿 | 对应组件/功能 Hook | 展示筛选不能改变批量执行范围 |
 | 最近成功目录 | sessionStorage | revision、账号匹配后才恢复；不保存选择、预览、凭据或结果 |
 
@@ -101,7 +98,7 @@ flowchart TD
 
 ### 选择、预览与执行
 
-- **排序与筛选边界**：完整目录先排序，再筛选和虚拟化；选择先后不决定提交顺序，`useRenameWorkflow` 从排序后的完整目录取得可改名选中项。文件筛选与预览筛选仅影响展示、不触发目录请求，保留隐藏项的选择且不改变预览或执行范围。
+- **排序与筛选边界**：完整目录先排序，再筛选和虚拟化；选择先后不决定提交顺序，预览与执行从排序后的完整目录取得可改名选中项。文件筛选与预览筛选仅影响展示、不触发目录请求，保留隐藏项的选择且不改变预览或执行范围。
 - **批量预览与执行**：连接、账号、revision、目录、选择、规则、排序或选中项名称变化后，旧预览立即失效且不可执行；替换、切换与迟到响应按生命周期释放快照。批量执行经确认后提交 `preview_id`，结果依据服务端逐项状态，进度局部订阅且不触发重复执行。
 - **单项改名**：使用独立请求与 `operation_id`，打开或取消不清除批量预览，提交时使其失效。成功仅合并确认元数据，兼容本地文件 ID 变化；文件移走或明确不存在时移除旧项，归属不明时重新读取，不直接当作未知写入。服务端流程与跨端约束见[后端预览与执行](../backend/ARCHITECTURE.md#预览与执行)、[业务与安全不变量](../ARCHITECTURE.md#业务与安全不变量)和[单项契约](../api/executions/single.md)。
 
