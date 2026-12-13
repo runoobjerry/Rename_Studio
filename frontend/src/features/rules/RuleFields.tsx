@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { useId, type ComponentProps, type RefObject } from "react";
+import { useId, type ComponentProps, type ReactNode, type RefObject } from "react";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Checkbox from "@mui/material/Checkbox";
@@ -25,65 +25,117 @@ function valueAsString(rule: RuleSpec, key: string, fallback: string): string {
   return String(rule.config[key] ?? fallback);
 }
 
+interface SelectFieldProps {
+  label: string;
+  value: string;
+  disabled?: boolean;
+  helperText?: string;
+  onChange: (value: string) => void;
+  children: ReactNode;
+}
+
+function SelectField({ label, value, disabled, helperText, onChange, children }: SelectFieldProps) {
+  const labelId = useId();
+  return (
+    <Box sx={{ display: "grid", gap: "6px", minWidth: 0 }}>
+      <Box
+        component="span"
+        id={labelId}
+        sx={{ color: "var(--app-text-muted)", fontSize: 12, fontWeight: 500 }}
+      >
+        {label}
+      </Box>
+      <TextField
+        select
+        fullWidth
+        size="small"
+        value={value}
+        disabled={disabled}
+        helperText={helperText}
+        onChange={(event) => onChange(event.target.value)}
+        slotProps={{ select: { labelId } }}
+      >
+        {children}
+      </TextField>
+    </Box>
+  );
+}
+
+interface TextInputFieldProps {
+  label: string;
+  value: string;
+  maxLength?: number;
+  helperText?: string;
+  sx?: ComponentProps<typeof Box>["sx"];
+  onChange: (value: string) => void;
+}
+
+function TextInputField({ label, value, maxLength, helperText, sx, onChange }: TextInputFieldProps) {
+  const id = useId();
+  return (
+    <Box sx={[{ display: "grid", gap: "6px", minWidth: 0 }, ...(Array.isArray(sx) ? sx : sx ? [sx] : [])]}>
+      <label htmlFor={id}>{label}</label>
+      <TextField
+        id={id}
+        fullWidth
+        hiddenLabel
+        size="small"
+        value={value}
+        helperText={helperText}
+        onChange={(event) => onChange(event.target.value)}
+        slotProps={maxLength !== undefined ? { htmlInput: { maxLength } } : undefined}
+      />
+    </Box>
+  );
+}
+
+function LabeledNumberField(props: Omit<ComponentProps<typeof NumberField>, "id">) {
+  const id = useId();
+  return (
+    <Box sx={{ display: "grid", gap: "6px", minWidth: 0 }}>
+      <label htmlFor={id}>{props.label}</label>
+      <NumberField id={id} {...props} />
+    </Box>
+  );
+}
+
 function PaddingFields({ rule, onChange }: RuleFieldsProps) {
   const { t } = useTranslation();
-  const lengthId = useId();
   const mode = valueAsString(rule, "mode", "number");
 
   return (
     <Box className="rule-fields" sx={ruleFieldsSx}>
-      <label>
-        {t("rules:fields.paddingMode")}
-        <TextField
-          select
-          fullWidth
-          size="small"
-          value={mode}
-          onChange={(event) => onChange({ mode: event.target.value })}
-          slotProps={{ select: { inputProps: { "aria-label": t("rules:fields.paddingMode") } } }}
-        >
-          <MenuItem value="number">{t("rules:fields.numberPadding")}</MenuItem>
-          <MenuItem value="text">{t("rules:fields.textPadding")}</MenuItem>
-        </TextField>
-      </label>
-      <Box sx={{ display: "grid", gap: "6px", minWidth: 0 }}>
-        <label htmlFor={lengthId}>{t("rules:fields.length")}</label>
-        <NumberField
-          id={lengthId}
-          label={t("rules:fields.length")}
-          min={1}
-          max={255}
-          value={Number(rule.config.length ?? 3)}
-          onChange={(value) => onChange({ length: value })}
-        />
-      </Box>
+      <SelectField
+        label={t("rules:fields.paddingMode")}
+        value={mode}
+        onChange={(value) => onChange({ mode: value })}
+      >
+        <MenuItem value="number">{t("rules:fields.numberPadding")}</MenuItem>
+        <MenuItem value="text">{t("rules:fields.textPadding")}</MenuItem>
+      </SelectField>
+      <LabeledNumberField
+        label={t("rules:fields.length")}
+        min={1}
+        max={255}
+        value={Number(rule.config.length ?? 3)}
+        onChange={(length) => onChange({ length })}
+      />
       {mode === "text" && (
         <>
-          <label>
-            {t("rules:fields.fillCharacter")}
-            <TextField
-              fullWidth
-              hiddenLabel
-              size="small"
-              value={valueAsString(rule, "fill_character", "_")}
-              onChange={(event) => onChange({ fill_character: event.target.value })}
-              slotProps={{ htmlInput: { maxLength: 1, "aria-label": t("rules:fields.fillCharacter") } }}
-            />
-          </label>
-          <label>
-            {t("rules:fields.side")}
-            <TextField
-              select
-              fullWidth
-              size="small"
-              value={valueAsString(rule, "side", "left")}
-              onChange={(event) => onChange({ side: event.target.value })}
-              slotProps={{ select: { inputProps: { "aria-label": t("rules:fields.side") } } }}
-            >
-              <MenuItem value="left">{t("rules:fields.left")}</MenuItem>
-              <MenuItem value="right">{t("rules:fields.right")}</MenuItem>
-            </TextField>
-          </label>
+          <TextInputField
+            label={t("rules:fields.fillCharacter")}
+            value={valueAsString(rule, "fill_character", "_")}
+            maxLength={1}
+            onChange={(fill_character) => onChange({ fill_character })}
+          />
+          <SelectField
+            label={t("rules:fields.side")}
+            value={valueAsString(rule, "side", "left")}
+            onChange={(value) => onChange({ side: value })}
+          >
+            <MenuItem value="left">{t("rules:fields.left")}</MenuItem>
+            <MenuItem value="right">{t("rules:fields.right")}</MenuItem>
+          </SelectField>
         </>
       )}
     </Box>
@@ -97,47 +149,27 @@ function TextOperationFields({ rule, onChange }: RuleFieldsProps) {
   return (
     <>
       <Box className="rule-fields" sx={ruleFieldsSx}>
-        <label>
-          {isReplace ? t("rules:fields.search") : t("rules:fields.removeText")}
-          <TextField
-            fullWidth
-            hiddenLabel
-            size="small"
-            value={valueAsString(rule, "search", "")}
-            onChange={(event) => onChange({ search: event.target.value })}
-            slotProps={{
-              htmlInput: { "aria-label": isReplace ? t("rules:fields.search") : t("rules:fields.removeText") },
-            }}
-          />
-        </label>
+        <TextInputField
+          label={isReplace ? t("rules:fields.search") : t("rules:fields.removeText")}
+          value={valueAsString(rule, "search", "")}
+          onChange={(search) => onChange({ search })}
+        />
         {isReplace && (
-          <label>
-            {t("rules:fields.replacement")}
-            <TextField
-              fullWidth
-              hiddenLabel
-              size="small"
-              value={valueAsString(rule, "replacement", "")}
-              onChange={(event) => onChange({ replacement: event.target.value })}
-              slotProps={{ htmlInput: { "aria-label": t("rules:fields.replacement") } }}
-            />
-          </label>
+          <TextInputField
+            label={t("rules:fields.replacement")}
+            value={valueAsString(rule, "replacement", "")}
+            onChange={(replacement) => onChange({ replacement })}
+          />
         )}
-        <label>
-          {t("rules:fields.occurrence")}
-          <TextField
-            select
-            fullWidth
-            size="small"
-            value={valueAsString(rule, "occurrence", "all")}
-            onChange={(event) => onChange({ occurrence: event.target.value })}
-            slotProps={{ select: { inputProps: { "aria-label": t("rules:fields.occurrence") } } }}
-          >
-            <MenuItem value="all">{t("rules:fields.all")}</MenuItem>
-            <MenuItem value="first">{t("rules:fields.first")}</MenuItem>
-            <MenuItem value="last">{t("rules:fields.last")}</MenuItem>
-          </TextField>
-        </label>
+        <SelectField
+          label={t("rules:fields.occurrence")}
+          value={valueAsString(rule, "occurrence", "all")}
+          onChange={(value) => onChange({ occurrence: value })}
+        >
+          <MenuItem value="all">{t("rules:fields.all")}</MenuItem>
+          <MenuItem value="first">{t("rules:fields.first")}</MenuItem>
+          <MenuItem value="last">{t("rules:fields.last")}</MenuItem>
+        </SelectField>
       </Box>
       <div className="rule-options">
         <label className="option-toggle">
@@ -174,7 +206,6 @@ function TextOperationFields({ rule, onChange }: RuleFieldsProps) {
 
 function InsertFields({ rule, onChange }: RuleFieldsProps) {
   const { t } = useTranslation();
-  const indexId = useId();
   const position = valueAsString(rule, "position", "prefix");
   const usesIndex = position === "index";
   const usesAnchor = position === "before_text" || position === "after_text";
@@ -182,59 +213,37 @@ function InsertFields({ rule, onChange }: RuleFieldsProps) {
   return (
     <>
       <Box className="rule-fields" sx={ruleFieldsSx}>
-        <label>
-          {t("rules:fields.insertText")}
-          <TextField
-            fullWidth
-            hiddenLabel
-            size="small"
-            value={valueAsString(rule, "text", "")}
-            onChange={(event) => onChange({ text: event.target.value })}
-            slotProps={{ htmlInput: { "aria-label": t("rules:fields.insertText") } }}
-          />
-        </label>
-        <label>
-          {t("rules:fields.position")}
-          <TextField
-            select
-            fullWidth
-            size="small"
-            value={position}
-            onChange={(event) => onChange({ position: event.target.value })}
-            slotProps={{ select: { inputProps: { "aria-label": t("rules:fields.position") } } }}
-          >
-            <MenuItem value="prefix">{t("rules:fields.prefix")}</MenuItem>
-            <MenuItem value="suffix">{t("rules:fields.suffix")}</MenuItem>
-            <MenuItem value="index">{t("rules:fields.indexPosition")}</MenuItem>
-            <MenuItem value="before_text">{t("rules:fields.beforeText")}</MenuItem>
-            <MenuItem value="after_text">{t("rules:fields.afterText")}</MenuItem>
-          </TextField>
-        </label>
+        <TextInputField
+          label={t("rules:fields.insertText")}
+          value={valueAsString(rule, "text", "")}
+          onChange={(text) => onChange({ text })}
+        />
+        <SelectField
+          label={t("rules:fields.position")}
+          value={position}
+          onChange={(value) => onChange({ position: value })}
+        >
+          <MenuItem value="prefix">{t("rules:fields.prefix")}</MenuItem>
+          <MenuItem value="suffix">{t("rules:fields.suffix")}</MenuItem>
+          <MenuItem value="index">{t("rules:fields.indexPosition")}</MenuItem>
+          <MenuItem value="before_text">{t("rules:fields.beforeText")}</MenuItem>
+          <MenuItem value="after_text">{t("rules:fields.afterText")}</MenuItem>
+        </SelectField>
         {usesIndex && (
-          <Box sx={{ display: "grid", gap: "6px", minWidth: 0 }}>
-            <label htmlFor={indexId}>{t("rules:fields.index")}</label>
-            <NumberField
-              id={indexId}
-              label={t("rules:fields.index")}
-              min={1}
-              max={255}
-              value={Number(rule.config.index ?? 1)}
-              onChange={(value) => onChange({ index: value })}
-            />
-          </Box>
+          <LabeledNumberField
+            label={t("rules:fields.index")}
+            min={1}
+            max={255}
+            value={Number(rule.config.index ?? 1)}
+            onChange={(index) => onChange({ index })}
+          />
         )}
         {usesAnchor && (
-          <label>
-            {t("rules:fields.anchor")}
-            <TextField
-              fullWidth
-              hiddenLabel
-              size="small"
-              value={valueAsString(rule, "anchor", "")}
-              onChange={(event) => onChange({ anchor: event.target.value })}
-              slotProps={{ htmlInput: { "aria-label": t("rules:fields.anchor") } }}
-            />
-          </label>
+          <TextInputField
+            label={t("rules:fields.anchor")}
+            value={valueAsString(rule, "anchor", "")}
+            onChange={(anchor) => onChange({ anchor })}
+          />
         )}
       </Box>
       {usesIndex && (
@@ -294,22 +303,16 @@ function DeleteFields({ rule, onChange }: RuleFieldsProps) {
           const mode = valueAsString(rule, boundary.modeKey, boundary.numericMode);
           return (
             <Box key={boundary.modeKey} className="rule-fields" sx={ruleFieldsSx}>
-              <label>
-                {t(boundary.label)}
-                <TextField
-                  select
-                  fullWidth
-                  size="small"
-                  value={mode}
-                  disabled={deleteCurrentName}
-                  onChange={(event) => onChange({ [boundary.modeKey]: event.target.value })}
-                  slotProps={{ select: { inputProps: { "aria-label": t(boundary.label) } } }}
-                >
-                  {Object.entries(boundary.options).map(([value, label]) => (
-                    <MenuItem key={value} value={value}>{t(label)}</MenuItem>
-                  ))}
-                </TextField>
-              </label>
+              <SelectField
+                label={t(boundary.label)}
+                value={mode}
+                disabled={deleteCurrentName}
+                onChange={(value) => onChange({ [boundary.modeKey]: value })}
+              >
+                {Object.entries(boundary.options).map(([value, label]) => (
+                  <MenuItem key={value} value={value}>{t(label)}</MenuItem>
+                ))}
+              </SelectField>
               {mode === boundary.numericMode && (
                 <Box sx={{ alignSelf: "end", minWidth: 0 }}>
                   <NumberField
@@ -372,47 +375,37 @@ const caseModes = {
 
 function CaseFields({ rule, onChange }: RuleFieldsProps) {
   const { t } = useTranslation();
-  const fragmentsId = useId();
   const mode = valueAsString(rule, "mode", "capitalize_words");
   const canPreserveCase = mode === "capitalize_words" || mode === "capitalize_first" || mode === "sentence";
 
   return (
     <>
       <Box className="rule-fields" sx={ruleFieldsSx}>
-        <label>
-          {t("rules:case.mode")}
-          <TextField
-            select fullWidth size="small" value={mode}
-            onChange={(event) => onChange({ mode: event.target.value })}
-            slotProps={{ select: { SelectDisplayProps: { "aria-label": t("rules:case.mode") } } }}
-          >
-            {Object.entries(caseModes).map(([value, label]) => (
-              <MenuItem key={value} value={value}>{t(label)}</MenuItem>
-            ))}
-          </TextField>
-        </label>
-        <label>
-          {t("rules:case.extensionCase")}
-          <TextField
-            select fullWidth size="small" value={valueAsString(rule, "extension_case", "none")}
-            onChange={(event) => onChange({ extension_case: event.target.value })}
-            slotProps={{ select: { SelectDisplayProps: { "aria-label": t("rules:case.extensionCase") } } }}
-          >
-            <MenuItem value="none">{t("rules:case.followSettings")}</MenuItem>
-            <MenuItem value="upper">{t("rules:case.forceUpper")}</MenuItem>
-            <MenuItem value="lower">{t("rules:case.forceLower")}</MenuItem>
-          </TextField>
-        </label>
-        <label htmlFor={fragmentsId} style={{ gridColumn: "1 / -1" }}>
-          {t("rules:case.fragments")}
-          <TextField
-            id={fragmentsId}
-            fullWidth hiddenLabel size="small"
-            value={valueAsString(rule, "fragments", "")}
-            onChange={(event) => onChange({ fragments: event.target.value })}
-            helperText={t("rules:case.fragmentsHint")}
-          />
-        </label>
+        <SelectField
+          label={t("rules:case.mode")}
+          value={mode}
+          onChange={(value) => onChange({ mode: value })}
+        >
+          {Object.entries(caseModes).map(([value, label]) => (
+            <MenuItem key={value} value={value}>{t(label)}</MenuItem>
+          ))}
+        </SelectField>
+        <SelectField
+          label={t("rules:case.extensionCase")}
+          value={valueAsString(rule, "extension_case", "none")}
+          onChange={(value) => onChange({ extension_case: value })}
+        >
+          <MenuItem value="none">{t("rules:case.followSettings")}</MenuItem>
+          <MenuItem value="upper">{t("rules:case.forceUpper")}</MenuItem>
+          <MenuItem value="lower">{t("rules:case.forceLower")}</MenuItem>
+        </SelectField>
+        <TextInputField
+          label={t("rules:case.fragments")}
+          value={valueAsString(rule, "fragments", "")}
+          helperText={t("rules:case.fragmentsHint")}
+          sx={{ gridColumn: "1 / -1" }}
+          onChange={(fragments) => onChange({ fragments })}
+        />
       </Box>
       <div className="rule-options">
         <FormControlLabel
@@ -452,19 +445,8 @@ const serializePositions = {
   replace: "rules:serialize.replaceName",
 } as const;
 
-function SerializeNumberField(props: Omit<ComponentProps<typeof NumberField>, "id">) {
-  const id = useId();
-  return (
-    <Box sx={{ display: "grid", gap: "6px", minWidth: 0 }}>
-      <label htmlFor={id}>{props.label}</label>
-      <NumberField id={id} {...props} />
-    </Box>
-  );
-}
-
 function SerializeFields({ rule, onChange }: RuleFieldsProps) {
   const { t } = useTranslation();
-  const systemId = useId();
   const system = (rule.config.numbering_system ?? "decimal") as keyof typeof numberingSystems;
   const { min, max } = numberingSystems[system];
   const showRange = system !== "decimal" && system !== "alphabetic";
@@ -498,24 +480,20 @@ function SerializeFields({ rule, onChange }: RuleFieldsProps) {
   return (
     <Box sx={{ display: "grid", gap: "12px" }}>
       <Box className="rule-fields" sx={ruleFieldsSx}>
-        <label>
-          {t("rules:serialize.numberingSystem")}
-          <TextField
-            id={systemId}
-            select fullWidth size="small" value={system}
-            helperText={showRange ? t("rules:serialize.range", { min, max }) : undefined}
-            onChange={(event) => changeSystem(event.target.value as keyof typeof numberingSystems)}
-            slotProps={{ select: { inputProps: { "aria-label": t("rules:serialize.numberingSystem") } } }}
-          >
-            {Object.entries(numberingSystems).map(([value, { labelKey }]) => (
-              <MenuItem key={value} value={value}>{t(labelKey)}</MenuItem>
-            ))}
-          </TextField>
-        </label>
+        <SelectField
+          label={t("rules:serialize.numberingSystem")}
+          value={system}
+          helperText={showRange ? t("rules:serialize.range", { min, max }) : undefined}
+          onChange={(value) => changeSystem(value as keyof typeof numberingSystems)}
+        >
+          {Object.entries(numberingSystems).map(([value, { labelKey }]) => (
+            <MenuItem key={value} value={value}>{t(labelKey)}</MenuItem>
+          ))}
+        </SelectField>
       </Box>
       <Box className="rule-fields" sx={ruleFieldsSx}>
         {numberFields.map(({ key, ...field }) => (
-          <SerializeNumberField key={key} {...field} onChange={(value) => onChange({ [key]: value })} />
+          <LabeledNumberField key={key} {...field} onChange={(value) => onChange({ [key]: value })} />
         ))}
       </Box>
       <Box className="rule-fields" sx={{ "& .MuiFormControlLabel-root": { display: "inline-flex", m: 0, gap: 0.5 } }}>
@@ -541,20 +519,17 @@ function SerializeFields({ rule, onChange }: RuleFieldsProps) {
         })}
       </Box>
       <Box className="rule-fields" sx={ruleFieldsSx}>
-        <label>
-          {t("rules:fields.position")}
-          <TextField
-            select fullWidth size="small" value={position}
-            onChange={(event) => onChange({ position: event.target.value })}
-            slotProps={{ select: { inputProps: { "aria-label": t("rules:fields.position") } } }}
-          >
-            {Object.entries(serializePositions).map(([value, labelKey]) => (
-              <MenuItem key={value} value={value}>{t(labelKey)}</MenuItem>
-            ))}
-          </TextField>
-        </label>
+        <SelectField
+          label={t("rules:fields.position")}
+          value={position}
+          onChange={(value) => onChange({ position: value })}
+        >
+          {Object.entries(serializePositions).map(([value, labelKey]) => (
+            <MenuItem key={value} value={value}>{t(labelKey)}</MenuItem>
+          ))}
+        </SelectField>
         {position === "index" && (
-          <SerializeNumberField label={t("rules:fields.index")} min={1} max={255}
+          <LabeledNumberField label={t("rules:fields.index")} min={1} max={255}
             value={Number(rule.config.index ?? 1)} onChange={(index) => onChange({ index })} />
         )}
       </Box>
