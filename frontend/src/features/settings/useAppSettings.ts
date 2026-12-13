@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { factoryResetAppSettings, fetchAppSettings, patchAppSettings } from "../../api/client";
@@ -44,5 +44,5 @@ export function useAppSettings() {
       resetting.delete(queryClient);
     }
   }, [queryClient]);
-  return { ...query, save, factoryReset };
+  return useMemo(() => ({ ...query, save, factoryReset }), [query, save, factoryReset]);
 }

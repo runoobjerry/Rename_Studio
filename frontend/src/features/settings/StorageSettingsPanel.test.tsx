@@ -424,4 +424,51 @@ describe("storage settings", () => {
     client.clear();
   });
 
+  it("closes the OAuth popup and reports failure when startStorageAuth returns an invalid or non-HTTP URL", async () => {
+    const { client } = setup();
+    await screen.findByRole("button", { name: "编辑 Local" });
+    const oauth = { storage_id: "oauth", provider_type: "fixture_oauth", name: "OAuth", revision: 1, busy: false,
+      config: { application_id: "desktop-id" }, has_client_secret: true, account_id: null, account_display_name: null, account_email: null };
+    vi.mocked(api.fetchStorages).mockResolvedValue([oauth]);
+    vi.mocked(api.fetchStorageAuthStatus).mockResolvedValue({ configured: true, connected: false, account_id: null, account_display_name: null, account_email: null });
+    client.setQueryData(["storages"], [oauth]);
+    fireEvent.click(await screen.findByRole("button", { name: "编辑 OAuth" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "登录账号" })).toBeEnabled());
+    const popup = { location: { href: "about:blank" }, closed: false, close: vi.fn() };
+    vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+    vi.mocked(api.startStorageAuth).mockResolvedValueOnce({
+      authorization_url: "javascript:alert(1)",
+      redirect_uri: "http://localhost:8000/auth/storage/callback",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "登录账号" }));
+    await waitFor(() => expect(popup.close).toHaveBeenCalledOnce());
+    expect(popup.location.href).toBe("about:blank");
+    expect(screen.getByRole("button", { name: "登录账号" })).toBeEnabled();
+    expect(within(screen.getByRole("dialog")).getByRole("alert")).toBeInTheDocument();
+    client.clear();
+  });
+
+  it("closes an active OAuth popup when unmounting while awaiting authorization", async () => {
+    const { client, unmount } = setup();
+    await screen.findByRole("button", { name: "编辑 Local" });
+    const oauth = { storage_id: "oauth", provider_type: "fixture_oauth", name: "OAuth", revision: 1, busy: false,
+      config: { application_id: "desktop-id" }, has_client_secret: true, account_id: null, account_display_name: null, account_email: null };
+    vi.mocked(api.fetchStorages).mockResolvedValue([oauth]);
+    vi.mocked(api.fetchStorageAuthStatus).mockResolvedValue({ configured: true, connected: false, account_id: null, account_display_name: null, account_email: null });
+    client.setQueryData(["storages"], [oauth]);
+    fireEvent.click(await screen.findByRole("button", { name: "编辑 OAuth" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "登录账号" })).toBeEnabled());
+    const popup = { location: { href: "about:blank" }, closed: false, close: vi.fn() };
+    vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+    vi.mocked(api.startStorageAuth).mockResolvedValueOnce({
+      authorization_url: "https://auth.example.test/authorize",
+      redirect_uri: "http://localhost:8000/auth/storage/callback",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "登录账号" }));
+    await waitFor(() => expect(popup.location.href).toBe("https://auth.example.test/authorize"));
+    unmount();
+    expect(popup.close).toHaveBeenCalledOnce();
+    client.clear();
+  });
+
 });

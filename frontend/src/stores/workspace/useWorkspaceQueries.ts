@@ -112,11 +112,14 @@ export function useWorkspaceQueries(
     ],
   );
 
-  const providerDefinitionError =
-    providerDefinitions.error ??
-    (ctx.activeStorage && providerDefinitions.isSuccess && !ctx.providerDefinition
-      ? new Error(t("errors:storageServiceInfoUnavailable"))
-      : null);
+  const providerDefinitionError = useMemo(
+    () =>
+      providerDefinitions.error ??
+      (ctx.activeStorage && providerDefinitions.isSuccess && !ctx.providerDefinition
+        ? new Error(t("errors:storageServiceInfoUnavailable"))
+        : null),
+    [providerDefinitions.error, ctx.activeStorage, providerDefinitions.isSuccess, ctx.providerDefinition, t],
+  );
 
   const files = useQuery({
     queryKey: ctx.directoryKey,
