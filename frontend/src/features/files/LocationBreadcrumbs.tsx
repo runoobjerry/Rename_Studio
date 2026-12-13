@@ -28,7 +28,6 @@ export function LocationBreadcrumbs({ listing, rootLabel, disabled, onNavigate }
   const container = useRef<HTMLDivElement>(null);
   const measurement = useRef<HTMLDivElement>(null);
   const [hiddenCount, setHiddenCount] = useState(0);
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const entries = useMemo(() => {
     // ID 型 Provider 的显示名可含分隔符或重名；只使用服务端祖先身份导航。
     if (listing?.breadcrumbs) {
@@ -50,6 +49,8 @@ export function LocationBreadcrumbs({ listing, rootLabel, disabled, onNavigate }
       })),
     ];
   }, [listing, rootLabel]);
+  const [anchor, setAnchor] = useState<{ element: HTMLElement; entries: typeof entries } | null>(null);
+  const activeAnchor = hiddenCount > 0 && anchor?.entries === entries ? anchor.element : null;
   const displayedLabels = entries.map(({ label }, index) => {
     const limit = index === entries.length - 1 ? 21 : 11;
     const characters = Array.from(label);
@@ -75,15 +76,16 @@ export function LocationBreadcrumbs({ listing, rootLabel, disabled, onNavigate }
         first += 1;
       }
       setHiddenCount(first);
+      return first;
     };
     update();
-    const observer = new ResizeObserver(update);
+    const observer = new ResizeObserver(() => {
+      if (update() === 0) setAnchor(null);
+    });
     observer.observe(container.current!);
     observer.observe(measurement.current!);
     return () => observer.disconnect();
   }, [entries]);
-
-  useLayoutEffect(() => setAnchor(null), [entries]);
 
   return (
     <Box ref={container} sx={{ flex: "1 1 0", minWidth: 0, width: "100%", position: "relative" }}>
@@ -99,8 +101,8 @@ export function LocationBreadcrumbs({ listing, rootLabel, disabled, onNavigate }
           <Tooltip title={t("files:breadcrumbs.parents")}>
             <span><PanelIconButton aria-label={t("files:breadcrumbs.parents")} disabled={disabled} disableFocusRipple
               sx={{ p: "4px", ...focusSx }}
-              aria-haspopup="menu" aria-expanded={Boolean(anchor)} aria-controls={anchor ? "location-parents-menu" : undefined}
-              onClick={(event) => setAnchor(event.currentTarget)}><MoreHorizIcon /></PanelIconButton></span>
+              aria-haspopup="menu" aria-expanded={Boolean(activeAnchor)} aria-controls={activeAnchor ? "location-parents-menu" : undefined}
+              onClick={(event) => setAnchor({ element: event.currentTarget, entries })}><MoreHorizIcon /></PanelIconButton></span>
           </Tooltip>
         )}
         {entries.slice(hiddenCount).map((entry, offset) => {
@@ -118,7 +120,7 @@ export function LocationBreadcrumbs({ listing, rootLabel, disabled, onNavigate }
           </Tooltip>;
         })}
       </Breadcrumbs>
-      <Menu id="location-parents-menu" anchorEl={anchor} open={Boolean(anchor) && !disabled} onClose={() => setAnchor(null)}>
+      <Menu id="location-parents-menu" anchorEl={activeAnchor} open={Boolean(activeAnchor) && !disabled} onClose={() => setAnchor(null)}>
         {entries.slice(0, hiddenCount).map((entry, index) => (
           <MenuItem key={index} onClick={() => { setAnchor(null); navigate(index); }}>
             <Box component="span" title={entry.label} sx={{ maxWidth: "min(360px, 70vw)", overflow: "hidden", textOverflow: "ellipsis" }}>{entry.label}</Box>

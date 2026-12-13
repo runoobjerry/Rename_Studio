@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import EditRoundedIcon from "@mui/icons-material/EditRounded";
@@ -137,22 +137,22 @@ export const FileBrowser = memo(function FileBrowser({
   const selectableIds = useMemo(() => visibleItems.filter((item) => item.can_rename !== false).map((item) => item.id), [visibleItems]);
   const allSelected = useMemo(() => selectableIds.length > 0 && selectableIds.every((id) => selectedSet.has(id)),
     [selectableIds, selectedSet]);
-  const [selectionAnchor, setSelectionAnchor] = useState<string | null>(null);
-  useEffect(() => {
-    setSelectionAnchor(null);
-  }, [listing, filterType, extensions, searchKeyword, sort]);
+  const anchorScope = useMemo(() => [listing, filterType, extensions, searchKeyword, sort],
+    [listing, filterType, extensions, searchKeyword, sort]);
+  const selectionAnchorRef = useRef<{ id: string; scope: typeof anchorScope } | null>(null);
   const selectRow = useCallback((fileId: string, shiftKey: boolean) => {
-    const anchorIndex = selectionAnchor !== null && selectedSet.has(selectionAnchor)
-      ? selectableIds.indexOf(selectionAnchor) : -1;
+    const anchor = selectionAnchorRef.current;
+    const anchorIndex = anchor !== null && anchor.scope === anchorScope && selectedSet.has(anchor.id)
+      ? selectableIds.indexOf(anchor.id) : -1;
     if (shiftKey && anchorIndex >= 0) {
       // 使用完整可选列表，区间选择不受虚拟滚动的已渲染行限制。
       const targetIndex = selectableIds.indexOf(fileId);
       onSelectAll(selectableIds.slice(Math.min(anchorIndex, targetIndex), Math.max(anchorIndex, targetIndex) + 1));
     } else {
-      setSelectionAnchor(fileId);
+      selectionAnchorRef.current = { id: fileId, scope: anchorScope };
       onSelectAll([fileId]);
     }
-  }, [selectionAnchor, selectedSet, selectableIds, onSelectAll]);
+  }, [anchorScope, selectedSet, selectableIds, onSelectAll]);
   const scrollKey = useMemo(() => [listing.items, filterType, extensions, searchKeyword, sort],
     [listing.items, filterType, extensions, searchKeyword, sort]);
   const [resizedColumns, setResizedColumns] = useState<ResizedTableColumns>();

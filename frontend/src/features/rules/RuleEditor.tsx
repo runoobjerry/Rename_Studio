@@ -173,7 +173,6 @@ export function RuleEditor({ definitions, rules, onChange, isLoading = false, co
       const button = editButtonRef.current;
       editButtonRef.current = null;
       if (editingKey === null) button?.focus();
-      else setEditingKey(null);
     }
   }, [editingKey, isEditing]);
 
@@ -216,7 +215,11 @@ export function RuleEditor({ definitions, rules, onChange, isLoading = false, co
             variant="outlined"
             color="error"
             startIcon={<DeleteSweepRoundedIcon />}
-            onClick={() => onChange([])}
+            onClick={() => {
+              editButtonRef.current = null;
+              setEditingKey(null);
+              onChange([]);
+            }}
             disabled={rules.length === 0}
           >
             {t("rules:editor.clear")}
@@ -364,9 +367,13 @@ export function RuleEditor({ definitions, rules, onChange, isLoading = false, co
                     <IconButton
                       size="small"
                       color="error"
-                      onClick={() =>
-                        onChange(rules.filter((_, itemIndex) => itemIndex !== index))
-                      }
+                      onClick={() => {
+                        if (ruleKey(rule) === editingKey) {
+                          editButtonRef.current = null;
+                          setEditingKey(null);
+                        }
+                        onChange(rules.filter((_, itemIndex) => itemIndex !== index));
+                      }}
                       aria-label={t("rules:editor.remove")}
                       sx={ruleActionSx}
                     >
