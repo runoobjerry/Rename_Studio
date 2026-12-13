@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 
 import type { RuleDefinition, RuleSpec } from "../../types";
-import { cloneRule, DEFAULT_RULES, RuleEditor } from "./RuleEditor";
+import { RuleEditor } from "./RuleEditor";
+import { cloneRule, DEFAULT_RULES } from "./ruleDefaults";
 
 afterEach(() => {
   cleanup();

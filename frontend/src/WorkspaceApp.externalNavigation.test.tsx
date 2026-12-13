@@ -7,7 +7,7 @@ import { status, storages, listing, providerDefinitions } from "./test/fixtures"
 import { client, serverSettings } from "./test/workspaceHarness";
 import { getWorkspaceStore, installWorkspaceAppTestHooks, renderWorkspace } from "./test/workspaceAppHarness";
 import { readWorkspaceSession } from "./workspace/workspaceSession";
-import { cloneRule, DEFAULT_RULES } from "./features/rules/RuleEditor";
+import { cloneRule, DEFAULT_RULES } from "./features/rules/ruleDefaults";
 import { browserChannel } from "./test/browserChannel";
 import { installBrowserBridge } from "./integrations/browser/browserBridge";
 import { BROWSER_NAMESPACE, BROWSER_ORIGIN } from "./integrations/browser/protocol";

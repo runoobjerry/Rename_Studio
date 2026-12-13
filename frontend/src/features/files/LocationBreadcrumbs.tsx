@@ -122,7 +122,7 @@ export function LocationBreadcrumbs({ listing, rootLabel, disabled, onNavigate }
       </Breadcrumbs>
       <Menu id="location-parents-menu" anchorEl={activeAnchor} open={Boolean(activeAnchor) && !disabled} onClose={() => setAnchor(null)}>
         {entries.slice(0, hiddenCount).map((entry, index) => (
-          <MenuItem key={index} onClick={() => { setAnchor(null); navigate(index); }}>
+          <MenuItem key={entry.location.kind === "root" ? "root" : `${entry.location.kind}:${entry.location.value}`} onClick={() => { setAnchor(null); navigate(index); }}>
             <Box component="span" title={entry.label} sx={{ maxWidth: "min(360px, 70vw)", overflow: "hidden", textOverflow: "ellipsis" }}>{entry.label}</Box>
           </MenuItem>
         ))}

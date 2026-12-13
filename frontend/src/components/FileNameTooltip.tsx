@@ -1,9 +1,6 @@
 import { useState, type ReactElement, type RefObject } from "react";
 import Tooltip from "@mui/material/Tooltip";
-
-export function isFileNameTruncated(element: HTMLSpanElement | null) {
-  return element !== null && element.scrollWidth > element.clientWidth;
-}
+import { isFileNameTruncated } from "./fileNameTruncation";
 
 export function FileNameTooltip({ children, name, nameRef }: {
   children: ReactElement;
