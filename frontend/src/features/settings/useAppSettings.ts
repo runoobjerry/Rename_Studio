@@ -11,7 +11,12 @@ const resetting = new WeakSet<QueryClient>();
 
 export function useAppSettings() {
   const queryClient = useQueryClient();
-  const query = useQuery({ queryKey, queryFn: fetchAppSettings, retry: false, retryOnMount: false });
+  const { data, error, isPending, isSuccess, isError } = useQuery({
+    queryKey,
+    queryFn: fetchAppSettings,
+    retry: false,
+    retryOnMount: false,
+  });
   const save = useCallback((changes: AppSettingsPatch): Promise<AppSettings> => {
     if (resetting.has(queryClient)) return Promise.reject(new Error(i18n.t("errors:resetInProgress")));
     const previous = pending.get(queryClient) ?? Promise.resolve();
@@ -44,5 +49,8 @@ export function useAppSettings() {
       resetting.delete(queryClient);
     }
   }, [queryClient]);
-  return useMemo(() => ({ ...query, save, factoryReset }), [query, save, factoryReset]);
+  return useMemo(
+    () => ({ data, error, isPending, isSuccess, isError, save, factoryReset }),
+    [data, error, isPending, isSuccess, isError, save, factoryReset],
+  );
 }

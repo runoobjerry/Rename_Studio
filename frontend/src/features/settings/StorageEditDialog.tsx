@@ -15,10 +15,11 @@ import baiduIcon from "../../assets/icons/ui/baidu.svg";
 import { errorMessage, useNotification } from "../../components/NotificationProvider";
 import { translateMessage, type LocalizedMessage } from "../../i18n/messages";
 import type { StorageInfo, StorageProviderDefinition } from "../../types";
+import { ConfigFields } from "./StorageConfigFields";
 import {
-  buildConfig, ConfigFields, missingRequiredConfig, readConfigDraft, secretPayload,
+  buildConfig, missingRequiredConfig, readConfigDraft, secretPayload,
   storageSettingsBodySx,
-} from "./StorageConfigFields";
+} from "./storageConfigHelpers";
 import type { StorageOAuthState } from "./useStorageOAuth";
 
 const baiduIconSx = {

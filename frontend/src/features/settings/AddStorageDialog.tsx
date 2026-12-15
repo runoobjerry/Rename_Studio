@@ -7,10 +7,11 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createStorage, pickLocalFolderDraft } from "../../api/client";
 import { errorMessage, useNotification } from "../../components/NotificationProvider";
 import type { StorageProviderDefinition } from "../../types";
+import { ConfigFields } from "./StorageConfigFields";
 import {
-  buildConfig, ConfigFields, missingRequiredConfig, secretPayload, storageSettingsBodySx,
+  buildConfig, missingRequiredConfig, secretPayload, storageSettingsBodySx,
   type ConfigDraft,
-} from "./StorageConfigFields";
+} from "./storageConfigHelpers";
 
 export interface AddStorageDialogProps {
   providerDefinitions: {

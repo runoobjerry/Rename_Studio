@@ -15,7 +15,7 @@ import { fetchStorageProviders, fetchStorages } from "../../api/client";
 import { PanelIconButton } from "../../components/PanelIconButton";
 import type { StorageInfo, StorageProviderDefinition } from "../../types";
 import { AddStorageDialog } from "./AddStorageDialog";
-import { storageSettingsBodySx } from "./StorageConfigFields";
+import { storageSettingsBodySx } from "./storageConfigHelpers";
 import { StorageEditDialog } from "./StorageEditDialog";
 import { useStorageOAuth, type StorageOAuthState } from "./useStorageOAuth";
 
