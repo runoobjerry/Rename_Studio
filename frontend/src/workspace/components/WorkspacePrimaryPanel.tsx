@@ -38,9 +38,7 @@ export function WorkspacePrimaryPanel({ model, compactNavigation, onOpenNavigati
     isExecuting,
     isCurrentWorkspace,
     browserItems,
-    selectedFiles,
     previewData,
-    canRename,
     revalidationError,
     executeError,
   } = model;
