@@ -16,6 +16,7 @@
   "authReadFailed": "Could not load authorization status",
   "authReadHelp": "Authorization status is temporarily unavailable. Try again shortly.",
   "noEmail": "No email provided",
+  "authorized": "Authorized",
   "unauthorized": "Not authorized",
   "signInHelp": "Save the configuration, then sign in to authorize your account.",
   "executing": "Renaming in progress",

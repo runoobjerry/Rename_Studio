@@ -16,6 +16,7 @@
   "authReadFailed": "授权状态读取失败",
   "authReadHelp": "暂时无法确认授权状态，请稍后重试。",
   "noEmail": "未提供邮箱",
+  "authorized": "已授权",
   "unauthorized": "未授权",
   "signInHelp": "保存配置后，登录账号完成授权。",
   "executing": "正在执行重命名",
