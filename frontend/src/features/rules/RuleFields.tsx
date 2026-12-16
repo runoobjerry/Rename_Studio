@@ -124,7 +124,7 @@ function PaddingFields({ rule, onChange }: RuleFieldsProps) {
         <>
           <TextInputField
             label={t("rules:fields.fillCharacter")}
-            value={valueAsString(rule, "fill_character", "_")}
+            value={valueAsString(rule, "fill_character", "")}
             maxLength={1}
             onChange={(fill_character) => onChange({ fill_character })}
           />

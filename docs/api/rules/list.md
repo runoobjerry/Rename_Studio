@@ -38,7 +38,7 @@ GET /rules
       "properties":{
         "mode":{"$ref":"#/$defs/PaddingMode"},
         "length":{"maximum":255,"minimum":1,"title":"Length","type":"integer"},
-        "fill_character":{"default":"_","maxLength":1,"title":"Fill Character","type":"string"},
+        "fill_character":{"default":"","maxLength":1,"title":"Fill Character","type":"string"},
         "side":{"$ref":"#/$defs/PaddingSide","default":"left"}
       },
       "required":["mode","length"],

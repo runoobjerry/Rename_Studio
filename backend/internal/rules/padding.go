@@ -39,7 +39,7 @@ func compilePadding(raw json.RawMessage) (action, []fault.ValidationIssue) {
 	cfg := paddingConfig{
 		mode:          readRequiredEnum(r, "mode", paddingModes),
 		length:        r.requiredInt("length", 1, 255),
-		fillCharacter: r.text("fill_character", "_", 1),
+		fillCharacter: r.text("fill_character", "", 1),
 		side:          readEnum(r, "side", paddingLeft, paddingSides),
 	}
 	if issues := r.finish(); len(issues) != 0 {

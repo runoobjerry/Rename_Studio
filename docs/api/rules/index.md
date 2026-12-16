@@ -50,7 +50,7 @@
 | --- | --- | --- | --- | --- |
 | `mode` | string | 是 | 否 | `number` 或 `text`。数字模式对每段 ASCII 数字独立补零。 |
 | `length` | integer | 是 | 否 | 1–255；达到此长度后不截断。 |
-| `fill_character` | string | 否 | 否 | 默认 `_`，最多 1 个字符；文本模式为空时跳过。数字模式不使用此值。 |
+| `fill_character` | string | 否 | 否 | 默认 `""`，最多 1 个字符；文本模式为空时跳过。数字模式不使用此值。 |
 | `side` | string | 否 | 否 | 默认 `left`；`left` 或 `right`，仅用于文本模式。 |
 
 #### replace / remove 的匹配字段
