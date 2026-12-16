@@ -17,7 +17,7 @@ import Tooltip from "@mui/material/Tooltip";
 import Skeleton from "@mui/material/Skeleton";
 
 import type { RuleDefinition, RuleSpec } from "../../types";
-import { cloneRule, DEFAULT_RULES } from "./ruleDefaults";
+import { cloneRule, createRuleFromDefault, DEFAULT_RULES } from "./ruleDefaults";
 import { RuleFields } from "./RuleFields";
 import { MENU_METRICS } from "../../theme";
 
@@ -158,7 +158,7 @@ export function RuleEditor({ definitions, rules, onChange, isLoading = false, co
             <MenuItem
               dense
               onClick={() => {
-                onChange([...rules, cloneRule(DEFAULT_RULES[definition.type])]);
+                onChange([...rules, createRuleFromDefault(definition.type, Boolean(compact))]);
                 setAnchor(null);
               }}
             >

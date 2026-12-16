@@ -2,12 +2,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 
+import { NotificationProvider } from "../../components/NotificationProvider";
 import type { RuleDefinition, RuleSpec } from "../../types";
 import { RuleEditor } from "./RuleEditor";
 import { cloneRule, DEFAULT_RULES } from "./ruleDefaults";
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   vi.unstubAllGlobals();
 });
 
@@ -282,6 +284,72 @@ describe("RuleEditor", () => {
         config: expect.objectContaining({ from_right: true }),
       }),
     ]);
+  });
+
+  it("saves non-transient rule defaults in compact mode, shows a toast, and applies them to newly added rules", async () => {
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true })));
+    const onChange = vi.fn();
+    const onConfirm = vi.fn();
+    const initialReplace: RuleSpec = {
+      type: "replace",
+      enabled: true,
+      config: {
+        search: "temp-search",
+        replacement: "temp-replace",
+        occurrence: "first",
+        case_sensitive: false,
+        whole_word: true,
+        ignore_extension: false,
+      },
+    };
+    const { rerender } = render(
+      <NotificationProvider>
+        <RuleEditor
+          definitions={[replaceDefinition]}
+          rules={[initialReplace]}
+          onChange={onChange}
+          compact={{ confirmDisabled: false, onConfirm }}
+        />
+      </NotificationProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    const saveButton = await screen.findByRole("button", { name: "保存当前配置为默认" });
+    fireEvent.click(saveButton);
+
+    expect(await screen.findByText("已将当前配置保存为默认")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "替换" }));
+    expect(onChange).toHaveBeenLastCalledWith([
+      initialReplace,
+      {
+        type: "replace",
+        enabled: true,
+        config: {
+          search: "",
+          replacement: "",
+          occurrence: "first",
+          case_sensitive: false,
+          whole_word: true,
+          ignore_extension: false,
+        },
+      },
+    ]);
+
+    // 非精简模式仍使用初始默认参数，不受精简模式本地保存影响。
+    rerender(
+      <NotificationProvider>
+        <RuleEditor
+          definitions={[replaceDefinition]}
+          rules={[]}
+          onChange={onChange}
+        />
+      </NotificationProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "替换" }));
+    expect(onChange).toHaveBeenLastCalledWith([DEFAULT_RULES.replace]);
   });
 });
 

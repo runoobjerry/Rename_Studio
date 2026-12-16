@@ -13,6 +13,9 @@
     "remove": "删除规则",
     "editParameters": "编辑",
     "collapseParameters": "收起",
+    "saveDefault": "保存当前配置为默认",
+    "saveDefaultSuccess": "已将当前配置保存为默认",
+    "saveDefaultFailed": "保存默认配置失败",
     "enabledLabel": "{{name}}启用状态"
   },
   "fields": {

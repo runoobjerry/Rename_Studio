@@ -13,6 +13,9 @@
     "remove": "Delete rule",
     "editParameters": "Edit",
     "collapseParameters": "Collapse",
+    "saveDefault": "Save current configuration as default",
+    "saveDefaultSuccess": "Saved current configuration as default",
+    "saveDefaultFailed": "Failed to save default configuration",
     "enabledLabel": "Enable {{name}}"
   },
   "fields": {
