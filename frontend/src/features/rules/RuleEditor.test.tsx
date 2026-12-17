@@ -275,4 +275,36 @@ describe("RuleEditor", () => {
       },
     ]);
   });
+
+  it("renders rule summaries on cards and opens a tooltip only when truncated", async () => {
+    stubReducedMotion();
+    const shortRule: RuleSpec = {
+      type: "insert",
+      enabled: true,
+      config: { text: "pre_", position: "prefix", index: 1, from_right: false, anchor: "" },
+    };
+    const longRule: RuleSpec = {
+      type: "insert",
+      enabled: true,
+      config: { text: "a".repeat(60), position: "prefix", index: 1, from_right: false, anchor: "" },
+    };
+
+    render(
+      <RuleEditor
+        definitions={[{ type: "insert", config_schema: {} }]}
+        rules={[shortRule, longRule]}
+        onChange={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+
+    const shortSummary = screen.getByText('在前缀插入 "pre_"');
+    expect(shortSummary).not.toHaveAttribute("title");
+    fireEvent.mouseOver(shortSummary);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
+    const longSummary = screen.getByText(`在前缀插入 "${"a".repeat(40)}…"`);
+    fireEvent.mouseOver(longSummary);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(`在前缀插入 "${"a".repeat(60)}"`);
+  });
 });

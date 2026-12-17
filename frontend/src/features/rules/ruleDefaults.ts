@@ -110,7 +110,17 @@ const TRANSIENT_TEXT_FIELDS: Partial<Record<string, ReadonlySet<string>>> = {
   user_input: new Set(["text"]),
 };
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+export const MAX_SEQUENCE_INPUT = 99_999_999;
+
+export const SERIALIZE_SYSTEM_RANGES = {
+  decimal: { min: -MAX_SEQUENCE_INPUT, max: MAX_SEQUENCE_INPUT },
+  alphabetic: { min: 1, max: MAX_SEQUENCE_INPUT },
+  roman: { min: 1, max: 3999 },
+  music: { min: 1, max: 120 },
+  chinese: { min: 1, max: 9999 },
+} as const;
+
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 

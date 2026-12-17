@@ -142,5 +142,87 @@
       "name": "自定义",
       "description": "按照顺序应用逐行输入的新文件名"
     }
+  },
+  "summary": {
+    "invalid": "参数无效，请编辑检查",
+    "unsupported": "当前版本不支持此规则",
+    "modifierSeparator": "、",
+    "withModifiers": "{{action}}（{{modifiers}}）",
+    "modifiers": {
+      "caseSensitive": "区分大小写",
+      "caseInsensitive": "不区分大小写",
+      "wholeWord": "仅全字匹配",
+      "skipExtension": "忽略扩展名",
+      "includeExtension": "含扩展名",
+      "fromRight": "从右到左",
+      "keepDelimiters": "保留分隔符",
+      "preserveCase": "保留其余大小写",
+      "fixedWords": "固定词语 \"{{fragments}}\"",
+      "extensionUpper": "扩展名始终大写",
+      "extensionLower": "扩展名始终小写",
+      "repeat": "重复 {{count}} 次",
+      "resetEvery": "每 {{count}} 个重置",
+      "padLength": "补零至 {{length}} 位"
+    },
+    "occurrence": {
+      "all": "全部",
+      "first": "首个",
+      "last": "末个"
+    },
+    "padding": {
+      "number": "数字补零至 {{length}} 位",
+      "textLeft": "从左侧用 \"{{fillCharacter}}\" 填充至 {{length}} 个字符",
+      "textRight": "从右侧用 \"{{fillCharacter}}\" 填充至 {{length}} 个字符",
+      "missingFillCharacter": "未设置填充字符"
+    },
+    "replace": {
+      "withValue": "将{{occurrence}} \"{{search}}\" 替换为 \"{{replacement}}\"",
+      "withEmpty": "将{{occurrence}} \"{{search}}\" 替换为空",
+      "missingSearch": "未设置查找内容"
+    },
+    "remove": {
+      "action": "移除{{occurrence}} \"{{search}}\"",
+      "missingSearch": "未设置移除内容"
+    },
+    "insert": {
+      "prefix": "在前缀插入 \"{{text}}\"",
+      "suffix": "在后缀插入 \"{{text}}\"",
+      "index": "在第 {{index}} 位插入 \"{{text}}\"",
+      "indexFromRight": "在从右第 {{index}} 位插入 \"{{text}}\"",
+      "beforeText": "在 \"{{anchor}}\" 之前插入 \"{{text}}\"",
+      "afterText": "在 \"{{anchor}}\" 之后插入 \"{{text}}\"",
+      "missingText": "未设置插入内容",
+      "missingAnchor": "未设置指定文本"
+    },
+    "delete": {
+      "currentName": "删除当前名称",
+      "fromPosition": "第 {{position}} 位",
+      "fromDelimiter": "分隔符 \"{{delimiter}}\"",
+      "untilEnd": "末尾",
+      "untilDelimiter": "分隔符 \"{{delimiter}}\"",
+      "count": "从{{from}}起删除 {{untilCount}} 个字符",
+      "until": "从{{from}}起删除直到{{until}}",
+      "missingFromDelimiter": "未设置起点分隔符",
+      "missingUntilDelimiter": "未设置终点分隔符"
+    },
+    "serialize": {
+      "systems": {
+        "decimal": "十进制数字",
+        "alphabetic": "英文字母",
+        "roman": "罗马数字",
+        "music": "音符",
+        "chinese": "简体中文数字"
+      },
+      "prefix": "在前缀添加{{system}}编号，起始 {{start}}，步长 {{step}}",
+      "suffix": "在后缀添加{{system}}编号，起始 {{start}}，步长 {{step}}",
+      "index": "在第 {{index}} 位添加{{system}}编号，起始 {{start}}，步长 {{step}}",
+      "replace": "用{{system}}编号替换名称，起始 {{start}}，步长 {{step}}"
+    },
+    "userInput": {
+      "prefix": "添加为前缀：\"{{value}}\"",
+      "suffix": "添加为后缀：\"{{value}}\"",
+      "replace": "替换当前名称：\"{{value}}\"",
+      "empty": "未输入文件名"
+    }
   }
 }

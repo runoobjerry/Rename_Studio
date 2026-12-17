@@ -10,6 +10,7 @@ import TextField from "@mui/material/TextField";
 
 import { NumberField } from "../../components/NumberField";
 import type { RuleSpec } from "../../types";
+import { MAX_SEQUENCE_INPUT, SERIALIZE_SYSTEM_RANGES } from "./ruleDefaults";
 import { UserInputFields } from "./UserInputFields";
 
 const ruleFieldsSx = {
@@ -429,13 +430,12 @@ function CaseFields({ rule, onChange }: RuleFieldsProps) {
   );
 }
 
-const maxSequenceInput = 99_999_999;
 const numberingSystems = {
-  decimal: { labelKey: "rules:serialize.systems.decimal", min: -maxSequenceInput, max: maxSequenceInput },
-  alphabetic: { labelKey: "rules:serialize.systems.alphabetic", min: 1, max: maxSequenceInput },
-  roman: { labelKey: "rules:serialize.systems.roman", min: 1, max: 3999 },
-  music: { labelKey: "rules:serialize.systems.music", min: 1, max: 120 },
-  chinese: { labelKey: "rules:serialize.systems.chinese", min: 1, max: 9999 },
+  decimal: { labelKey: "rules:serialize.systems.decimal", ...SERIALIZE_SYSTEM_RANGES.decimal },
+  alphabetic: { labelKey: "rules:serialize.systems.alphabetic", ...SERIALIZE_SYSTEM_RANGES.alphabetic },
+  roman: { labelKey: "rules:serialize.systems.roman", ...SERIALIZE_SYSTEM_RANGES.roman },
+  music: { labelKey: "rules:serialize.systems.music", ...SERIALIZE_SYSTEM_RANGES.music },
+  chinese: { labelKey: "rules:serialize.systems.chinese", ...SERIALIZE_SYSTEM_RANGES.chinese },
 } as const;
 
 const serializePositions = {
@@ -454,13 +454,13 @@ function SerializeFields({ rule, onChange }: RuleFieldsProps) {
   const position = valueAsString(rule, "position", "prefix");
   const numberFields = [
     { key: "start", label: t("rules:serialize.start"), min, max, value: start },
-    { key: "repeat", label: t("rules:serialize.repeat"), min: 1, max: maxSequenceInput, value: Number(rule.config.repeat ?? 1) },
-    { key: "step", label: t("rules:serialize.step"), min: -maxSequenceInput, max: maxSequenceInput, value: Number(rule.config.step ?? 1) },
+    { key: "repeat", label: t("rules:serialize.repeat"), min: 1, max: MAX_SEQUENCE_INPUT, value: Number(rule.config.repeat ?? 1) },
+    { key: "step", label: t("rules:serialize.step"), min: -MAX_SEQUENCE_INPUT, max: MAX_SEQUENCE_INPUT, value: Number(rule.config.step ?? 1) },
   ];
   const optionalFields = [
     {
       key: "reset_every", toggle: t("rules:serialize.reset"), label: t("rules:serialize.resetEvery"),
-      initial: 10, max: maxSequenceInput, available: true,
+      initial: 10, max: MAX_SEQUENCE_INPUT, available: true,
     },
     {
       key: "pad_length", toggle: t("rules:serialize.pad"), label: t("rules:serialize.padLength"),

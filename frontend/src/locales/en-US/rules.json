@@ -142,5 +142,87 @@
       "name": "Custom",
       "description": "Apply new file names in order, one per line"
     }
+  },
+  "summary": {
+    "invalid": "Invalid parameters; open to review",
+    "unsupported": "Unsupported rule type",
+    "modifierSeparator": ", ",
+    "withModifiers": "{{action}} ({{modifiers}})",
+    "modifiers": {
+      "caseSensitive": "case-sensitive",
+      "caseInsensitive": "case-insensitive",
+      "wholeWord": "whole words only",
+      "skipExtension": "skip extension",
+      "includeExtension": "include extension",
+      "fromRight": "right to left",
+      "keepDelimiters": "keep delimiters",
+      "preserveCase": "preserve existing case",
+      "fixedWords": "fixed words \"{{fragments}}\"",
+      "extensionUpper": "extension always uppercase",
+      "extensionLower": "extension always lowercase",
+      "repeat": "repeat {{count}} times",
+      "resetEvery": "reset every {{count}}",
+      "padLength": "pad to {{length}}"
+    },
+    "occurrence": {
+      "all": "all",
+      "first": "first",
+      "last": "last"
+    },
+    "padding": {
+      "number": "Pad numbers with zeros to length {{length}}",
+      "textLeft": "Pad text on the left with \"{{fillCharacter}}\" to length {{length}}",
+      "textRight": "Pad text on the right with \"{{fillCharacter}}\" to length {{length}}",
+      "missingFillCharacter": "Padding character not set"
+    },
+    "replace": {
+      "withValue": "Replace {{occurrence}} \"{{search}}\" with \"{{replacement}}\"",
+      "withEmpty": "Replace {{occurrence}} \"{{search}}\" with empty",
+      "missingSearch": "Find text not set"
+    },
+    "remove": {
+      "action": "Remove {{occurrence}} \"{{search}}\"",
+      "missingSearch": "Remove text not set"
+    },
+    "insert": {
+      "prefix": "Insert \"{{text}}\" as prefix",
+      "suffix": "Insert \"{{text}}\" as suffix",
+      "index": "Insert \"{{text}}\" at position {{index}}",
+      "indexFromRight": "Insert \"{{text}}\" at position {{index}} from right",
+      "beforeText": "Insert \"{{text}}\" before \"{{anchor}}\"",
+      "afterText": "Insert \"{{text}}\" after \"{{anchor}}\"",
+      "missingText": "Insert text not set",
+      "missingAnchor": "Specified text not set"
+    },
+    "delete": {
+      "currentName": "Delete current name",
+      "fromPosition": "position {{position}}",
+      "fromDelimiter": "delimiter \"{{delimiter}}\"",
+      "untilEnd": "end",
+      "untilDelimiter": "delimiter \"{{delimiter}}\"",
+      "count": "Delete from {{from}}, count {{untilCount}}",
+      "until": "Delete from {{from}} until {{until}}",
+      "missingFromDelimiter": "Starting delimiter not set",
+      "missingUntilDelimiter": "Ending delimiter not set"
+    },
+    "serialize": {
+      "systems": {
+        "decimal": "decimal",
+        "alphabetic": "alphabetic",
+        "roman": "Roman",
+        "music": "music note",
+        "chinese": "Chinese"
+      },
+      "prefix": "Prefix {{system}} sequence from {{start}}, step {{step}}",
+      "suffix": "Suffix {{system}} sequence from {{start}}, step {{step}}",
+      "index": "Insert {{system}} sequence at position {{index}} from {{start}}, step {{step}}",
+      "replace": "Replace name with {{system}} sequence from {{start}}, step {{step}}"
+    },
+    "userInput": {
+      "prefix": "Add as prefix: \"{{value}}\"",
+      "suffix": "Add as suffix: \"{{value}}\"",
+      "replace": "Replace current name: \"{{value}}\"",
+      "empty": "No file names entered"
+    }
   }
 }

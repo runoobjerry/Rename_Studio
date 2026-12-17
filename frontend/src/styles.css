@@ -312,7 +312,7 @@
 .rule-card-heading {
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 10px;
+  margin-bottom: 6px;
 }
 
 .rule-card-heading h3 {
@@ -324,6 +324,18 @@
 
 .rule-card-number {
   font-variant-numeric: tabular-nums;
+}
+
+.rule-card-summary {
+  display: -webkit-box;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .rule-card-footer {
