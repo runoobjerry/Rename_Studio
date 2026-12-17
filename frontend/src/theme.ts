@@ -97,11 +97,13 @@ function createInteractionStyles(mode: PaletteMode, tokens: ThemeTokens) {
 }
 
 const WHITE = "#ffffff";
-const LIGHT_TEXT_PRIMARY = "#10291f";
-const LIGHT_TEXT_DISABLED = "#87958f";
-const LIGHT_SURFACE_MUTED = "#f4f7f6";
-const LIGHT_DIVIDER = alpha(LIGHT_TEXT_PRIMARY, 0.1);
-const LIGHT_SHADOW_RGB = "6, 25, 17";
+const BLACK = "#000000";
+
+const LIGHT_TEXT_PRIMARY = "#181818";
+const LIGHT_TEXT_SECONDARY = "#606060";
+const LIGHT_TEXT_DISABLED = "#a0a0a0";
+const LIGHT_CONTROL_BORDER = "#8c8c8c";
+const LIGHT_INPUT_BORDER = alpha(BLACK, 0.12);
 
 const DARK_TEXT_SECONDARY = "#a6a6a6";
 const DARK_CONTROL_BORDER = "#787878";
@@ -122,35 +124,35 @@ const THEME_TOKENS: Record<PaletteMode, ThemeTokens> = {
       onInfo: WHITE,
     },
     surface: {
-      canvas: LIGHT_SURFACE_MUTED,
-      base: WHITE,
-      muted: LIGHT_SURFACE_MUTED,
-      overlay: LIGHT_SURFACE_MUTED,
+      canvas: "#eef0ef",
+      base: "#f8f8f8",
+      muted: WHITE,
+      overlay: WHITE,
     },
     text: {
       primary: LIGHT_TEXT_PRIMARY,
-      secondary: "#586a62",
+      secondary: LIGHT_TEXT_SECONDARY,
       disabled: LIGHT_TEXT_DISABLED,
     },
     border: {
-      divider: LIGHT_DIVIDER,
-      input: "#75877e",
-      outlinedInput: LIGHT_DIVIDER,
+      divider: alpha(BLACK, 0.09),
+      input: LIGHT_INPUT_BORDER,
+      outlinedInput: LIGHT_INPUT_BORDER,
     },
     interaction: {
       selectedOpacity: 0.12,
       disabledOpacity: 0.12,
-      itemHover: alpha(LIGHT_TEXT_PRIMARY, 0.04),
-      itemSelected: alpha(LIGHT_TEXT_PRIMARY, 0.08),
-      itemSelectedHover: alpha(LIGHT_TEXT_PRIMARY, 0.12),
+      itemHover: alpha(BLACK, 0.04),
+      itemSelected: alpha(BLACK, 0.08),
+      itemSelectedHover: alpha(BLACK, 0.12),
     },
     scrollbar: {
-      thumb: "#c4d0ca",
-      thumbHover: LIGHT_TEXT_DISABLED,
+      thumb: "#c4c4c4",
+      thumbHover: LIGHT_CONTROL_BORDER,
     },
     shadow: {
-      panel: `0 8px 28px rgba(${LIGHT_SHADOW_RGB}, 0.05)`,
-      overlay: `0 8px 28px rgba(${LIGHT_SHADOW_RGB}, 0.16)`,
+      panel: "0 8px 28px rgba(0, 0, 0, 0.05)",
+      overlay: "0 8px 28px rgba(0, 0, 0, 0.16)",
     },
   },
   dark: {
@@ -257,20 +259,20 @@ export function createAppTheme(mode: PaletteMode, locale = "en-US") {
       button: { fontWeight: 600, textTransform: "none" },
     },
     components: {
-      ...(dark && {
-        MuiDialog: { styleOverrides: { paper: overlayPaper } },
-        MuiDrawer: { styleOverrides: { paper: { backgroundImage: "none" } } },
-        MuiPopover: { styleOverrides: { paper: overlayPaper } },
-        MuiTableRow: {
-          styleOverrides: {
-            root: {
+      MuiDialog: { styleOverrides: { paper: overlayPaper } },
+      MuiDrawer: { styleOverrides: { paper: { backgroundImage: "none" } } },
+      MuiPopover: { styleOverrides: { paper: overlayPaper } },
+      MuiTableRow: {
+        styleOverrides: {
+          root: {
+            ...(dark && {
               "&.MuiTableRow-hover:hover": itemHover,
               ...itemInteraction,
-              "&.Mui-selected > .MuiTableCell-root": { color: tokens.text.primary },
-            },
+            }),
+            "&.Mui-selected > .MuiTableCell-root": { color: tokens.text.primary },
           },
         },
-      }),
+      },
       MuiButton: {
         defaultProps: { disableElevation: true, disableFocusRipple: true },
         styleOverrides: {
