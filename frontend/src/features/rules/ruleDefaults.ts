@@ -169,6 +169,15 @@ export function saveRuleDefault(type: string, config: Record<string, unknown>): 
   }
 }
 
+export function clearSavedRuleDefaults(): boolean {
+  try {
+    window.localStorage.removeItem(RULE_DEFAULTS_STORAGE_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function createRuleFromDefault(type: string, useSavedDefaults: boolean): RuleSpec {
   const base = DEFAULT_RULES[type];
   if (!useSavedDefaults) return cloneRule(base);
