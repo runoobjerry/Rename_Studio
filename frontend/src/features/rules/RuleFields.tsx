@@ -105,41 +105,54 @@ function PaddingFields({ rule, onChange }: RuleFieldsProps) {
   const mode = valueAsString(rule, "mode", "number");
 
   return (
-    <Box className="rule-fields" sx={ruleFieldsSx}>
-      <SelectField
-        label={t("rules:fields.paddingMode")}
-        value={mode}
-        onChange={(value) => onChange({ mode: value })}
-      >
-        <MenuItem value="number">{t("rules:fields.numberPadding")}</MenuItem>
-        <MenuItem value="text">{t("rules:fields.textPadding")}</MenuItem>
-      </SelectField>
-      <LabeledNumberField
-        label={t("rules:fields.length")}
-        min={1}
-        max={255}
-        value={Number(rule.config.length ?? 3)}
-        onChange={(length) => onChange({ length })}
-      />
-      {mode === "text" && (
-        <>
-          <TextInputField
-            label={t("rules:fields.fillCharacter")}
-            value={valueAsString(rule, "fill_character", "")}
-            maxLength={1}
-            onChange={(fill_character) => onChange({ fill_character })}
+    <>
+      <Box className="rule-fields" sx={ruleFieldsSx}>
+        <SelectField
+          label={t("rules:fields.paddingMode")}
+          value={mode}
+          onChange={(value) => onChange({ mode: value })}
+        >
+          <MenuItem value="number">{t("rules:fields.numberPadding")}</MenuItem>
+          <MenuItem value="text">{t("rules:fields.textPadding")}</MenuItem>
+        </SelectField>
+        <LabeledNumberField
+          label={t("rules:fields.length")}
+          min={1}
+          max={255}
+          value={Number(rule.config.length ?? 3)}
+          onChange={(length) => onChange({ length })}
+        />
+        {mode === "text" && (
+          <>
+            <TextInputField
+              label={t("rules:fields.fillCharacter")}
+              value={valueAsString(rule, "fill_character", "")}
+              maxLength={1}
+              onChange={(fill_character) => onChange({ fill_character })}
+            />
+            <SelectField
+              label={t("rules:fields.side")}
+              value={valueAsString(rule, "side", "left")}
+              onChange={(value) => onChange({ side: value })}
+            >
+              <MenuItem value="left">{t("rules:fields.left")}</MenuItem>
+              <MenuItem value="right">{t("rules:fields.right")}</MenuItem>
+            </SelectField>
+          </>
+        )}
+      </Box>
+      <div className="rule-options">
+        <label className="option-toggle">
+          <Checkbox
+            size="small"
+            checked={Boolean(rule.config.ignore_extension ?? true)}
+            onChange={(event) => onChange({ ignore_extension: event.target.checked })}
+            slotProps={{ input: { "aria-label": t("rules:fields.ignoreExtension") } }}
           />
-          <SelectField
-            label={t("rules:fields.side")}
-            value={valueAsString(rule, "side", "left")}
-            onChange={(value) => onChange({ side: value })}
-          >
-            <MenuItem value="left">{t("rules:fields.left")}</MenuItem>
-            <MenuItem value="right">{t("rules:fields.right")}</MenuItem>
-          </SelectField>
-        </>
-      )}
-    </Box>
+          {t("rules:fields.ignoreExtension")}
+        </label>
+      </div>
+    </>
   );
 }
 

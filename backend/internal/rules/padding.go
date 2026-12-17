@@ -28,19 +28,21 @@ var (
 )
 
 type paddingConfig struct {
-	mode          paddingMode
-	length        int
-	fillCharacter string
-	side          paddingSide
+	mode            paddingMode
+	length          int
+	fillCharacter   string
+	side            paddingSide
+	ignoreExtension bool
 }
 
 func compilePadding(raw json.RawMessage) (action, []fault.ValidationIssue) {
 	r := newObjectReader(raw, ignoreExtra)
 	cfg := paddingConfig{
-		mode:          readRequiredEnum(r, "mode", paddingModes),
-		length:        r.requiredInt("length", 1, 255),
-		fillCharacter: r.text("fill_character", "", 1),
-		side:          readEnum(r, "side", paddingLeft, paddingSides),
+		mode:            readRequiredEnum(r, "mode", paddingModes),
+		length:          r.requiredInt("length", 1, 255),
+		fillCharacter:   r.text("fill_character", "", 1),
+		side:            readEnum(r, "side", paddingLeft, paddingSides),
+		ignoreExtension: r.flag("ignore_extension", true),
 	}
 	if issues := r.finish(); len(issues) != 0 {
 		return nil, issues
@@ -50,7 +52,7 @@ func compilePadding(raw json.RawMessage) (action, []fault.ValidationIssue) {
 
 func paddingRule(cfg paddingConfig) action {
 	return func(name string, item itemContext) (string, error) {
-		stem, extension := splitName(name, true, item.directory)
+		stem, extension := splitName(name, cfg.ignoreExtension, item.directory)
 		if cfg.mode == paddingNumber {
 			return padASCIIDigits(stem, cfg.length) + extension, nil
 		}

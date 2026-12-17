@@ -248,11 +248,15 @@ function formatPaddingSummary(
   const defaults = defaultConfig("padding");
   const mode = readEnum(config, "mode", defaults.mode as (typeof PADDING_MODES)[number], PADDING_MODES);
   const length = readInt(config, "length", defaults.length as number, 1, 255);
-  if (mode === INVALID || length === INVALID) return invalidSummary(translate);
+  const ignoreExtension = readBoolean(config, "ignore_extension", defaults.ignore_extension as boolean);
+  if (mode === INVALID || length === INVALID || ignoreExtension === INVALID) {
+    return invalidSummary(translate);
+  }
 
   if (mode === "number") {
+    const action = translate("rules:summary.padding.number", { length });
     return finalizeSummary(
-      translate("rules:summary.padding.number", { length }),
+      withModifiers(translate, action, [extensionModifier(translate, ignoreExtension)]),
       false,
       "ready",
       limits.maxTotalChars,
@@ -269,7 +273,12 @@ function formatPaddingSummary(
     side === "left" ? "rules:summary.padding.textLeft" : "rules:summary.padding.textRight",
     { fillCharacter: formattedChar.value, length },
   );
-  return finalizeSummary(action, formattedChar.truncated, "ready", limits.maxTotalChars);
+  return finalizeSummary(
+    withModifiers(translate, action, [extensionModifier(translate, ignoreExtension)]),
+    formattedChar.truncated,
+    "ready",
+    limits.maxTotalChars,
+  );
 }
 
 function formatTextOperationSummary(

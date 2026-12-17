@@ -527,3 +527,49 @@ func FuzzChainApply(f *testing.F) {
 		}
 	})
 }
+
+func TestPaddingIgnoreExtension(t *testing.T) {
+	r, err := rules.NewRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := []rules.Item{
+		{Name: "track1.mp3"},
+		{Name: "a.txt"},
+		{Name: "dir1.v2", IsDirectory: true},
+	}
+
+	gotNumber, err := runChain(r, json.RawMessage(`[{"type":"padding","config":{"mode":"number","length":3,"ignore_extension":false}}]`), items)
+	if err != nil {
+		t.Fatalf("number mode with ignore_extension=false failed: %v", err)
+	}
+	wantNumber := []string{"track001.mp003", "a.txt", "dir001.v002"}
+	if !slices.Equal(gotNumber, wantNumber) {
+		t.Fatalf("number mode got %q; want %q", gotNumber, wantNumber)
+	}
+
+	gotText, err := runChain(r, json.RawMessage(`[{"type":"padding","config":{"mode":"text","length":7,"fill_character":"_","side":"left","ignore_extension":false}}]`), items)
+	if err != nil {
+		t.Fatalf("text mode with ignore_extension=false failed: %v", err)
+	}
+	wantText := []string{"track1.mp3", "__a.txt", "dir1.v2"}
+	if !slices.Equal(gotText, wantText) {
+		t.Fatalf("text mode got %q; want %q", gotText, wantText)
+	}
+
+	gotDefault, err := runChain(r, json.RawMessage(`[{"type":"padding","config":{"mode":"number","length":3}}]`), items)
+	if err != nil {
+		t.Fatalf("default padding failed: %v", err)
+	}
+	wantDefault := []string{"track001.mp3", "a.txt", "dir001.v002"}
+	if !slices.Equal(gotDefault, wantDefault) {
+		t.Fatalf("default padding got %q; want %q", gotDefault, wantDefault)
+	}
+
+	_, err = runChain(r, json.RawMessage(`[{"type":"padding","config":{"mode":"number","length":3,"ignore_extension":"no"}}]`), items)
+	assertError(t, err, expectedError{
+		Code:     fault.RuleConfiguration,
+		RuleType: "padding",
+		Issues:   []string{"bool_type"},
+	})
+}

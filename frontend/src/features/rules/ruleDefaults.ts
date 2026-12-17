@@ -9,6 +9,7 @@ export const DEFAULT_RULES: Record<string, RuleSpec> = {
       length: 3,
       fill_character: "",
       side: "left",
+      ignore_extension: true,
     },
   },
   replace: {
