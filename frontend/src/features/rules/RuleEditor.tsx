@@ -18,7 +18,6 @@ import Skeleton from "@mui/material/Skeleton";
 
 import type { RuleDefinition, RuleSpec } from "../../types";
 import { cloneRule, createRuleFromDefault, DEFAULT_RULES } from "./ruleDefaults";
-import { RuleFields } from "./RuleFields";
 import { MENU_METRICS } from "../../theme";
 
 const RuleParameterCard = lazy(() =>
@@ -31,14 +30,21 @@ interface RuleEditorProps {
   definitions: RuleDefinition[];
   rules: RuleSpec[];
   onChange: (rules: RuleSpec[]) => void;
+  onConfirm: (rules: RuleSpec[]) => void;
+  confirmDisabled?: boolean;
+  autoExpandOnAdd?: boolean;
   isLoading?: boolean;
-  compact?: {
-    confirmDisabled: boolean;
-    onConfirm: (rules: RuleSpec[]) => void;
-  };
 }
 
-export function RuleEditor({ definitions, rules, onChange, isLoading = false, compact }: RuleEditorProps) {
+export function RuleEditor({
+  definitions,
+  rules,
+  onChange,
+  onConfirm,
+  confirmDisabled = false,
+  autoExpandOnAdd = true,
+  isLoading = false,
+}: RuleEditorProps) {
   const { t } = useTranslation();
   const menuId = useId();
   const parameterCardId = useId();
@@ -61,7 +67,7 @@ export function RuleEditor({ definitions, rules, onChange, isLoading = false, co
     return key;
   }
 
-  const editingIndex = compact && editingKey !== null ? rules.findIndex((rule) => ruleKey(rule) === editingKey) : -1;
+  const editingIndex = editingKey !== null ? rules.findIndex((rule) => ruleKey(rule) === editingKey) : -1;
   const editingRule = rules[editingIndex];
   const isEditing = editingRule !== undefined;
 
@@ -84,16 +90,8 @@ export function RuleEditor({ definitions, rules, onChange, isLoading = false, co
     onChange(replaceRule(index, nextRule));
   }
 
-  function updateConfig(index: number, values: Record<string, unknown>) {
-    updateRule(index, {
-      ...rules[index],
-      config: { ...rules[index].config, ...values },
-    });
-  }
-
   function moveRule(index: number, offset: -1 | 1) {
     const target = index + offset;
-    if (target < 0 || target >= rules.length) return;
     const next = [...rules];
     [next[index], next[target]] = [next[target], next[index]];
     onChange(next);
@@ -113,12 +111,8 @@ export function RuleEditor({ definitions, rules, onChange, isLoading = false, co
             variant="outlined"
             color="error"
             startIcon={<DeleteSweepRoundedIcon />}
-            onClick={() => {
-              editButtonRef.current = null;
-              setEditingKey(null);
-              onChange([]);
-            }}
-            disabled={rules.length === 0}
+            onClick={() => onChange([])}
+            disabled={rules.length === 0 || isEditing}
           >
             {t("rules:editor.clear")}
           </Button>
@@ -131,7 +125,7 @@ export function RuleEditor({ definitions, rules, onChange, isLoading = false, co
             aria-expanded={Boolean(anchor)}
             aria-controls={anchor ? `${menuId}-menu` : undefined}
             onClick={(event) => setAnchor(event.currentTarget)}
-            disabled={isLoading || availableRules.length === 0}
+            disabled={isLoading || availableRules.length === 0 || isEditing}
           >
             {t("rules:editor.add")}
           </Button>
@@ -158,8 +152,12 @@ export function RuleEditor({ definitions, rules, onChange, isLoading = false, co
             <MenuItem
               dense
               onClick={() => {
-                onChange([...rules, createRuleFromDefault(definition.type, Boolean(compact))]);
+                const nextRule = createRuleFromDefault(definition.type);
+                onChange([...rules, nextRule]);
                 setAnchor(null);
+                if (autoExpandOnAdd) {
+                  setEditingKey(ruleKey(nextRule));
+                }
               }}
             >
               {ruleName(definition.type)}
@@ -167,7 +165,7 @@ export function RuleEditor({ definitions, rules, onChange, isLoading = false, co
           </Tooltip>
         ))}
       </Menu>
-      <div className={editingRule ? "panel rule-editor-content rule-editor-content-editing" : "panel rule-editor-content"}>
+      <div className={isEditing ? "panel rule-editor-content rule-editor-content-editing" : "panel rule-editor-content"}>
         {isLoading ? (
           <div className="notice" role="status" aria-label={t("rules:editor.loading")}>
             <Skeleton height={28} />
@@ -190,14 +188,6 @@ export function RuleEditor({ definitions, rules, onChange, isLoading = false, co
                 <span className="rule-card-number">{String(index + 1).padStart(2, "0")}</span>
               </header>
 
-              {!compact && (
-                <RuleFields
-                  rule={rule}
-                  editorPanelRef={panelRef}
-                  onChange={(values) => updateConfig(index, values)}
-                />
-              )}
-
               <footer className="rule-card-footer">
                 <Switch
                   size="small"
@@ -208,23 +198,21 @@ export function RuleEditor({ definitions, rules, onChange, isLoading = false, co
                   slotProps={{ input: { "aria-label": t("rules:editor.enabledLabel", { name: ruleName(rule.type) }) } }}
                 />
                 <div className="rule-actions">
-                  {compact && (
-                    <Tooltip title={t("rules:editor.editParameters")}>
-                      <IconButton
-                        size="small"
-                        aria-label={t("rules:editor.editParameters")}
-                        aria-expanded={editingIndex === index}
-                        aria-controls={editingIndex === index ? parameterCardId : undefined}
-                        onClick={(event) => {
-                          editButtonRef.current = event.currentTarget;
-                          setEditingKey(ruleKey(rule));
-                        }}
-                        sx={ruleActionSx}
-                      >
-                        <EditOutlinedIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
-                  )}
+                  <Tooltip title={t("rules:editor.editParameters")}>
+                    <IconButton
+                      size="small"
+                      aria-label={t("rules:editor.editParameters")}
+                      aria-expanded={editingIndex === index}
+                      aria-controls={editingIndex === index ? parameterCardId : undefined}
+                      onClick={(event) => {
+                        editButtonRef.current = event.currentTarget;
+                        setEditingKey(ruleKey(rule));
+                      }}
+                      sx={ruleActionSx}
+                    >
+                      <EditOutlinedIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
                   <Tooltip title={t("rules:editor.moveUp")}>
                     <span>
                       <IconButton
@@ -265,13 +253,7 @@ export function RuleEditor({ definitions, rules, onChange, isLoading = false, co
                     <IconButton
                       size="small"
                       color="error"
-                      onClick={() => {
-                        if (ruleKey(rule) === editingKey) {
-                          editButtonRef.current = null;
-                          setEditingKey(null);
-                        }
-                        onChange(rules.filter((_, itemIndex) => itemIndex !== index));
-                      }}
+                      onClick={() => onChange(rules.filter((_, itemIndex) => itemIndex !== index))}
                       aria-label={t("rules:editor.remove")}
                       sx={ruleActionSx}
                     >
@@ -283,7 +265,7 @@ export function RuleEditor({ definitions, rules, onChange, isLoading = false, co
             </article>
           ))}
         </div>
-        {compact && editingRule && (
+        {editingRule && (
           <Suspense fallback={
             <div className="rule-parameter-card" role="status" aria-label={t("rules:editor.loading")}>
               <Skeleton height={30} sx={{ mx: 1.5, my: 1 }} />
@@ -294,8 +276,8 @@ export function RuleEditor({ definitions, rules, onChange, isLoading = false, co
               name={ruleName(editingRule.type)}
               rule={editingRule}
               editorPanelRef={panelRef}
-              confirmDisabled={compact.confirmDisabled}
-              onConfirm={(config) => compact.onConfirm(config === editingRule.config
+              confirmDisabled={confirmDisabled}
+              onConfirm={(config) => onConfirm(config === editingRule.config
                 ? rules : replaceRule(editingIndex, { ...editingRule, config }))}
               onCollapse={() => setEditingKey(null)}
             />

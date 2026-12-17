@@ -1,6 +1,7 @@
 import { createStore } from "zustand/vanilla";
 import { subscribeWithSelector } from "zustand/middleware";
 import { clearSavedRuleDefaults } from "../../features/rules/ruleDefaults";
+import { clearRuleEditorPreferences } from "../../features/rules/ruleEditorPreferences";
 import { settingsFailureMessage } from "../../features/settings/settingsMessages";
 import { NavigationError } from "../../integrations/browser/navigation";
 import { readWorkspaceSession } from "../../workspace/workspaceSession";
@@ -56,6 +57,7 @@ function createWorkspaceCommands(
       rt.resetForStorageChange();
       set({ rules: [] });
       clearSavedRuleDefaults();
+      clearRuleEditorPreferences();
       resetWorkspaceSession();
       set((s) => ({ resetEpoch: s.resetEpoch + 1 }));
       queryClient.removeQueries({

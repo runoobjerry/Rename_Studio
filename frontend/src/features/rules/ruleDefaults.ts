@@ -124,17 +124,16 @@ function isCompatibleDefaultValue(baseValue: unknown, candidate: unknown): boole
   return typeof candidate === typeof baseValue;
 }
 
-export function filterPersistableRuleConfig(
+function filterPersistableRuleConfig(
   type: string,
+  base: Record<string, unknown>,
   config: Record<string, unknown>,
 ): Record<string, unknown> {
-  const base = DEFAULT_RULES[type]?.config;
-  if (!base) return {};
   const transient = TRANSIENT_TEXT_FIELDS[type];
   const filtered: Record<string, unknown> = {};
   for (const [key, baseValue] of Object.entries(base)) {
     if (transient?.has(key)) continue;
-    if (Object.prototype.hasOwnProperty.call(config, key) && isCompatibleDefaultValue(baseValue, config[key])) {
+    if (isCompatibleDefaultValue(baseValue, config[key])) {
       filtered[key] = config[key];
     }
   }
@@ -158,8 +157,7 @@ function readSavedRuleDefaults(): Record<string, Record<string, unknown>> {
 }
 
 export function saveRuleDefault(type: string, config: Record<string, unknown>): boolean {
-  if (DEFAULT_RULES[type] === undefined) return false;
-  const filtered = filterPersistableRuleConfig(type, config);
+  const filtered = filterPersistableRuleConfig(type, DEFAULT_RULES[type].config, config);
   const next = { ...readSavedRuleDefaults(), [type]: filtered };
   try {
     window.localStorage.setItem(RULE_DEFAULTS_STORAGE_KEY, JSON.stringify(next));
@@ -169,23 +167,21 @@ export function saveRuleDefault(type: string, config: Record<string, unknown>): 
   }
 }
 
-export function clearSavedRuleDefaults(): boolean {
+export function clearSavedRuleDefaults(): void {
   try {
     window.localStorage.removeItem(RULE_DEFAULTS_STORAGE_KEY);
-    return true;
   } catch {
-    return false;
+    // Ignore storage access errors during reset.
   }
 }
 
-export function createRuleFromDefault(type: string, useSavedDefaults: boolean): RuleSpec {
+export function createRuleFromDefault(type: string): RuleSpec {
   const base = DEFAULT_RULES[type];
-  if (!useSavedDefaults) return cloneRule(base);
   const saved = readSavedRuleDefaults()[type];
   if (!saved) return cloneRule(base);
   return {
     ...base,
-    config: { ...base.config, ...filterPersistableRuleConfig(type, saved) },
+    config: { ...base.config, ...filterPersistableRuleConfig(type, base.config, saved) },
   };
 }
 

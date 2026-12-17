@@ -1,11 +1,12 @@
 import { RenameActionsWithProgress } from "../../features/rename/RenameActionsWithProgress";
 import { RuleEditor } from "../../features/rules/RuleEditor";
+import { useAutoExpandOnAdd } from "../../features/rules/ruleEditorPreferences";
 import { deriveReadyStorage, useWorkspaceQueryContext } from "../../stores/workspace";
 import type { WorkspaceModel } from "../hooks/useWorkspacePreviewDerivation";
 
 export function WorkspaceRulesPanel({ model }: { model: WorkspaceModel }) {
-  const { ctx, files, definitions, appSettings } = useWorkspaceQueryContext();
-  const compactRuleEditor = appSettings.data?.preferences.compact_rule_editor ?? false;
+  const { ctx, files, definitions } = useWorkspaceQueryContext();
+  const [autoExpandOnAdd] = useAutoExpandOnAdd();
 
   const {
     rules,
@@ -30,25 +31,19 @@ export function WorkspaceRulesPanel({ model }: { model: WorkspaceModel }) {
   return (
     <div className="workspace-rules">
       <RuleEditor
-        key={compactRuleEditor ? "compact" : "inline"}
         definitions={definitions.data ?? []}
         isLoading={definitions.isPending}
         rules={rules}
+        autoExpandOnAdd={autoExpandOnAdd}
+        confirmDisabled={isExecuting || isPreviewing}
         onChange={(next) => {
           commands.cancelExternalNavigation();
           commands.onRulesChange(next);
         }}
-        compact={
-          compactRuleEditor
-            ? {
-                confirmDisabled: isExecuting || isPreviewing,
-                onConfirm: (next) => {
-                  if (next !== rules) commands.cancelExternalNavigation();
-                  commands.onRulesChange(next, true);
-                },
-              }
-            : undefined
-        }
+        onConfirm={(next) => {
+          if (next !== rules) commands.cancelExternalNavigation();
+          commands.onRulesChange(next, true);
+        }}
       />
       <RenameActionsWithProgress
         preview={previewData}

@@ -12,8 +12,8 @@ import { version } from "../../../package.json";
 import { Box, Button, Card, Divider, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, MenuItem, Stack, Switch, TextField, Typography } from "@mui/material";
 import { StorageSettingsPanel } from "./StorageSettingsPanel";
 import { settingsFailureMessage } from "./settingsMessages";
-import { useAppSettings } from "./useAppSettings";
 import type { ThemePreference } from "./useThemePreference";
+import { useAutoExpandOnAdd } from "../rules/ruleEditorPreferences";
 
 interface SettingsPageProps {
   preference: ThemePreference;
@@ -31,8 +31,7 @@ export function SettingsPage({ preference, onPreferenceChange, onBack, executing
   onFactoryReset, resetDisabledReason, resetPending, resetEpoch }: SettingsPageProps) {
   const { t } = useTranslation("settings");
   const language = useLanguagePreference();
-  const appSettings = useAppSettings();
-  const [savingRuleEditor, setSavingRuleEditor] = useState(false);
+  const [autoExpandOnAdd, setAutoExpandOnAdd] = useAutoExpandOnAdd();
   const selectedLanguage = languages.find(({ code }) => code.toLowerCase() === language.preference.toLowerCase())?.code ?? language.preference;
   const notify = useNotification();
   const buildTime = formatDate(new Date(import.meta.env.VITE_BUILD_TIME), {
@@ -43,16 +42,6 @@ export function SettingsPage({ preference, onPreferenceChange, onBack, executing
     void language.setPreference(next).catch((error: Error) => {
       notify(settingsFailureMessage(error, "language"), "error");
     });
-  };
-  const changeRuleEditor = async (compact: boolean) => {
-    setSavingRuleEditor(true);
-    try {
-      await appSettings.save({ compact_rule_editor: compact });
-    } catch (error) {
-      notify(settingsFailureMessage(error as Error, "ruleEditor"), "error");
-    } finally {
-      setSavingRuleEditor(false);
-    }
   };
   const [confirmOpen, setConfirmOpen] = useState(false);
   const confirmReset = () => {
@@ -111,14 +100,14 @@ export function SettingsPage({ preference, onPreferenceChange, onBack, executing
           <Card variant="outlined">
             <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", gap: 2, p: { xs: 2, sm: 2.5 } }}>
               <Box sx={{ minWidth: 0 }}>
-                <Typography id="compact-rule-editor-title" variant="body2" sx={{ fontWeight: 500 }}>{t("compactRuleEditor")}</Typography>
-                <Typography id="compact-rule-editor-help" variant="caption" sx={{ color: "text.secondary", mt: 0.5 }}>{t("compactRuleEditorHelp")}</Typography>
+                <Typography id="auto-expand-rule-editor-title" variant="body2" sx={{ fontWeight: 500 }}>{t("autoExpandRuleEditor")}</Typography>
+                <Typography id="auto-expand-rule-editor-help" variant="caption" sx={{ color: "text.secondary", mt: 0.5 }}>{t("autoExpandRuleEditorHelp")}</Typography>
               </Box>
               <Switch
-                checked={appSettings.data?.preferences.compact_rule_editor ?? false}
-                disabled={resetPending || savingRuleEditor}
-                onChange={(_, compact) => void changeRuleEditor(compact)}
-                slotProps={{ input: { "aria-labelledby": "compact-rule-editor-title", "aria-describedby": "compact-rule-editor-help" } }}
+                checked={autoExpandOnAdd}
+                disabled={resetPending}
+                onChange={(_, checked) => setAutoExpandOnAdd(checked)}
+                slotProps={{ input: { "aria-labelledby": "auto-expand-rule-editor-title", "aria-describedby": "auto-expand-rule-editor-help" } }}
               />
             </Stack>
           </Card>

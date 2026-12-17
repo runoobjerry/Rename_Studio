@@ -45,15 +45,7 @@ export function RuleParameterCard({
         opacity: [hiddenCard.opacity, 1],
       }, { duration: 0.34, ease: [0.2, 0.8, 0.2, 1] });
     }
-    function handleSaveDefault() {
-    if (saveRuleDefault(rule.type, config)) {
-      notify({ key: "rules:editor.saveDefaultSuccess" }, "success");
-    } else {
-      notify({ key: "rules:editor.saveDefaultFailed" }, "error");
-    }
-  }
-
-  return () => {
+    return () => {
       const animation = animationRef.current;
       animationRef.current = null;
       animation?.stop();
