@@ -37,7 +37,7 @@ const Address = "127.0.0.1:8000"
 
 // Build metadata variables can be overridden at link time via -ldflags.
 var (
-	Version   = "1.0.0-alpha4"
+	Version   = "1.0.0-alpha5"
 	BuiltAt   = "unknown"
 	GoVersion = ""
 )

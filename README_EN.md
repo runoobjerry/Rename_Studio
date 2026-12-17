@@ -4,7 +4,7 @@
   <p>A cross-platform WebUI application for batch formatted file renaming across local and cloud files</p>
 
   <p>
-    <a href="https://github.com/runoobjerry/Rename_Studio/releases/tag/v1.0.0-alpha4"><img src="https://img.shields.io/badge/Version-v1.0.0--alpha4-10B981?style=flat-square&logo=github&logoColor=white" alt="Version v1.0.0-alpha4" /></a>
+    <a href="https://github.com/runoobjerry/Rename_Studio/releases/tag/v1.0.0-alpha5"><img src="https://img.shields.io/badge/Version-v1.0.0--alpha5-10B981?style=flat-square&logo=github&logoColor=white" alt="Version v1.0.0-alpha5" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-3B82F6?style=flat-square" alt="License AGPL-3.0" /></a>
     <img src="https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20macOS%20ARM64-64748B?style=flat-square" alt="Platform Windows x64 | macOS ARM64" />
   </p>
