@@ -14,7 +14,7 @@
   "auto": "Follow browser",
   "unavailableLanguage": "{{code}} (currently unavailable)",
   "autoExpandRuleEditor": "Auto-expand editor panel",
-  "autoExpandRuleEditorHelp": "Automatically open the parameter editor panel whenever a new rule is added.",
+  "autoExpandRuleEditorHelp": "Automatically open the parameter editor panel whenever a new rule is added",
   "reset": "Reset app",
   "resetAction": "Reset the app to its original defaults",
   "about": "About",

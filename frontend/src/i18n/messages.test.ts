@@ -26,8 +26,8 @@ describe("translated diagnostics", () => {
   it("does not infer a category from an unknown code or message", () => {
     const message = "Authentication failed; preview expired";
     for (const error of [new Error(message), new ApiError(502, message, "FUTURE_PROVIDER_ERROR")]) {
-      expect(errorMessage(error, i18n.getFixedT("zh-CN"))).toBe("无法获取数据，请检查网络连接。");
-      expect(errorMessage(error, i18n.getFixedT("en-US"))).toBe("Could not retrieve data. Check your network connection.");
+      expect(errorMessage(error, i18n.getFixedT("zh-CN"))).toBe("无法获取数据，请重启程序后重试。");
+      expect(errorMessage(error, i18n.getFixedT("en-US"))).toBe("Could not retrieve data. Restart the app and try again.");
     }
   });
 

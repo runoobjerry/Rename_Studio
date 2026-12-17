@@ -16,7 +16,7 @@
   "previewMissing": "The preview was not found. Refresh the preview.",
   "storageBusy": "This file source is busy. Wait for the current operation to finish and try again.",
   "storageChanged": "The file source configuration or account has changed. Refresh the directory and preview again.",
-  "readUnavailable": "Could not retrieve data. Check your network connection.",
+  "readUnavailable": "Could not retrieve data. Restart the app and try again.",
   "writeUnknown": "Complete results were not received. Refresh the page and verify the current state before repeating the operation.",
   "selectionDuplicated": "The following items were selected more than once. Select the items again and preview:",
   "selectionOutsideDirectory": "The following items are not in the current directory. Reload the directory and select the items again:",

@@ -16,7 +16,7 @@
   "previewMissing": "预览不存在，请刷新预览。",
   "storageBusy": "此文件来源正在处理其他操作，请等待完成后重试。",
   "storageChanged": "文件来源配置或账号已变化，请刷新目录后重新预览。",
-  "readUnavailable": "无法获取数据，请检查网络连接。",
+  "readUnavailable": "无法获取数据，请重启程序后重试。",
   "writeUnknown": "未收到完整的操作结果。请刷新页面核对实际状态，核对前不要重复操作。",
   "selectionDuplicated": "以下项目被重复选择，请重新选择后预览：",
   "selectionOutsideDirectory": "以下项目不在当前目录中，请刷新目录后重新选择：",

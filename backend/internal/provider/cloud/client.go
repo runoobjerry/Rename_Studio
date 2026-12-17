@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	// DefaultAPITimeout matches the 30s timeout used for cloud API requests.
-	DefaultAPITimeout = 30 * time.Second
+	// DefaultAPITimeout matches the 10s timeout used for cloud API requests.
+	DefaultAPITimeout = 10 * time.Second
 	// MaxAPIResponseBytes bounds cloud API response payloads.
 	MaxAPIResponseBytes = 32 << 20
 )
