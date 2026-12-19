@@ -128,4 +128,19 @@ describe("factory reset", () => {
     expect(readWorkspaceSession().session.locations["default-local"].location).toEqual({ kind: "path", value: "保留目录" });
     expect(readWorkspaceSession().session.activeStorageId).toBe("default-local");
   });
+
+  it("toggles reduced motion in general settings and resets it to off on factory reset", async () => {
+    const resetButton = await openSettings();
+    const reducedMotionSwitch = screen.getByRole("switch", { name: "减弱动态效果" });
+    expect(reducedMotionSwitch).not.toBeChecked();
+
+    fireEvent.click(reducedMotionSwitch);
+    expect(reducedMotionSwitch).toBeChecked();
+
+    fireEvent.click(resetButton);
+    fireEvent.click(within(screen.getByRole("dialog", { name: "确认重置应用" }))
+      .getByRole("button", { name: "重置应用" }));
+
+    await waitFor(() => expect(reducedMotionSwitch).not.toBeChecked());
+  });
 });

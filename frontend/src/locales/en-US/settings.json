@@ -13,6 +13,8 @@
   "languageLoadFailed": "Could not load the language files for {{code}}. The current interface language is being kept. Reload to try again.",
   "auto": "Follow browser",
   "unavailableLanguage": "{{code}} (currently unavailable)",
+  "reducedMotion": "Reduce motion",
+  "reducedMotionHelp": "Simplify complex animations to gentle fades when enabled",
   "autoExpandRuleEditor": "Auto-expand editor panel",
   "autoExpandRuleEditorHelp": "Automatically open the parameter editor panel whenever a new rule is added",
   "reset": "Reset app",

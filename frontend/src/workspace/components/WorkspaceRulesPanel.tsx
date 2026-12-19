@@ -1,12 +1,14 @@
 import { RenameActionsWithProgress } from "../../features/rename/RenameActionsWithProgress";
 import { RuleEditor } from "../../features/rules/RuleEditor";
 import { useAutoExpandOnAdd } from "../../features/rules/ruleEditorPreferences";
+import { useReducedMotionPreference } from "../../features/settings/motionPreferences";
 import { deriveReadyStorage, useWorkspaceQueryContext } from "../../stores/workspace";
 import type { WorkspaceModel } from "../hooks/useWorkspacePreviewDerivation";
 
 export function WorkspaceRulesPanel({ model }: { model: WorkspaceModel }) {
   const { ctx, files, definitions } = useWorkspaceQueryContext();
   const [autoExpandOnAdd] = useAutoExpandOnAdd();
+  const [reducedMotion] = useReducedMotionPreference();
 
   const {
     rules,
@@ -35,6 +37,7 @@ export function WorkspaceRulesPanel({ model }: { model: WorkspaceModel }) {
         isLoading={definitions.isPending}
         rules={rules}
         autoExpandOnAdd={autoExpandOnAdd}
+        reducedMotion={reducedMotion}
         confirmDisabled={isExecuting || isPreviewing}
         onChange={(next) => {
           commands.cancelExternalNavigation();

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { animate } from "motion/mini";
+import { animate } from "motion";
 import KeyboardArrowDownRoundedIcon from "@mui/icons-material/KeyboardArrowDownRounded";
 import SaveRoundedIcon from "@mui/icons-material/SaveRounded";
 import Box from "@mui/material/Box";
@@ -13,8 +13,10 @@ import type { RuleSpec } from "../../types";
 import { DEFAULT_RULES, saveRuleDefault } from "./ruleDefaults";
 import { RuleFields } from "./RuleFields";
 
-const hiddenCard = { transform: "translateY(100%)", opacity: 0 };
-const reducedMotion = "(prefers-reduced-motion: reduce)";
+const hiddenCard = { y: "100%", opacity: 0 } as const;
+const enterTransition = { type: "spring", stiffness: 320, damping: 30 } as const;
+const reducedEnterTransition = { duration: 0.15, ease: "easeOut" } as const;
+const reducedExitTransition = { duration: 0.15, ease: "easeIn" } as const;
 
 interface RuleParameterCardProps {
   id: string;
@@ -22,45 +24,56 @@ interface RuleParameterCardProps {
   rule: RuleSpec;
   editorPanelRef: RefObject<HTMLElement>;
   confirmDisabled: boolean;
+  reducedMotion?: boolean;
   onConfirm: (config: RuleSpec["config"]) => void;
   onCollapse: () => void;
 }
 
 export function RuleParameterCard({
-  id, name, rule, editorPanelRef, confirmDisabled, onConfirm, onCollapse,
+  id, name, rule, editorPanelRef, confirmDisabled, reducedMotion = false, onConfirm, onCollapse,
 }: RuleParameterCardProps) {
   const { t } = useTranslation();
   const notify = useNotification();
   const cardRef = useRef<HTMLElement>(null);
   const animationRef = useRef<ReturnType<typeof animate> | null>(null);
+  const enterFrameRef = useRef<number | null>(null);
   const [config, setConfig] = useState(rule.config);
   const canSaveDefault = DEFAULT_RULES[rule.type] !== undefined;
 
   useLayoutEffect(() => {
     const card = cardRef.current!;
     card.focus({ preventScroll: true });
-    if (!window.matchMedia(reducedMotion).matches) {
-      animationRef.current = animate(card, {
-        transform: [hiddenCard.transform, "translateY(0)"],
-        opacity: [hiddenCard.opacity, 1],
-      }, { duration: 0.34, ease: [0.2, 0.8, 0.2, 1] });
+    card.style.opacity = "0";
+    if (!reducedMotion) {
+      card.style.transform = "translateY(100%)";
     }
+    enterFrameRef.current = requestAnimationFrame(() => {
+      enterFrameRef.current = null;
+      animationRef.current = reducedMotion
+        ? animate(card, { opacity: [0, 1] }, reducedEnterTransition)
+        : animate(card, { y: [hiddenCard.y, "0%"], opacity: [hiddenCard.opacity, 1] }, enterTransition);
+    });
     return () => {
+      if (enterFrameRef.current !== null) {
+        cancelAnimationFrame(enterFrameRef.current);
+        enterFrameRef.current = null;
+      }
       const animation = animationRef.current;
       animationRef.current = null;
       animation?.stop();
     };
-  }, []);
+  }, [reducedMotion]);
 
   function collapse() {
-    const card = cardRef.current!;
-    if (window.matchMedia(reducedMotion).matches) {
-      onCollapse();
-      return;
+    if (enterFrameRef.current !== null) {
+      cancelAnimationFrame(enterFrameRef.current);
+      enterFrameRef.current = null;
     }
-
+    const card = cardRef.current!;
     card.inert = true;
-    const animation = animate(card, hiddenCard, { duration: 0.24, ease: "easeIn" });
+    const animation = reducedMotion
+      ? animate(card, { opacity: 0 }, reducedExitTransition)
+      : animate(card, hiddenCard, { duration: 0.24, ease: "easeIn" });
     animationRef.current = animation;
     void animation.then(() => {
       if (animationRef.current === animation) onCollapse();

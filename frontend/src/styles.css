@@ -307,10 +307,16 @@
 
 .rule-list {
   display: grid;
+  flex: 1 1 auto;
+  align-content: start;
   min-height: 0;
   gap: 12px;
   padding: 12px;
   overflow-y: auto;
+}
+
+.rule-card-motion {
+  min-width: 0;
 }
 
 .rule-card {
@@ -358,7 +364,7 @@
   border-top: 1px solid var(--app-border);
 }
 
-.rule-list[inert] {
+.rule-list[inert] .rule-card {
   opacity: 0.55;
 }
 

@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
-import { lazy, memo, Suspense, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, domMax, LazyMotion, m, MotionConfig, useIsPresent, type Variants } from "motion/react";
 import ArrowDownwardRoundedIcon from "@mui/icons-material/ArrowDownwardRounded";
 import ArrowUpwardRoundedIcon from "@mui/icons-material/ArrowUpwardRounded";
 import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
@@ -20,15 +21,89 @@ import type { RuleDefinition, RuleSpec } from "../../types";
 import { cloneRule, createRuleFromDefault, DEFAULT_RULES } from "./ruleDefaults";
 import { formatRuleSummary, formatRuleSummaryTooltip, type RuleSummaryStatus } from "./ruleSummary";
 import { MENU_METRICS } from "../../theme";
-
-const RuleParameterCard = lazy(() =>
-  import("./RuleParameterCard").then((module) => ({ default: module.RuleParameterCard })),
-);
+import { RuleParameterCard } from "./RuleParameterCard";
 
 const ruleActionSx = { width: 30, height: 30, p: "5px" } as const;
 const summaryTooltipSlotProps = {
   tooltip: { sx: { overflowWrap: "anywhere", whiteSpace: "pre-wrap" } },
 } as const;
+
+const containerVariants: Variants = {
+  hidden: { opacity: 0 },
+  visible: {
+    opacity: 1,
+    transition: {
+      staggerChildren: 0.075,
+      delayChildren: 0.02,
+    },
+  },
+  exit: {
+    opacity: 0,
+    transition: {
+      staggerChildren: 0.06,
+      staggerDirection: -1,
+      when: "afterChildren",
+    },
+  },
+};
+
+const reducedContainerVariants: Variants = {
+  hidden: { opacity: 0 },
+  visible: {
+    opacity: 1,
+    transition: { duration: 0.15, ease: "easeOut" },
+  },
+  exit: {
+    opacity: 0,
+    transition: { duration: 0.15, ease: "easeIn" },
+  },
+};
+
+const cardVariants: Variants = {
+  hidden: { opacity: 0, y: 36, scale: 0.94 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    scale: 1,
+    transition: { type: "spring", stiffness: 380, damping: 26 },
+  },
+  exit: {
+    opacity: 0,
+    y: 26,
+    scale: 0.92,
+    transition: { duration: 0.22, ease: "easeIn" },
+  },
+};
+
+const reducedCardVariants: Variants = {
+  hidden: { opacity: 0 },
+  visible: {
+    opacity: 1,
+    transition: { duration: 0.15, ease: "easeOut" },
+  },
+  exit: {
+    opacity: 0,
+    transition: { duration: 0.15, ease: "easeIn" },
+  },
+};
+
+const singleCardExit = {
+  opacity: 0,
+  y: 24,
+  scale: 0.92,
+  transition: { duration: 0.22, ease: "easeIn" },
+} as const;
+
+const reducedSingleCardExit = {
+  opacity: 0,
+  transition: { duration: 0.15, ease: "easeIn" },
+} as const;
+
+const cardLayoutTransition = {
+  layout: { type: "spring", stiffness: 440, damping: 32 },
+} as const;
+
+const exitingCardStyle = { pointerEvents: "none" } as const;
 
 function summaryColor(status: RuleSummaryStatus): string {
   if (status === "invalid") return "error.main";
@@ -37,27 +112,31 @@ function summaryColor(status: RuleSummaryStatus): string {
 }
 
 interface RuleCardProps {
+  ruleId: number;
   rule: RuleSpec;
   name: string;
   index: number;
   isFirst: boolean;
   isLast: boolean;
   isEditing: boolean;
+  reducedMotion: boolean;
   parameterCardId: string;
-  onToggleEnabled: (index: number, enabled: boolean) => void;
-  onEdit: (index: number, button: HTMLButtonElement) => void;
-  onMove: (index: number, offset: -1 | 1) => void;
-  onCopy: (index: number) => void;
-  onRemove: (index: number) => void;
+  onToggleEnabled: (ruleId: number, enabled: boolean) => void;
+  onEdit: (ruleId: number, button: HTMLButtonElement) => void;
+  onMove: (ruleId: number, offset: -1 | 1) => void;
+  onCopy: (ruleId: number) => void;
+  onRemove: (ruleId: number) => void;
 }
 
 const RuleCard = memo(function RuleCard({
+  ruleId,
   rule,
   name,
   index,
   isFirst,
   isLast,
   isEditing,
+  reducedMotion,
   parameterCardId,
   onToggleEnabled,
   onEdit,
@@ -66,6 +145,7 @@ const RuleCard = memo(function RuleCard({
   onRemove,
 }: RuleCardProps) {
   const { t } = useTranslation();
+  const isPresent = useIsPresent();
   const summary = useMemo(() => formatRuleSummary(rule, t), [rule, t]);
   const summaryRef = useRef<HTMLParagraphElement>(null);
   const [tooltipState, setTooltipState] = useState<{ summary: typeof summary; text: string } | null>(null);
@@ -83,101 +163,110 @@ const RuleCard = memo(function RuleCard({
   }
 
   return (
-    <article className="rule-card">
-      <header className="rule-card-heading">
-        <Box component="h3" sx={{ color: "text.primary" }}>{name}</Box>
-        <span className="rule-card-number">{String(index + 1).padStart(2, "0")}</span>
-      </header>
+    <m.div
+      layout={reducedMotion ? false : "position"}
+      variants={reducedMotion ? reducedCardVariants : cardVariants}
+      exit={reducedMotion ? reducedSingleCardExit : singleCardExit}
+      transition={reducedMotion ? undefined : cardLayoutTransition}
+      style={isPresent ? undefined : exitingCardStyle}
+      className="rule-card-motion"
+    >
+      <article className="rule-card">
+        <header className="rule-card-heading">
+          <Box component="h3" sx={{ color: "text.primary" }}>{name}</Box>
+          <span className="rule-card-number">{String(index + 1).padStart(2, "0")}</span>
+        </header>
 
-      <Tooltip
-        describeChild
-        placement="top-start"
-        title={<span>{activeTooltipText ?? summary.text}</span>}
-        open={activeTooltipText !== null}
-        onOpen={handleSummaryOpen}
-        onClose={() => setTooltipState(null)}
-        slotProps={summaryTooltipSlotProps}
-      >
-        <Box
-          component="p"
-          ref={summaryRef}
-          className="rule-card-summary"
-          sx={{ color: summaryColor(summary.status) }}
+        <Tooltip
+          describeChild
+          placement="top-start"
+          title={<span>{activeTooltipText ?? summary.text}</span>}
+          open={activeTooltipText !== null}
+          onOpen={handleSummaryOpen}
+          onClose={() => setTooltipState(null)}
+          slotProps={summaryTooltipSlotProps}
         >
-          {summary.text}
-        </Box>
-      </Tooltip>
+          <Box
+            component="p"
+            ref={summaryRef}
+            className="rule-card-summary"
+            sx={{ color: summaryColor(summary.status) }}
+          >
+            {summary.text}
+          </Box>
+        </Tooltip>
 
-      <footer className="rule-card-footer">
-        <Switch
-          size="small"
-          checked={rule.enabled}
-          onChange={(event) => onToggleEnabled(index, event.target.checked)}
-          slotProps={{ input: { "aria-label": t("rules:editor.enabledLabel", { name }) } }}
-        />
-        <div className="rule-actions">
-          <Tooltip title={t("rules:editor.editParameters")}>
-            <IconButton
-              size="small"
-              aria-label={t("rules:editor.editParameters")}
-              aria-expanded={isEditing}
-              aria-controls={isEditing ? parameterCardId : undefined}
-              onClick={(event) => onEdit(index, event.currentTarget)}
-              sx={ruleActionSx}
-            >
-              <EditOutlinedIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-          <Tooltip title={t("rules:editor.moveUp")}>
-            <span>
+        <footer className="rule-card-footer">
+          <Switch
+            size="small"
+            checked={rule.enabled}
+            onChange={(event) => onToggleEnabled(ruleId, event.target.checked)}
+            slotProps={{ input: { "aria-label": t("rules:editor.enabledLabel", { name }) } }}
+          />
+          <div className="rule-actions">
+            <Tooltip title={t("rules:editor.editParameters")}>
               <IconButton
                 size="small"
-                disabled={isFirst}
-                onClick={() => onMove(index, -1)}
-                aria-label={t("rules:editor.moveUp")}
+                aria-label={t("rules:editor.editParameters")}
+                aria-expanded={isEditing}
+                aria-controls={isEditing ? parameterCardId : undefined}
+                onClick={(event) => onEdit(ruleId, event.currentTarget)}
                 sx={ruleActionSx}
               >
-                <ArrowUpwardRoundedIcon fontSize="small" />
+                <EditOutlinedIcon fontSize="small" />
               </IconButton>
-            </span>
-          </Tooltip>
-          <Tooltip title={t("rules:editor.moveDown")}>
-            <span>
+            </Tooltip>
+            <Tooltip title={t("rules:editor.moveUp")}>
+              <span>
+                <IconButton
+                  size="small"
+                  disabled={isFirst}
+                  onClick={() => onMove(ruleId, -1)}
+                  aria-label={t("rules:editor.moveUp")}
+                  sx={ruleActionSx}
+                >
+                  <ArrowUpwardRoundedIcon fontSize="small" />
+                </IconButton>
+              </span>
+            </Tooltip>
+            <Tooltip title={t("rules:editor.moveDown")}>
+              <span>
+                <IconButton
+                  size="small"
+                  disabled={isLast}
+                  onClick={() => onMove(ruleId, 1)}
+                  aria-label={t("rules:editor.moveDown")}
+                  sx={ruleActionSx}
+                >
+                  <ArrowDownwardRoundedIcon fontSize="small" />
+                </IconButton>
+              </span>
+            </Tooltip>
+            <Tooltip title={t("rules:editor.copy")}>
               <IconButton
                 size="small"
-                disabled={isLast}
-                onClick={() => onMove(index, 1)}
-                aria-label={t("rules:editor.moveDown")}
+                onClick={() => onCopy(ruleId)}
+                aria-label={t("rules:editor.copy")}
                 sx={ruleActionSx}
               >
-                <ArrowDownwardRoundedIcon fontSize="small" />
+                <ContentCopyRoundedIcon fontSize="small" />
               </IconButton>
-            </span>
-          </Tooltip>
-          <Tooltip title={t("rules:editor.copy")}>
-            <IconButton
-              size="small"
-              onClick={() => onCopy(index)}
-              aria-label={t("rules:editor.copy")}
-              sx={ruleActionSx}
-            >
-              <ContentCopyRoundedIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-          <Tooltip title={t("rules:editor.remove")}>
-            <IconButton
-              size="small"
-              color="error"
-              onClick={() => onRemove(index)}
-              aria-label={t("rules:editor.remove")}
-              sx={ruleActionSx}
-            >
-              <DeleteOutlineRoundedIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-        </div>
-      </footer>
-    </article>
+            </Tooltip>
+            <Tooltip title={t("rules:editor.remove")}>
+              <IconButton
+                size="small"
+                color="error"
+                onClick={() => onRemove(ruleId)}
+                aria-label={t("rules:editor.remove")}
+                sx={ruleActionSx}
+              >
+                <DeleteOutlineRoundedIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          </div>
+        </footer>
+      </article>
+    </m.div>
   );
 });
 
@@ -188,6 +277,7 @@ interface RuleEditorProps {
   onConfirm: (rules: RuleSpec[]) => void;
   confirmDisabled?: boolean;
   autoExpandOnAdd?: boolean;
+  reducedMotion?: boolean;
   isLoading?: boolean;
 }
 
@@ -198,13 +288,14 @@ export function RuleEditor({
   onConfirm,
   confirmDisabled = false,
   autoExpandOnAdd = true,
+  reducedMotion = false,
   isLoading = false,
 }: RuleEditorProps) {
   const { t } = useTranslation();
   const menuId = useId();
   const parameterCardId = useId();
   const panelRef = useRef<HTMLElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const editButtonRef = useRef<HTMLButtonElement | null>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [editingKey, setEditingKey] = useState<number | null>(null);
@@ -225,15 +316,31 @@ export function RuleEditor({
   const editingIndex = editingKey !== null ? rules.findIndex((rule) => ruleKey(rule) === editingKey) : -1;
   const editingRule = rules[editingIndex];
   const isEditing = editingRule !== undefined;
+  const isEditingRef = useRef(isEditing);
+  isEditingRef.current = isEditing;
+
+  const setListNode = useCallback((node: HTMLDivElement | null) => {
+    listRef.current = node;
+    if (node) {
+      node.inert = isEditingRef.current;
+    }
+  }, []);
 
   useLayoutEffect(() => {
-    listRef.current!.inert = isEditing;
+    if (listRef.current) {
+      listRef.current.inert = isEditing;
+    }
     if (!isEditing) {
       const button = editButtonRef.current;
       editButtonRef.current = null;
       if (editingKey === null) button?.focus();
     }
   }, [editingKey, isEditing]);
+
+  const isInitialMountRef = useRef(true);
+  useEffect(() => {
+    isInitialMountRef.current = false;
+  }, []);
 
   const latestRef = useRef({ rules, onChange });
   latestRef.current = { rules, onChange };
@@ -245,32 +352,44 @@ export function RuleEditor({
     return currentRules.map((rule, ruleIndex) => (ruleIndex === index ? nextRule : rule));
   }
 
-  const handleToggleEnabled = useCallback((index: number, enabled: boolean) => {
-    const current = latestRef.current.rules[index];
-    latestRef.current.onChange(replaceRule(index, { ...current, enabled }));
+  const handleToggleEnabled = useCallback((ruleId: number, enabled: boolean) => {
+    const currentRules = latestRef.current.rules;
+    const index = currentRules.findIndex((rule) => ruleKey(rule) === ruleId);
+    if (index === -1) return;
+    latestRef.current.onChange(replaceRule(index, { ...currentRules[index], enabled }));
   }, []);
 
-  const handleEdit = useCallback((index: number, button: HTMLButtonElement) => {
+  const handleEdit = useCallback((ruleId: number, button: HTMLButtonElement) => {
+    const exists = latestRef.current.rules.some((rule) => ruleKey(rule) === ruleId);
+    if (!exists) return;
     editButtonRef.current = button;
-    setEditingKey(ruleKey(latestRef.current.rules[index]));
+    setEditingKey(ruleId);
   }, []);
 
-  const handleMove = useCallback((index: number, offset: -1 | 1) => {
+  const handleMove = useCallback((ruleId: number, offset: -1 | 1) => {
+    const currentRules = latestRef.current.rules;
+    const index = currentRules.findIndex((rule) => ruleKey(rule) === ruleId);
     const target = index + offset;
-    const next = [...latestRef.current.rules];
+    if (index === -1 || target < 0 || target >= currentRules.length) {
+      return;
+    }
+    const next = [...currentRules];
     [next[index], next[target]] = [next[target], next[index]];
     latestRef.current.onChange(next);
   }, []);
 
-  const handleCopy = useCallback((index: number) => {
+  const handleCopy = useCallback((ruleId: number) => {
     const currentRules = latestRef.current.rules;
+    const index = currentRules.findIndex((rule) => ruleKey(rule) === ruleId);
+    if (index === -1) return;
     latestRef.current.onChange([...currentRules, cloneRule(currentRules[index])]);
   }, []);
 
-  const handleRemove = useCallback((index: number) => {
-    latestRef.current.onChange(
-      latestRef.current.rules.filter((_, itemIndex) => itemIndex !== index),
-    );
+  const handleRemove = useCallback((ruleId: number) => {
+    const currentRules = latestRef.current.rules;
+    const next = currentRules.filter((rule) => ruleKey(rule) !== ruleId);
+    if (next.length === currentRules.length) return;
+    latestRef.current.onChange(next);
   }, []);
 
   function ruleName(type: string): string {
@@ -352,46 +471,74 @@ export function RuleEditor({
             <strong>{t("rules:editor.unavailable")}</strong>
             <p>{t("rules:editor.checkRegistry")}</p>
           </div>
-        ) : rules.length === 0 ? (
-          <p className="empty-state">{t("rules:editor.empty")}</p>
         ) : null}
 
-        <div ref={listRef} className="rule-list">
-          {rules.map((rule, index) => (
-            <RuleCard
-              key={ruleKey(rule)}
-              rule={rule}
-              name={ruleName(rule.type)}
-              index={index}
-              isFirst={index === 0}
-              isLast={index === rules.length - 1}
-              isEditing={editingIndex === index}
-              parameterCardId={parameterCardId}
-              onToggleEnabled={handleToggleEnabled}
-              onEdit={handleEdit}
-              onMove={handleMove}
-              onCopy={handleCopy}
-              onRemove={handleRemove}
-            />
-          ))}
-        </div>
+        <MotionConfig reducedMotion={reducedMotion ? "always" : "never"}>
+          <LazyMotion features={domMax}>
+            <AnimatePresence mode="wait" initial={false}>
+              {rules.length > 0 ? (
+                <m.div
+                  key="rule-list"
+                  ref={setListNode}
+                  layoutScroll
+                  className="rule-list"
+                  variants={reducedMotion ? reducedContainerVariants : containerVariants}
+                  initial="hidden"
+                  animate="visible"
+                  exit="exit"
+                >
+                  <AnimatePresence initial={!isInitialMountRef.current}>
+                    {rules.map((rule, index) => {
+                      const id = ruleKey(rule);
+                      return (
+                        <RuleCard
+                          key={id}
+                          ruleId={id}
+                          rule={rule}
+                          name={ruleName(rule.type)}
+                          index={index}
+                          isFirst={index === 0}
+                          isLast={index === rules.length - 1}
+                          isEditing={editingKey === id}
+                          reducedMotion={reducedMotion}
+                          parameterCardId={parameterCardId}
+                          onToggleEnabled={handleToggleEnabled}
+                          onEdit={handleEdit}
+                          onMove={handleMove}
+                          onCopy={handleCopy}
+                          onRemove={handleRemove}
+                        />
+                      );
+                    })}
+                  </AnimatePresence>
+                </m.div>
+              ) : !isLoading && availableRules.length > 0 ? (
+                <m.p
+                  key="rule-empty-state"
+                  className="empty-state"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0, transition: { duration: 0 } }}
+                  transition={{ duration: 0.16 }}
+                >
+                  {t("rules:editor.empty")}
+                </m.p>
+              ) : null}
+            </AnimatePresence>
+          </LazyMotion>
+        </MotionConfig>
         {editingRule && (
-          <Suspense fallback={
-            <div className="rule-parameter-card" role="status" aria-label={t("rules:editor.loading")}>
-              <Skeleton height={30} sx={{ mx: 1.5, my: 1 }} />
-            </div>
-          }>
-            <RuleParameterCard
-              id={parameterCardId}
-              name={ruleName(editingRule.type)}
-              rule={editingRule}
-              editorPanelRef={panelRef}
-              confirmDisabled={confirmDisabled}
-              onConfirm={(config) => onConfirm(config === editingRule.config
-                ? rules : replaceRule(editingIndex, { ...editingRule, config }))}
-              onCollapse={() => setEditingKey(null)}
-            />
-          </Suspense>
+          <RuleParameterCard
+            id={parameterCardId}
+            name={ruleName(editingRule.type)}
+            rule={editingRule}
+            editorPanelRef={panelRef}
+            confirmDisabled={confirmDisabled}
+            reducedMotion={reducedMotion}
+            onConfirm={(config) => onConfirm(config === editingRule.config
+              ? rules : replaceRule(editingIndex, { ...editingRule, config }))}
+            onCollapse={() => setEditingKey(null)}
+          />
         )}
       </div>
     </section>

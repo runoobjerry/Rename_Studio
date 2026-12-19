@@ -13,6 +13,7 @@ import { Box, Button, Card, Divider, Dialog, DialogActions, DialogContent, Dialo
 import { StorageSettingsPanel } from "./StorageSettingsPanel";
 import { settingsFailureMessage } from "./settingsMessages";
 import type { ThemePreference } from "./useThemePreference";
+import { useReducedMotionPreference } from "./motionPreferences";
 import { useAutoExpandOnAdd } from "../rules/ruleEditorPreferences";
 
 interface SettingsPageProps {
@@ -31,6 +32,7 @@ export function SettingsPage({ preference, onPreferenceChange, onBack, executing
   onFactoryReset, resetDisabledReason, resetPending, resetEpoch }: SettingsPageProps) {
   const { t } = useTranslation("settings");
   const language = useLanguagePreference();
+  const [reducedMotion, setReducedMotion] = useReducedMotionPreference();
   const [autoExpandOnAdd, setAutoExpandOnAdd] = useAutoExpandOnAdd();
   const selectedLanguage = languages.find(({ code }) => code.toLowerCase() === language.preference.toLowerCase())?.code ?? language.preference;
   const notify = useNotification();
@@ -92,6 +94,19 @@ export function SettingsPage({ preference, onPreferenceChange, onBack, executing
                   <MenuItem value={language.preference} disabled>{t("unavailableLanguage", { code: language.preference })}</MenuItem>
                 )}
               </TextField>
+            </Stack>
+            <Divider />
+            <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", gap: 2, p: { xs: 2, sm: 2.5 } }}>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography id="reduced-motion-title" variant="body2" sx={{ fontWeight: 500 }}>{t("reducedMotion")}</Typography>
+                <Typography id="reduced-motion-help" variant="caption" sx={{ color: "text.secondary", mt: 0.5 }}>{t("reducedMotionHelp")}</Typography>
+              </Box>
+              <Switch
+                checked={reducedMotion}
+                disabled={resetPending}
+                onChange={(_, checked) => setReducedMotion(checked)}
+                slotProps={{ input: { "aria-labelledby": "reduced-motion-title", "aria-describedby": "reduced-motion-help" } }}
+              />
             </Stack>
           </Card>
         </Box>

@@ -13,6 +13,8 @@
   "languageLoadFailed": "无法加载 {{code}} 的语言资源，暂时保留当前界面语言。请刷新后重试。",
   "auto": "跟随浏览器",
   "unavailableLanguage": "{{code}}（当前不可用）",
+  "reducedMotion": "减弱动态效果",
+  "reducedMotionHelp": "开启后，复杂的动画将简化为淡入淡出",
   "autoExpandRuleEditor": "自动展开编辑面板",
   "autoExpandRuleEditorHelp": "开启后，每次添加新规则时会自动打开参数编辑面板",
   "reset": "重置应用",

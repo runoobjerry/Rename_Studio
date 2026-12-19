@@ -34,10 +34,6 @@ const textRule: RuleSpec = {
   },
 };
 
-function stubReducedMotion() {
-  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true })));
-}
-
 describe("RuleEditor", () => {
   it("displays an unknown rule ID and keeps its original configuration when toggled", () => {
     const onChange = vi.fn();
@@ -155,7 +151,6 @@ describe("RuleEditor", () => {
   });
 
   it("adds a user input rule and shares its text between the parameter card and drawer", async () => {
-    stubReducedMotion();
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
     const definitions = [{ type: "user_input", config_schema: {} }];
     const onChange = vi.fn();
@@ -222,7 +217,6 @@ describe("RuleEditor", () => {
   });
 
   it("saves non-transient rule defaults, shows a toast, and applies them to newly added rules", async () => {
-    stubReducedMotion();
     const onChange = vi.fn();
     const onConfirm = vi.fn();
     const initialReplace: RuleSpec = {
@@ -277,7 +271,6 @@ describe("RuleEditor", () => {
   });
 
   it("renders rule summaries on cards and opens a tooltip only when truncated", async () => {
-    stubReducedMotion();
     const shortRule: RuleSpec = {
       type: "insert",
       enabled: true,
