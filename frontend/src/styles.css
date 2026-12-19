@@ -98,17 +98,29 @@
   grid-area: 2 / 1;
 }
 
-.file-table-resize {
+.file-table-resize,
+.preview-table-resize {
   position: relative;
   z-index: 1;
+  pointer-events: none;
+}
+
+.file-table-resize {
   align-self: end;
   /* 覆盖 1px 底边框与其下方的 12px 间距。 */
   height: 13px;
   transform: translateY(calc(100% - 1px));
-  pointer-events: none;
 }
 
-.workspace-primary[data-table-split-resizable] > .file-table-resize {
+.preview-table-resize {
+  flex: 0 0 9px;
+  /* 覆盖 1px 顶边框与其上方的 8px 间距，不占用布局高度。 */
+  height: 9px;
+  margin-bottom: -9px;
+  transform: translateY(calc(-100% + 1px));
+}
+
+.workspace-primary[data-table-split-resizable] :is(.file-table-resize, .preview-table-resize) {
   pointer-events: auto;
   cursor: row-resize;
   touch-action: none;

@@ -159,6 +159,7 @@ export function WorkspacePrimaryPanel({ model, compactNavigation, onOpenNavigati
         storageName={ctx.storageName}
         error={previewError}
         executeError={revalidationError ? undefined : executeError}
+        resizeHandleProps={tableSplit.handleProps}
       />
     </div>
   );

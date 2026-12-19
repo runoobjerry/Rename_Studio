@@ -1,7 +1,7 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import type { PointerEvent } from "react";
 
-const tableViewport = ".file-table-wrap, .preview-table-wrap, .preview-empty";
+const nonChromeElements = ".file-table-wrap, .preview-table-wrap, .preview-empty, .preview-table-resize";
 
 interface TableSpace {
   total: number;
@@ -92,7 +92,7 @@ export function useWorkspaceTableSplit(active: boolean) {
       }
 
       chrome = [column.firstElementChild!, ...nextBrowser.children, ...preview.children]
-        .filter((element) => !element.matches(tableViewport));
+        .filter((element) => !element.matches(nonChromeElements));
       const nextObserved = new Set(chrome);
       for (const element of page.children) {
         if (element !== grid) nextObserved.add(element);
@@ -119,51 +119,51 @@ export function useWorkspaceTableSplit(active: boolean) {
     };
   }, [active]);
 
-  function onPointerDown(event: PointerEvent<HTMLDivElement>) {
-    if (!event.isPrimary || event.button !== 0 || drag.current) return;
-    const bounds = space.current!;
-    event.preventDefault();
-    drag.current = {
-      pointerId: event.pointerId,
-      startY: event.clientY,
-      latestY: event.clientY,
-      startHeight: clampHeight(bounds.total * ratio.current, bounds),
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  }
+  const handleProps = useMemo(() => {
+    function finishDrag(event: PointerEvent<HTMLDivElement>) {
+      const current = drag.current;
+      if (current?.pointerId !== event.pointerId) return;
+      if (current.frame !== undefined) cancelAnimationFrame(current.frame);
+      drag.current = undefined;
 
-  function onPointerMove(event: PointerEvent<HTMLDivElement>) {
-    const current = drag.current;
-    if (current?.pointerId !== event.pointerId) return;
-    current.latestY = event.clientY;
-    if (current.frame !== undefined) return;
-    current.frame = requestAnimationFrame(() => {
-      current.frame = undefined;
-      const height = clampHeight(current.startHeight + current.latestY - current.startY, space.current!);
+      const bounds = space.current!;
+      const savedHeight = clampHeight(bounds.total * ratio.current, bounds);
+      const height = event.type === "pointerup" && event.clientY !== current.startY
+        ? clampHeight(current.startHeight + event.clientY - current.startY, bounds)
+        : savedHeight;
       writeFileHeight(columnRef.current!, height);
-    });
-  }
+      if (height !== savedHeight) ratio.current = height / bounds.total;
+    }
 
-  function finishDrag(event: PointerEvent<HTMLDivElement>) {
-    const current = drag.current;
-    if (current?.pointerId !== event.pointerId) return;
-    if (current.frame !== undefined) cancelAnimationFrame(current.frame);
-    drag.current = undefined;
+    return {
+      onPointerDown(event: PointerEvent<HTMLDivElement>) {
+        if (!event.isPrimary || event.button !== 0 || drag.current) return;
+        const bounds = space.current!;
+        event.preventDefault();
+        drag.current = {
+          pointerId: event.pointerId,
+          startY: event.clientY,
+          latestY: event.clientY,
+          startHeight: clampHeight(bounds.total * ratio.current, bounds),
+        };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      },
+      onPointerMove(event: PointerEvent<HTMLDivElement>) {
+        const current = drag.current;
+        if (current?.pointerId !== event.pointerId) return;
+        current.latestY = event.clientY;
+        if (current.frame !== undefined) return;
+        current.frame = requestAnimationFrame(() => {
+          current.frame = undefined;
+          const height = clampHeight(current.startHeight + current.latestY - current.startY, space.current!);
+          writeFileHeight(columnRef.current!, height);
+        });
+      },
+      onPointerUp: finishDrag,
+      onPointerCancel: finishDrag,
+      onLostPointerCapture: finishDrag,
+    };
+  }, []);
 
-    const bounds = space.current!;
-    const savedHeight = clampHeight(bounds.total * ratio.current, bounds);
-    const height = event.type === "pointerup" && event.clientY !== current.startY
-      ? clampHeight(current.startHeight + event.clientY - current.startY, bounds)
-      : savedHeight;
-    writeFileHeight(columnRef.current!, height);
-    if (height !== savedHeight) ratio.current = height / bounds.total;
-  }
-
-  return {
-    columnRef,
-    handleProps: {
-      onPointerDown, onPointerMove, onPointerUp: finishDrag,
-      onPointerCancel: finishDrag, onLostPointerCapture: finishDrag,
-    },
-  };
+  return { columnRef, handleProps };
 }

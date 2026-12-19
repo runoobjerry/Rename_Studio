@@ -4,6 +4,7 @@ import { isRenameNotAttempted } from "./renameRecord";
 import { errorMessage } from "../../i18n/messages";
 import type { TFunction } from "i18next";
 import { memo, useMemo, useRef, useState } from "react";
+import type { HTMLAttributes } from "react";
 import Alert from "@mui/material/Alert";
 import Chip, { type ChipProps } from "@mui/material/Chip";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
@@ -46,6 +47,7 @@ interface PreviewPanelProps {
   storageName?: string;
   error?: string;
   executeError?: string;
+  resizeHandleProps?: HTMLAttributes<HTMLDivElement>;
 }
 
 export const PreviewPanel = memo(function PreviewPanel({
@@ -56,6 +58,7 @@ export const PreviewPanel = memo(function PreviewPanel({
   storageName,
   error,
   executeError,
+  resizeHandleProps,
 }: PreviewPanelProps) {
   const { t } = useTranslation();
   const [filter, setFilter] = useState<StatusFilter>("all");
@@ -110,6 +113,10 @@ export const PreviewPanel = memo(function PreviewPanel({
   const newColumnLabel = t("files:preview.new");
   const statusColumnLabel = t("common:status");
 
+  const resizeHandle = resizeHandleProps
+    ? <div className="preview-table-resize" aria-hidden="true" {...resizeHandleProps} />
+    : null;
+
   return (
     <section className="preview" aria-labelledby="preview-title">
       <div className="panel-heading">
@@ -127,12 +134,17 @@ export const PreviewPanel = memo(function PreviewPanel({
 
       {error && <Alert severity="error" sx={{ m: 2, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{error}</Alert>}
       {!preview && !unknownExecution && !error && (
-        <div className="panel preview-empty">
-          <p className="empty-state">{t("files:preview.empty", { storageName: storageName ?? t("files:preview.currentStorage") })}</p>
-        </div>
+        <>
+          {resizeHandle}
+          <div className="panel preview-empty">
+            <p className="empty-state">{t("files:preview.empty", { storageName: storageName ?? t("files:preview.currentStorage") })}</p>
+          </div>
+        </>
       )}
       {(preview || unknownExecution) && (
-        <TableContainer ref={virtual.containerRef} onScroll={virtual.onScroll} onKeyDown={virtual.onKeyDown} tabIndex={0} className="panel preview-table-wrap" sx={{ minWidth: 0, maxWidth: "100%" }}>
+        <>
+          {resizeHandle}
+          <TableContainer ref={virtual.containerRef} onScroll={virtual.onScroll} onKeyDown={virtual.onKeyDown} tabIndex={0} className="panel preview-table-wrap" sx={{ minWidth: 0, maxWidth: "100%" }}>
           <Table
             stickyHeader
             aria-rowcount={visibleItems.length + 1}
@@ -175,7 +187,8 @@ export const PreviewPanel = memo(function PreviewPanel({
               )}
             </TableBody>
           </Table>
-        </TableContainer>
+          </TableContainer>
+        </>
       )}
 
       {executeError && !unknownExecution && (
